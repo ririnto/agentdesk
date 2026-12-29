@@ -252,7 +252,7 @@ try {
   assert.equal(await compactGraph.getByRole("button", { name: /orbit/ }).count(), 0);
   const compactMain = compactGraph.getByRole("button", { name: "atlas main" });
   await compactMain.press("Enter");
-  await compact.getByRole("heading", { name: "atlas" }).waitFor();
+  await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compactMain.getAttribute("aria-pressed"), "true");
   assert.equal(await compactMain.evaluate(button => button === document.activeElement), true);
   await compactGraph.getByRole("button", { name: "atlas-review review" }).press("Enter");
@@ -516,6 +516,27 @@ try {
   assert.ok(!savedProfile.includes("codex_launcher_path"));
   assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
     !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
+  // A path reused by an independent repository must not retain its previous relationship.
+  execFileSync("git", ["-C", atlas, "worktree", "remove", "--force", linked]);
+  execFileSync("git", ["init", "-q", "-b", "independent", linked]);
+  const currentRail = afterDuplicate.getByRole("navigation", { name: "워크트리" });
+  await currentRail.getByRole("button", { name: /^atlas-review / }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-review", exact: true }).waitFor();
+  await afterDuplicate.getByRole("button", { name: "새로 고침" }).click();
+  await currentRail.getByRole("button", { name: "atlas-review independent" }).waitFor();
+  const currentGraph = afterDuplicate.getByRole("group", { name: "관계도 워크트리" });
+  await afterDuplicate.getByRole("button", { name: "현재 저장소만 보기" }).press("Enter");
+  await currentGraph.getByRole("button", { name: "atlas-review independent" }).waitFor();
+  assert.equal(await currentGraph.getByRole("button").count(), 1);
+
+  // A worktree opened after its peer was inspected uses the new listing.
+  const fresh = join(fixture, "atlas-fresh");
+  execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "fresh", fresh]);
+  await afterDuplicate.getByLabel("Git 워크트리 폴더").fill(fresh);
+  await afterDuplicate.getByLabel("Git 워크트리 폴더").press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-fresh", exact: true }).waitFor();
+  await currentGraph.getByRole("button", { name: "atlas main" }).waitFor();
+  assert.equal(await currentGraph.getByRole("button").count(), 2);
   console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();

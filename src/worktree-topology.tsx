@@ -7,8 +7,17 @@ const Topology = lazy(() => import("./topology"));
 const MAX_VISIBLE = 8;
 
 function linked(left: Workspace, right: Workspace) {
-  return left.linked_worktrees.some(item => item.root === right.root)
-    || right.linked_worktrees.some(item => item.root === left.root);
+  const leftObserved = left.repository_observation;
+  const rightObserved = right.repository_observation;
+  const leftListsRight = left.linked_worktrees.some(item => item.root === right.root);
+  const rightListsLeft = right.linked_worktrees.some(item => item.root === left.root);
+  if (!leftObserved || !rightObserved) return leftListsRight && rightListsLeft;
+  if (leftObserved.common_directory !== rightObserved.common_directory) return false;
+
+  // The newer Git listing takes precedence over an older cached relationship.
+  if (leftObserved.sequence > rightObserved.sequence) return leftListsRight;
+  if (rightObserved.sequence > leftObserved.sequence) return rightListsLeft;
+  return leftListsRight && rightListsLeft;
 }
 
 export function WorktreeTopology({ active, workspaces, choose, unavailable, text }: {

@@ -12,6 +12,7 @@ export type Workspace = {
   session_drafts: { name: string; text: string }[];
   selected_session_draft: string | null;
   linked_worktrees: { root: string; branch: string | null }[];
+  repository_observation?: { common_directory: string; sequence: number };
 };
 type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked";
 export type DiffPreview =
