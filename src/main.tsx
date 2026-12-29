@@ -221,7 +221,7 @@ function App() {
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} />
-          <WorktreeEvidence activeChanges={view.active_changes} recentCommits={view.recent_commits}
+          <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
             changed={active.changed} text={text} />
           <section className="panel composer">
             <details className="session-drafts">

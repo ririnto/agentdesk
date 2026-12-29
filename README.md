@@ -15,8 +15,9 @@ and behind counts. Refresh compares against the locally available upstream ref.
 Expand Changed paths to inspect staged, unstaged, untracked and conflicted
 entries. Refresh updates the evidence and the linked worktree list. Changed
 paths stay in memory and can be refreshed after restart. The list shows up to
-100 entries, while the overview shows the full count. Recent commits shows the
-last eight commits for the active worktree, including a detached HEAD. Commit
+100 entries, while the overview shows the full count. Filter the shown entries
+by current or previous path. Recent commits lists the last eight commits for the
+active worktree, including a detached HEAD. Commit
 history also stays in memory. Settings let you follow
 the system language and appearance or choose a preference. The available
 languages are English and Korean, with English as the fallback.

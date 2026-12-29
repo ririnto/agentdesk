@@ -101,6 +101,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .worktree-evidence ul, .worktree-evidence ol { list-style: none; padding: 0; }
 .worktree-evidence li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
   padding-block: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.change-filter { display: grid; gap: 4px; margin-block-start: 8px; max-width: 24rem; }
 .change-path { display: grid; gap: 4px; min-width: 0; }
 .change-path span, .change-status, .recent-commits li span { color: var(--muted); font-size: 0.875rem; }
 .change-status { display: flex; flex-wrap: wrap; gap: 4px 12px; }

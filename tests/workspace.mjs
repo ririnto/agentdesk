@@ -25,6 +25,8 @@ execFileSync("git", [
 execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "review", linked]);
 execFileSync("git", ["-C", atlas, "branch", "tracking"]);
 execFileSync("git", ["-C", atlas, "branch", "--set-upstream-to=tracking", "main"]);
+await writeFile(join(linked, "previous guide.txt"), "Fictional guide\n");
+execFileSync("git", ["-C", linked, "add", "previous guide.txt"]);
 execFileSync("git", [
   "-C", linked, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
   "commit", "--no-gpg-sign", "-qm", "Prepare linked review", "--allow-empty"
@@ -133,6 +135,14 @@ try {
   await page.getByRole("button", { name: "Refresh" }).click();
   await page.getByText("guide notes.txt", { exact: true }).waitFor();
   await page.getByText("Staged · Added", { exact: true }).waitFor();
+  const paths = page.locator(".changed-paths");
+  const filter = paths.getByRole("searchbox", { name: "Filter shown paths" });
+  await filter.fill("GUIDE NOTES");
+  await paths.getByRole("status").getByText("Matching paths 1").waitFor();
+  assert.equal(await paths.getByText("sample.txt", { exact: true }).count(), 0);
+  await filter.fill("missing.txt");
+  await paths.getByRole("status").getByText("No shown paths match.").waitFor();
+  assert.equal(await paths.getByRole("listitem").count(), 0);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   const canvas = page.locator("canvas");
   await canvas.waitFor();
@@ -146,6 +156,8 @@ try {
   await orbitButton.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  assert.equal(await filter.inputValue(), "");
+  await paths.getByText("sample.txt", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   await page.evaluate(() => window.scrollTo(0, 0));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -203,6 +215,15 @@ try {
   assert.equal(await compactCommits.getByText("Update the fictional guide", { exact: true }).count(), 0);
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "recent-commits-ko.png"), fullPage: true });
+  execFileSync("git", ["-C", linked, "mv", "previous guide.txt", "current guide.txt"]);
+  await compact.getByRole("button", { name: "새로 고침" }).click();
+  const compactPaths = compact.locator(".changed-paths");
+  const compactFilter = compactPaths.getByRole("searchbox", { name: "표시된 경로 검색" });
+  await compactFilter.fill("previous guide");
+  await compactPaths.getByRole("status").getByText("일치하는 경로 1").waitFor();
+  await compactPaths.getByText("current guide.txt", { exact: true }).waitFor();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "filtered-paths-ko.png"), fullPage: true });
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /^atlas main$/ }).click();
   await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
@@ -344,7 +365,7 @@ try {
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
   assert.ok(!savedProfile.includes("active_upstream"));
-  console.log("Pass: worktree evidence and recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: worktree evidence, path filtering and recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();
