@@ -1,22 +1,31 @@
-import { useEffect, useRef, useState } from "react";
-import type { Workspace } from "./host";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 
-export default function Topology({ workspaces, active, choose, fallback, summary }: {
-  workspaces: Workspace[];
+export type Connection = readonly [from: number, to: number];
+
+export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback }: {
+  nodes: { id: string; label: string; detail: string; title: string }[];
+  connections: Connection[];
   active: string;
-  choose: (root: string) => void;
+  choose: (id: string) => void;
+  unavailable: boolean;
+  label: string;
   fallback: string;
-  summary: string;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const chooseRef = useRef(choose);
-  chooseRef.current = choose;
+  const surface = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
+  const columns = Math.min(4, nodes.length);
+  const rows = Math.ceil(nodes.length / columns);
+  const count = nodes.length;
+  const positions = useMemo(() => Array.from({ length: count }, (_, index) => {
+    const row = Math.floor(index / columns);
+    const rowColumns = Math.min(columns, count - row * columns);
+    return { x: (index % columns + 0.5) / rowColumns, y: (row + 0.5) / rows };
+  }), [columns, count, rows]);
 
   useEffect(() => {
-    const host = box.current;
-    if (!host) return;
+    const host = surface.current;
+    if (!host || failed) return;
     let renderer: T.WebGLRenderer;
     try {
       renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
@@ -24,63 +33,58 @@ export default function Topology({ workspaces, active, choose, fallback, summary
       setFailed(true);
       return;
     }
+
     const canvas = renderer.domElement;
-    canvas.setAttribute("aria-hidden", "true");
     host.append(canvas);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const scene = new T.Scene();
-    const camera = new T.OrthographicCamera(-1, 1, 0.7, -0.7, 0.1, 10);
+    const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
     camera.position.z = 2;
-    const geometry = new T.CircleGeometry(0.065, 24);
-    const names = workspaces.slice(0, 8);
-    const materials = names.map(({ root }) => new T.MeshBasicMaterial({
-      color: root === active ? 0x31bdac : 0x8396ca
-    }));
-    const nodes = materials.map((material, index) => {
-      const node = new T.Mesh(geometry, material);
-      const angle = index * Math.PI * 2 / Math.max(names.length, 1);
-      node.position.set(Math.cos(angle) * 0.54, Math.sin(angle) * 0.46, 0);
-      scene.add(node);
-      return node;
-    });
+    const geometry = new T.BufferGeometry().setFromPoints(
+      connections.flatMap(([from, to]) => [from, to].map(index => {
+        const { x, y } = positions[index];
+        return new T.Vector3(x * 2 - 1, 1 - y * 2, 0);
+      }))
+    );
+    const material = new T.LineBasicMaterial();
+    scene.add(new T.LineSegments(geometry, material));
     const draw = () => {
       const width = host.clientWidth;
-      if (!width) return;
       const height = host.clientHeight;
-      camera.left = -0.7 * width / height;
-      camera.right = -camera.left;
-      camera.updateProjectionMatrix();
+      if (!width || !height) return;
+      material.color.set(getComputedStyle(host).getPropertyValue("--accent").trim());
       renderer.setSize(width, height, false);
       renderer.render(scene, camera);
     };
     const observer = new ResizeObserver(draw);
     observer.observe(host);
-    const click = (event: PointerEvent) => {
-      const rectangle = canvas.getBoundingClientRect();
-      const pointer = new T.Vector2(
-        2 * (event.clientX - rectangle.left) / rectangle.width - 1,
-        1 - 2 * (event.clientY - rectangle.top) / rectangle.height,
-      );
-      const ray = new T.Raycaster();
-      ray.setFromCamera(pointer, camera);
-      const hit = ray.intersectObjects(nodes)[0];
-      if (hit) chooseRef.current(names[nodes.findIndex(node => node === hit.object)].root);
-    };
     const lost = () => setFailed(true);
-    canvas.addEventListener("pointerup", click);
     canvas.addEventListener("webglcontextlost", lost);
     draw();
     return () => {
       observer.disconnect();
-      canvas.removeEventListener("pointerup", click);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.remove();
       geometry.dispose();
-      materials.forEach(material => material.dispose());
+      material.dispose();
       renderer.dispose();
     };
-  }, [workspaces, active, failed]);
+  }, [connections, failed, positions]);
 
-  if (failed) return <p role="status">{fallback}</p>;
-  return <><div className="topology" ref={box} />{workspaces.length > 8 && <p>{summary}</p>}</>;
+  return <>
+    <div className="topology" data-rows={rows} role="group" aria-label={label}>
+      {!failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
+      {nodes.map((node, index) => {
+        const { x, y } = positions[index];
+        return <button className="topology-node" type="button" key={node.id}
+          title={node.title} aria-pressed={node.id === active} aria-disabled={unavailable}
+          style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `calc(${100 / columns}% - 12px)` }}
+          onClick={() => { if (!unavailable) choose(node.id); }}>
+          <strong><bdi>{node.label}</bdi></strong>
+          <span><bdi>{node.detail}</bdi></span>
+        </button>;
+      })}
+    </div>
+    {failed && <p className="topology-note" role="status">{fallback}</p>}
+  </>;
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -6,16 +6,16 @@ import "@schema-stage/react/style.css";
 import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
+import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
 
-const Topology = lazy(() => import("./topology"));
-
-function WorkspaceStage({ active, workspaces, upstream, text, choose }: {
+function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable }: {
   active: Workspace;
   workspaces: Workspace[];
   upstream: Snapshot["active_upstream"];
   text: Copy;
   choose: (root: string) => void;
+  unavailable: boolean;
 }) {
   const document = parseStageDocument({
     version: 1, id: "worktree-overview", events: [],
@@ -39,10 +39,8 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose }: {
   });
   const slots = {
     documentId: document.id,
-    content: new Map([["topology", <Suspense fallback={null}>
-      <Topology workspaces={workspaces} active={active.root} choose={choose}
-        fallback={text.graphUnavailable} summary={text.graphHidden} />
-    </Suspense>]]),
+    content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces}
+      choose={choose} unavailable={unavailable} text={text} />]]),
   };
   return <section className="panel overview" aria-label={text.topology}>
     <h2>{text.topology}</h2>
@@ -310,7 +308,7 @@ function App() {
             </div>
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
-            text={text} choose={choose} />
+            text={text} choose={choose} unavailable={busy || composing} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
             stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
