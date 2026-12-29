@@ -43,6 +43,7 @@ pub enum Request {
     Refresh { root: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
+    RenameSessionDraft { root: String, name: String },
     SelectSessionDraft { root: String, name: Option<String> },
     SetPreferences { preferences: Preferences },
 }
@@ -197,26 +198,28 @@ impl Desk {
                 }
             }
             Request::CreateSessionDraft { root, name } => {
-                let name = name.trim();
-                if name.is_empty()
-                    || name.chars().take(MAX_DRAFT_NAME_CHARS + 1).count() > MAX_DRAFT_NAME_CHARS
-                    || name.chars().any(char::is_control)
-                {
-                    return Err(Error::InvalidSessionDraftName);
-                }
                 let workspace = next.workspace_mut(&root)?;
-                if workspace
-                    .session_drafts
-                    .iter()
-                    .any(|draft| draft.name.eq_ignore_ascii_case(name))
-                {
-                    return Err(Error::DuplicateSessionDraft);
-                }
+                let name = workspace.validated_draft_name(&name, None)?;
                 workspace.session_drafts.push(SessionDraft {
-                    name: name.to_owned(),
+                    name: name.clone(),
                     text: String::new(),
                 });
-                workspace.selected_session_draft = Some(name.to_owned());
+                workspace.selected_session_draft = Some(name);
+            }
+            Request::RenameSessionDraft { root, name } => {
+                let workspace = next.workspace_mut(&root)?;
+                let selected = workspace
+                    .selected_session_draft
+                    .as_deref()
+                    .ok_or(Error::UnknownSessionDraft)?;
+                let name = workspace.validated_draft_name(&name, Some(selected))?;
+                let draft = workspace
+                    .session_drafts
+                    .iter_mut()
+                    .find(|draft| draft.name == selected)
+                    .ok_or(Error::UnknownSessionDraft)?;
+                draft.name = name.clone();
+                workspace.selected_session_draft = Some(name);
             }
             Request::SelectSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -246,6 +249,24 @@ impl Desk {
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }
+    }
+}
+
+impl Workspace {
+    fn validated_draft_name(&self, name: &str, replacing: Option<&str>) -> Result<String, Error> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.chars().take(MAX_DRAFT_NAME_CHARS + 1).count() > MAX_DRAFT_NAME_CHARS
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidSessionDraftName);
+        }
+        if self.session_drafts.iter().any(|draft| {
+            Some(draft.name.as_str()) != replacing && draft.name.eq_ignore_ascii_case(name)
+        }) {
+            return Err(Error::DuplicateSessionDraft);
+        }
+        Ok(name.to_owned())
     }
 }
 
@@ -344,9 +365,21 @@ mod tests {
             Err(Error::DuplicateSessionDraft)
         ));
         assert!(matches!(
+            desk.dispatch(Request::RenameSessionDraft {
+                root: root.clone(),
+                name: " investigate ".into()
+            }),
+            Err(Error::DuplicateSessionDraft)
+        ));
+        desk.dispatch(Request::RenameSessionDraft {
+            root: root.clone(),
+            name: " Delivery notes ".into(),
+        })
+        .unwrap();
+        assert!(matches!(
             desk.dispatch(Request::SelectSessionDraft {
                 root: root.clone(),
-                name: Some("Unknown".into())
+                name: Some("Review".into())
             }),
             Err(Error::UnknownSessionDraft)
         ));
@@ -354,7 +387,10 @@ mod tests {
         let mut desk = Desk::load(&state, "en").unwrap();
         let result = desk.dispatch(Request::Snapshot).unwrap();
         let workspace = &result.workspaces[0];
-        assert_eq!(workspace.selected_session_draft.as_deref(), Some("Review"));
+        assert_eq!(
+            workspace.selected_session_draft.as_deref(),
+            Some("Delivery notes")
+        );
         assert_eq!(workspace.draft, "Default text.");
         assert_eq!(
             workspace.session_drafts,
@@ -364,7 +400,7 @@ mod tests {
                     text: "Look at the logs.".into()
                 },
                 SessionDraft {
-                    name: "Review".into(),
+                    name: "Delivery notes".into(),
                     text: "Review the diff.".into()
                 },
             ]

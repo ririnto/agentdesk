@@ -99,7 +99,8 @@ function App() {
     setBusy(true);
     setError(undefined);
     try {
-      const changingDraft = request.kind === "create_session_draft" || request.kind === "select_session_draft";
+      const namingDraft = request.kind === "create_session_draft" || request.kind === "rename_session_draft";
+      const changingDraft = namingDraft || request.kind === "select_session_draft";
       if (active && dirty && (changingDraft || request.kind === "open" || request.kind === "select")) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
@@ -108,7 +109,7 @@ function App() {
       if (next.active !== view?.active || changingDraft || request.kind === "save_draft") {
         setDraft(savedDraft(next.workspaces.find(item => item.root === next.active)));
       }
-      if (next.active !== view?.active || request.kind === "create_session_draft") setDraftName("");
+      if (next.active !== view?.active || namingDraft) setDraftName("");
       if (request.kind === "open") {
         setFolder("");
         if (focusOpened) focusAfterOpen.current = next.active;
@@ -217,7 +218,14 @@ function App() {
                     }}
                     onKeyUp={() => { draftNameImeKey.current = false; }}
                     onBlur={() => { draftNameImeKey.current = false; }} />
-                  <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
+                  <div className="actions">
+                    <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
+                    {active.selected_session_draft !== null && <button type="button"
+                      disabled={busy || composing || !draftName.trim()}
+                      onClick={() => void update({ kind: "rename_session_draft", root: active.root, name: draftName })}>
+                      {text.renameDraft}
+                    </button>}
+                  </div>
                 </div>
               </form>
             </details>
