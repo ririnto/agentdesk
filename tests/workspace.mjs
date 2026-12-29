@@ -160,7 +160,26 @@ try {
   assert.equal(await restoredSessions.inputValue(), "Investigate");
   await restoredSessions.selectOption("Review");
   await restored.waitForFunction(() => document.querySelector("#request-draft")?.value === "Review the diff.");
-  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, and named session drafts after restart.");
+
+  const imeName = restored.getByLabel("초안 이름");
+  await imeName.focus();
+  await imeName.evaluate(input => {
+    const form = input.form;
+    form.dataset.testSubmissions = "0";
+    form.addEventListener("submit", () => {
+      form.dataset.testSubmissions = String(Number(form.dataset.testSubmissions) + 1);
+    });
+    input.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Unidentified", keyCode: 229, bubbles: true, cancelable: true,
+    }));
+  });
+  await restored.keyboard.insertText("한");
+  await imeName.press("Enter");
+  assert.equal(await imeName.evaluate(input => input.form.dataset.testSubmissions), "0");
+  assert.equal(await imeName.inputValue(), "한");
+  await imeName.press("Enter");
+  await restored.waitForFunction(() => document.querySelector(".session-drafts select")?.value === "한");
+  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, named session drafts after restart, and draft-name IME Enter handling.");
 } finally {
   host.close();
   await browser.close();

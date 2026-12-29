@@ -58,6 +58,7 @@ function App() {
   const [folder, setFolder] = useState("");
   const [draft, setDraft] = useState("");
   const [draftName, setDraftName] = useState("");
+  const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -206,7 +207,16 @@ function App() {
                 <label htmlFor="session-draft-name">{text.draftName}</label>
                 <div className="actions">
                   <input id="session-draft-name" value={draftName} maxLength={80} disabled={busy}
-                    onChange={event => setDraftName(event.currentTarget.value)} />
+                    onChange={event => setDraftName(event.currentTarget.value)}
+                    onKeyDown={event => {
+                      // WebKitGTK can send an IME keydown before Enter with isComposing cleared.
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+                        draftNameImeKey.current = true;
+                      }
+                      if (event.key === "Enter" && draftNameImeKey.current) event.preventDefault();
+                    }}
+                    onKeyUp={() => { draftNameImeKey.current = false; }}
+                    onBlur={() => { draftNameImeKey.current = false; }} />
                   <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
                 </div>
               </form>
