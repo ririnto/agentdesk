@@ -1,5 +1,6 @@
 mod codex;
 mod git;
+pub mod integration;
 
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,

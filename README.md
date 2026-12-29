@@ -95,3 +95,6 @@ the worktree overview and hosts a lazy Three.js WebGL2 topology. The topology sh
 repository. Use **Current repository only** to focus on related worktrees.
 The buttons support keyboard selection with or without WebGL2.
 Native Rust handles local Git and persistence. The frontend requires no Wasm.
+
+The Rust core also models [checked pull-request integration](docs/checked-pull-request-queue.md),
+including independent review, platform gates and deterministic batch isolation.
