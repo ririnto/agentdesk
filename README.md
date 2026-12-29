@@ -11,7 +11,9 @@ draft in the composer. Deletion
 requires confirmation and returns to the default draft. The sidebar lists
 available linked worktrees for the active repository. Select one to open it.
 Close a worktree to move it out of the active list. Reopen it from **Closed worktrees**
-to resume the selected draft, including after an app restart.
+to resume the selected draft, including after an app restart. Use **Switch worktree**
+or press Ctrl+K or Command+K to find another saved worktree by name, branch, or
+path. Press Enter to open the only matching result, or Tab to choose among several.
 The worktree overview shows configured upstream branches and their local ahead
 and behind counts. Refresh compares against the locally available upstream ref.
 Expand Changed paths to inspect staged, unstaged, untracked and conflicted

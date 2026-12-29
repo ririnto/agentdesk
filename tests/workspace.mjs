@@ -459,12 +459,41 @@ try {
   const afterDuplicate = await newPage(host, { width: 360, height: 640 }, true);
   await afterDuplicate.getByRole("heading", { name: "orbit", exact: true }).waitFor();
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Only the variation changes.");
+  const switchDraft = afterDuplicate.getByLabel("요청 초안");
+  await switchDraft.fill("Unsaved variation before switching.");
+  await afterDuplicate.keyboard.press("Control+k");
+  const switcher = afterDuplicate.getByRole("dialog", { name: "워크트리 전환" });
+  const search = switcher.getByRole("searchbox");
+  await search.fill("no-matching-worktree");
+  await switcher.getByRole("status").getByText("일치하는 워크트리가 없습니다.").waitFor();
+  await afterDuplicate.keyboard.press("Escape");
+  await switcher.waitFor({ state: "hidden" });
+  assert.equal(await switchDraft.evaluate(element => element === document.activeElement), true);
+  assert.equal(await switchDraft.inputValue(), "Unsaved variation before switching.");
+
+  await afterDuplicate.keyboard.press("Control+k");
+  await search.fill("atlas");
+  assert.equal(await switcher.getByRole("listitem").count(), 2);
+  await search.press("Enter");
+  assert.equal(await switcher.isVisible(), true);
+  await search.fill("Atlas-Review");
+  await afterDuplicate.screenshot({ path: join(evidence, "switch-worktree-ko.png") });
+  await search.press("Enter");
+  await switcher.waitFor({ state: "hidden" });
+  await afterDuplicate.getByRole("heading", { name: "atlas-review", exact: true }).waitFor();
+  await afterDuplicate.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
+
+  await afterDuplicate.getByRole("button", { name: "워크트리 전환", exact: true }).click();
+  await search.fill("docs");
+  await search.press("Enter");
+  await switcher.waitFor({ state: "hidden" });
+  await afterDuplicate.waitForFunction(() => document.querySelector("#request-draft")?.value === "Unsaved variation before switching.");
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
   assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
     !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
-  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();
