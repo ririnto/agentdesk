@@ -15,6 +15,7 @@ pub struct Worktree {
     pub branch: Option<String>,
     pub changed: usize,
     pub evidence: WorktreeEvidence,
+    pub common_directory: Option<String>,
     pub linked_worktrees: Vec<LinkedWorktree>,
 }
 
@@ -153,6 +154,7 @@ impl Worktree {
         }
         Ok(Self {
             linked_worktrees: linked_worktrees(&root),
+            common_directory: common_directory(&root),
             evidence: WorktreeEvidence {
                 changes,
                 // Keep history tied to the HEAD that produced the status snapshot.
@@ -184,6 +186,27 @@ fn worktree_root(path: &Path) -> Result<String, InspectError> {
         .strip_suffix('\n')
         .ok_or(InspectError::UnsupportedPath)?
         .to_owned())
+}
+
+fn common_directory(root: &str) -> Option<String> {
+    let output = git(
+        Path::new(root),
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let directory = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .strip_suffix('\n')?;
+    Path::new(directory)
+        .canonicalize()
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
 }
 
 pub fn staged_diff(root: &str) -> DiffPreview {
@@ -533,6 +556,8 @@ mod tests {
             Some(root_history)
         );
         assert_ne!(main.root, review.root);
+        assert!(main.common_directory.is_some());
+        assert_eq!(main.common_directory, review.common_directory);
         assert_eq!(
             main.linked_worktrees,
             vec![LinkedWorktree {
