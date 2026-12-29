@@ -4,14 +4,28 @@ use std::process::{Command, Output};
 use serde::{Deserialize, Serialize};
 
 const MAX_CHANGE_ROWS: usize = 100;
+const RECENT_COMMIT_LIMIT: &str = "--max-count=8";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Worktree {
     pub root: String,
     pub branch: Option<String>,
     pub changed: usize,
-    pub changes: Vec<Change>,
+    pub evidence: WorktreeEvidence,
     pub linked_worktrees: Vec<LinkedWorktree>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorktreeEvidence {
+    pub changes: Vec<Change>,
+    pub recent_commits: Option<Vec<CommitSummary>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommitSummary {
+    pub id: String,
+    pub committed_at: String,
+    pub subject: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -91,6 +105,7 @@ impl Worktree {
         }
 
         let mut branch = None;
+        let mut head = None;
         let mut changed = 0;
         let mut changes = Vec::new();
         let mut entries = output.stdout.split(|byte| *byte == 0);
@@ -99,6 +114,8 @@ impl Worktree {
                 if name != b"(detached)" {
                     branch = Some(String::from_utf8_lossy(name).into_owned());
                 }
+            } else if let Some(oid) = entry.strip_prefix(b"# branch.oid ") {
+                head = std::str::from_utf8(oid).ok();
             } else if let [kind @ (b'1' | b'2' | b'u' | b'?'), b' ', ..] = entry {
                 changed += 1;
                 let previous_path = if *kind == b'2' { entries.next() } else { None };
@@ -109,10 +126,14 @@ impl Worktree {
         }
         Ok(Self {
             linked_worktrees: linked_worktrees(&root),
+            evidence: WorktreeEvidence {
+                changes,
+                // Keep history tied to the HEAD that produced the status snapshot.
+                recent_commits: head.and_then(|oid| recent_commits(Path::new(&root), oid)),
+            },
             root,
             branch,
             changed,
-            changes,
         })
     }
 
@@ -124,6 +145,46 @@ impl Worktree {
     }
 }
 
+fn recent_commits(root: &Path, head: &str) -> Option<Vec<CommitSummary>> {
+    if head == "(initial)" {
+        return Some(Vec::new());
+    }
+    if head.is_empty() || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let output = git(
+        root,
+        &[
+            "log",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-decorate",
+            "--no-color",
+            "--encoding=UTF-8",
+            "--abbrev=12",
+            RECENT_COMMIT_LIMIT,
+            "-z",
+            "--format=%h%x00%cs%x00%s",
+            head,
+            "--",
+        ],
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut fields = output.stdout.strip_suffix(&[0])?.split(|byte| *byte == 0);
+    let mut commits = Vec::new();
+    while let Some(id) = fields.next() {
+        commits.push(CommitSummary {
+            id: std::str::from_utf8(id).ok()?.to_owned(),
+            committed_at: std::str::from_utf8(fields.next()?).ok()?.to_owned(),
+            subject: display_text(fields.next()?),
+        });
+    }
+    Some(commits)
+}
+
 fn read_change(
     kind: u8,
     entry: &[u8],
@@ -131,7 +192,7 @@ fn read_change(
 ) -> Result<Change, InspectError> {
     if kind == b'?' {
         return Ok(Change {
-            path: display_path(&entry[2..]),
+            path: display_text(&entry[2..]),
             previous_path: None,
             index: None,
             worktree: Some(FileStatus::Untracked),
@@ -152,17 +213,17 @@ fn read_change(
         .nth(fields - 3)
         .ok_or(InspectError::StatusUnavailable)?;
     Ok(Change {
-        path: display_path(path),
-        previous_path: previous_path.map(display_path),
+        path: display_text(path),
+        previous_path: previous_path.map(display_text),
         index: FileStatus::read(*index),
         worktree: FileStatus::read(*worktree),
         conflicted: kind == b'u',
     })
 }
 
-fn display_path(path: &[u8]) -> String {
+fn display_text(bytes: &[u8]) -> String {
     let mut display = String::new();
-    for character in String::from_utf8_lossy(path).chars() {
+    for character in String::from_utf8_lossy(bytes).chars() {
         if character.is_control()
             || matches!(character, '\\' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         {
@@ -217,6 +278,7 @@ fn git(path: &Path, args: &[&str]) -> std::io::Result<Output> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_INDEX_FILE")
+        .env("GIT_NO_LAZY_FETCH", "1")
         .output()
 }
 
@@ -261,12 +323,41 @@ mod tests {
             &repo,
             &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
         );
+        setup_git(
+            &linked,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "--no-gpg-sign",
+                "--allow-empty",
+                "-qm",
+                "검토 준비",
+            ],
+        );
         setup_git(&linked, &["mv", "note.txt", "renamed.txt"]);
         fs::write(linked.join("renamed.txt"), "unstaged edit").unwrap();
         fs::write(linked.join("draft notes.txt"), "untracked").unwrap();
 
         let main = Worktree::inspect(&repo).unwrap();
         let review = Worktree::inspect(&linked).unwrap();
+        let root_history = main.evidence.recent_commits.as_ref().unwrap();
+        let linked_history = review.evidence.recent_commits.as_ref().unwrap();
+        assert_eq!(root_history.len(), 1);
+        assert_eq!(linked_history.len(), 2);
+        assert_eq!(linked_history[0].subject, "검토 준비");
+        assert_eq!(linked_history[0].id.len(), 12);
+        assert_eq!(linked_history[0].committed_at.len(), 10);
+        assert_eq!(linked_history[1], root_history[0]);
+        setup_git(&repo, &["switch", "--detach", "-q"]);
+        let detached = Worktree::inspect(&repo).unwrap();
+        assert_eq!(detached.branch, None);
+        assert_eq!(
+            detached.evidence.recent_commits.as_ref(),
+            Some(root_history)
+        );
         assert_ne!(main.root, review.root);
         assert_eq!(
             main.linked_worktrees,
@@ -295,7 +386,7 @@ mod tests {
             (Some("review"), 2)
         );
         assert_eq!(
-            review.changes,
+            review.evidence.changes,
             vec![
                 Change {
                     path: "renamed.txt".into(),
@@ -336,7 +427,37 @@ mod tests {
         }
         let worktree = Worktree::inspect(repo.path()).unwrap();
         assert_eq!(worktree.changed, MAX_CHANGE_ROWS + 1);
-        assert_eq!(worktree.changes.len(), MAX_CHANGE_ROWS);
+        assert_eq!(worktree.evidence.changes.len(), MAX_CHANGE_ROWS);
+    }
+
+    #[test]
+    fn recent_history_is_limited_to_the_latest_eight_commits() {
+        let repo = tempfile::tempdir().unwrap();
+        setup_git(repo.path(), &["init", "-q", "-b", "main"]);
+        for index in 1..=9 {
+            setup_git(
+                repo.path(),
+                &[
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--no-gpg-sign",
+                    "--allow-empty",
+                    "-qm",
+                    &format!("Commit {index}"),
+                ],
+            );
+        }
+        let commits = Worktree::inspect(repo.path())
+            .unwrap()
+            .evidence
+            .recent_commits
+            .unwrap();
+        assert_eq!(commits.len(), 8);
+        assert_eq!(commits.first().unwrap().subject, "Commit 9");
+        assert_eq!(commits.last().unwrap().subject, "Commit 2");
     }
 
     #[test]
@@ -352,6 +473,7 @@ mod tests {
             repo.canonicalize().unwrap()
         );
         assert_eq!(worktree.branch.as_deref(), Some("first"));
+        assert_eq!(worktree.evidence.recent_commits, Some(Vec::new()));
         assert_eq!(
             Worktree::inspect(temp.path()),
             Err(InspectError::InvalidWorktree)

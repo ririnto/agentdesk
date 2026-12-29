@@ -24,6 +24,7 @@ export type Snapshot = {
     worktree: FileStatus | null;
     conflicted: boolean;
   }[] | null;
+  recent_commits: { id: string; committed_at: string; subject: string }[] | null;
   preferences: Preferences;
   system_language: "english" | "korean";
 };
