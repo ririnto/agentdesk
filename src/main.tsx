@@ -1,0 +1,178 @@
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { parseStageDocument } from "@schema-stage/core";
+import { SchemaStage } from "@schema-stage/react";
+import "@schema-stage/react/style.css";
+import "./style.css";
+import { catalog, type Copy } from "./copy";
+import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
+
+const Topology = lazy(() => import("./topology"));
+
+function WorkspaceStage({ active, workspaces, text, choose }: {
+  active: Workspace;
+  workspaces: Workspace[];
+  text: Copy;
+  choose: (root: string) => void;
+}) {
+  const document = parseStageDocument({
+    version: 1, id: "worktree-overview", events: [],
+    schema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object", additionalProperties: false,
+      properties: {
+        branch: { type: "string", title: text.branch },
+        changed: { type: "integer", title: text.changes },
+      },
+      required: ["branch", "changed"],
+    },
+    data: { branch: active.branch ?? text.detached, changed: active.changed },
+    layout: [
+      { type: "group", id: "state", columns: 2, children: [
+        { type: "metric", id: "branch", label: text.branch, value: { ref: "#/properties/branch" } },
+        { type: "metric", id: "changes", label: text.changes, value: { ref: "#/properties/changed" } },
+      ] },
+      { type: "slot", id: "topology", fallback: text.graphUnavailable },
+    ],
+  });
+  const slots = {
+    documentId: document.id,
+    content: new Map([["topology", <Suspense fallback={null}>
+      <Topology workspaces={workspaces} active={active.root} choose={choose}
+        fallback={text.graphUnavailable} summary={text.graphHidden} />
+    </Suspense>]]),
+  };
+  return <section className="panel overview" aria-label={text.topology}>
+    <h2>{text.topology}</h2>
+    <SchemaStage document={document} slots={slots} onEvent={() => {}} />
+  </section>;
+}
+
+function App() {
+  const [view, setView] = useState<Snapshot>();
+  const [folder, setFolder] = useState("");
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const inFlight = useRef(false);
+  const active = view?.workspaces.find(item => item.root === view.active);
+  const dirty = active !== undefined && active.draft !== draft;
+  const preferences = view?.preferences ?? { language: "system", appearance: "system" };
+  const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
+  const text = catalog[language];
+
+  useEffect(() => {
+    document.documentElement.lang = language === "korean" ? "ko" : "en";
+    document.documentElement.dataset.appearance = preferences.appearance;
+  }, [language, preferences.appearance]);
+
+  useEffect(() => {
+    send({ kind: "snapshot" }).then(snapshot => {
+      setView(snapshot);
+      setDraft(snapshot.workspaces.find(item => item.root === snapshot.active)?.draft ?? "");
+    }).catch(reason => setError(typeof reason === "string" ? reason : "unknown"));
+  }, []);
+
+  async function update(request: Request) {
+    if (inFlight.current || composing) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (active && dirty && (request.kind === "open" || request.kind === "select")) {
+        setView(await send({ kind: "save_draft", root: active.root, text: draft }));
+      }
+      const next = await send(request);
+      setView(next);
+      if (next.active !== view?.active || request.kind === "save_draft") {
+        setDraft(next.workspaces.find(item => item.root === next.active)?.draft ?? "");
+      }
+      if (request.kind === "open") setFolder("");
+    } catch (reason) {
+      setError(typeof reason === "string" ? reason : "unknown");
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  function open(event: FormEvent) {
+    event.preventDefault();
+    if (folder.trim()) void update({ kind: "open", path: folder });
+  }
+
+  function choose(root: string) {
+    if (root !== view?.active) void update({ kind: "select", root });
+  }
+
+  const errorMessage = error
+    ? Object.hasOwn(text, error) ? text[error as keyof Copy] : text.unknown
+    : undefined;
+
+  return <div className="shell">
+    <header className="bar">
+      <h1>AgentDesk</h1>
+      <details className="settings">
+        <summary>{text.settings}</summary>
+        <div className="setting-options">
+          <label>{text.language}
+            <select value={preferences.language} disabled={!view || busy}
+              onChange={event => void update({ kind: "set_preferences",
+                preferences: { ...preferences, language: event.currentTarget.value as Language } })}>
+              <option value="system">{text.system}</option><option value="english">English</option><option value="korean">한국어</option>
+            </select>
+          </label>
+          <label>{text.appearance}
+            <select value={preferences.appearance} disabled={!view || busy}
+              onChange={event => void update({ kind: "set_preferences",
+                preferences: { ...preferences, appearance: event.currentTarget.value as Appearance } })}>
+              <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
+            </select>
+          </label>
+        </div>
+      </details>
+    </header>
+    {errorMessage && <p role="alert" className="error">{errorMessage}</p>}
+    <div className="layout">
+      <aside className="panel rail">
+        <h2>{text.workspaces}</h2>
+        <form onSubmit={open}>
+          <label htmlFor="worktree-path">{text.folder}</label>
+          <input id="worktree-path" type="text" autoComplete="off" spellCheck={false}
+            value={folder} onChange={event => setFolder(event.currentTarget.value)} />
+          <button className="primary" disabled={busy || !view || !folder.trim()}>{text.open}</button>
+        </form>
+        <nav aria-label={text.workspaces}>
+          {view?.workspaces.map(item => <button key={item.root} type="button" className="worktree"
+            aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
+            <strong>{item.name}</strong><span>{item.branch ?? text.detached}</span>
+          </button>)}
+        </nav>
+      </aside>
+      <main className="workspace">
+        {active && view ? <>
+          <div className="workspace-title">
+            <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
+            <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+          </div>
+          <WorkspaceStage active={active} workspaces={view.workspaces} text={text} choose={choose} />
+          <section className="panel composer">
+            <label htmlFor="request-draft">{text.draft}</label>
+            <textarea id="request-draft" placeholder={text.hint} value={draft} rows={6}
+              maxLength={16384} readOnly={busy}
+              onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+              onChange={event => setDraft(event.currentTarget.value)} />
+            <div className="actions">
+              <button className="primary" disabled={!dirty || busy || composing}
+                onClick={() => void update({ kind: "save_draft", root: active.root, text: draft })}>{text.save}</button>
+              <span role="status">{dirty ? text.unsaved : active.draft ? text.saved : ""}</span>
+            </div>
+          </section>
+        </> : <p className="panel empty">{text.empty}</p>}
+      </main>
+    </div>
+  </div>;
+}
+
+createRoot(document.getElementById("app")!).render(<App />);

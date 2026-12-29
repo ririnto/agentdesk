@@ -1,0 +1,13 @@
+[package]
+name = "agentdesk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+agentdesk-core = { path = "../crates/core" }
+sys-locale = "0.3.2"
+tauri = "2"

@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
+import { createInterface } from "node:readline";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { chromium } from "playwright";
+const fixture = await mkdtemp(join(tmpdir(), "agentdesk-synthetic-"));
+const state = join(fixture, "state");
+const evidence = process.env.EVIDENCE_DIR || join(fixture, "evidence");
+await mkdir(evidence, { recursive: true });
+const atlas = join(fixture, "atlas");
+const orbit = join(fixture, "orbit");
+execFileSync("git", ["init", "-q", "-b", "main", atlas]);
+execFileSync("git", ["init", "-q", "-b", "docs", orbit]);
+await writeFile(join(orbit, "sample.txt"), "Fictional guide\n");
+const url = process.env.AGENTDESK_FIXTURE_URL || "http://127.0.0.1:1420/";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_BINARY,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+});
+
+function startHost(locale) {
+  const process = spawn("target/debug/examples/fixture_host", [state, locale], {
+    stdio: ["pipe", "pipe", "inherit"]
+  });
+  const lines = createInterface({ input: process.stdout });
+  const pending = [];
+  lines.on("line", line => {
+    const { resolve, reject } = pending.shift();
+    const result = JSON.parse(line);
+    if ("Ok" in result) resolve(result.Ok);
+    else reject(new Error(result.Err));
+  });
+  process.on("exit", () => {
+    for (const item of pending) item.reject(new Error("Fixture host exited"));
+  });
+  return {
+    send: request => new Promise((resolve, reject) => {
+      pending.push({ resolve, reject });
+      process.stdin.write(JSON.stringify(request) + "\n");
+    }),
+    close: () => process.stdin.end()
+  };
+}
+
+async function newPage(host, viewport, withoutWebGL = false) {
+  const page = await browser.newPage({ viewport });
+  await page.exposeFunction("agentDeskFixture", host.send);
+  if (withoutWebGL) {
+    await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+        if (kind === "webgl2") return null;
+        return getContext.call(this, kind, ...args);
+      };
+    });
+  }
+  await page.goto(url);
+  return page;
+}
+
+let host = startHost("fr-FR");
+try {
+  const page = await newPage(host, { width: 1280, height: 800 });
+  const input = page.getByLabel("Git worktree folder");
+  const open = page.getByRole("button", { name: "Open worktree" });
+  await input.fill(atlas);
+  await input.press("Enter");
+  await page.getByRole("heading", { name: "atlas" }).waitFor();
+  await page.getByLabel("Request draft").fill("Explain the sample parser.");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("status").getByText("Draft saved locally").waitFor();
+
+  await input.fill(orbit);
+  await open.click();
+  await page.getByRole("heading", { name: "orbit" }).waitFor();
+  await page.getByLabel("Request draft").fill("Review the fictional guide.");
+  const canvas = page.locator("canvas");
+  await canvas.waitFor();
+  const box = await canvas.boundingBox();
+  assert.ok(box);
+  await canvas.click({ position: { x: box.width / 2 + 0.54 * box.height / 1.4, y: box.height / 2 } });
+  await page.getByRole("heading", { name: "atlas" }).waitFor();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
+  const orbitButton = page.getByRole("navigation", { name: "Worktrees" }).getByRole("button", { name: /orbit/ });
+  await orbitButton.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "orbit" }).waitFor();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(evidence, "workspace-wide.png") });
+  await page.close();
+  host.close();
+
+  host = startHost("ko-KR");
+  const compact = await newPage(host, { width: 360, height: 640 }, true);
+  await compact.getByRole("heading", { name: "orbit" }).waitFor();
+  assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
+  await compact.getByText("워크트리 목록에서 선택을 변경하세요.").waitFor();
+  await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas/ }).click();
+  await compact.getByRole("heading", { name: "atlas" }).waitFor();
+  assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Explain the sample parser.");
+  await compact.getByText("설정", { exact: true }).click();
+  await compact.getByLabel("화면 모드").selectOption("dark");
+  await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  await compact.getByText("설정", { exact: true }).click();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
+  await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
+  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, and no-WebGL fallback.");
+} finally {
+  host.close();
+  await browser.close();
+}

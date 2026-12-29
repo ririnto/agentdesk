@@ -1,0 +1,7 @@
+{
+  "identifier": "workspace",
+  "description": "The bundled workspace window can invoke the typed workspace command.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": ["allow-workspace"]
+}
