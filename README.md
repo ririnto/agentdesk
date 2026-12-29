@@ -8,6 +8,8 @@ and keeps a default request draft and optional named session drafts for each
 worktree. Rename or delete the active named draft in the composer. Deletion
 requires confirmation and returns to the default draft. The sidebar lists
 available linked worktrees for the active repository. Select one to open it.
+Close a worktree to hide it from the sidebar. Reopen it to resume its saved
+drafts.
 The worktree overview shows configured upstream branches and their local ahead
 and behind counts. Refresh compares against the locally available upstream ref.
 Expand Changed paths to inspect staged, unstaged, untracked and conflicted
