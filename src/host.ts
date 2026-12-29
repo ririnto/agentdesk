@@ -16,6 +16,7 @@ export type Workspace = {
 type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked";
 export type Snapshot = {
   codex_on_path: boolean | null;
+  codex_launcher_path: string | null;
   workspaces: Workspace[];
   active: string | null;
   active_changes: {

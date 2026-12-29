@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile, mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -14,8 +14,9 @@ const atlas = join(fixture, "atlas");
 const orbit = join(fixture, "orbit");
 const linked = join(fixture, "atlas-review");
 const launchers = join(fixture, "fixture-bin");
+const launcher = join(launchers, process.platform === "win32" ? "codex.cmd" : "codex");
 await mkdir(launchers);
-await writeFile(join(launchers, process.platform === "win32" ? "codex.cmd" : "codex"), "fixture", { mode: 0o755 });
+await writeFile(launcher, "fixture", { mode: 0o755 });
 execFileSync("git", ["init", "-q", "-b", "main", atlas]);
 execFileSync("git", [
   "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
@@ -85,6 +86,7 @@ try {
   assert.ok(beforeCheck);
   await checkCodex.press("Enter");
   await page.getByText("Codex launcher found on PATH.", { exact: true }).waitFor();
+  assert.ok((await page.locator(".provider-check code").textContent())?.endsWith(await realpath(launcher)));
   assert.equal((await checkCodex.boundingBox())?.x, beforeCheck.x);
   assert.ok(await checkCodex.evaluate(button => button === document.activeElement));
   await settings.click();
@@ -293,6 +295,7 @@ try {
   assert.equal(await afterDelete.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
+  assert.ok(!savedProfile.includes("codex_launcher_path"));
   console.log("Pass: worktree evidence and recent commits, draft isolation, rename, confirmed deletion and restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
