@@ -155,6 +155,12 @@ function App() {
             </select>
           </label>
         </div>
+        <div className="actions provider-check">
+          <button type="button" disabled={!view || busy || composing}
+            onClick={() => void update({ kind: "check_codex" })}>{text.checkCodex}</button>
+          <span role="status">{view?.codex_on_path === true ? text.codexFound
+            : view?.codex_on_path === false ? text.codexMissing : null}</span>
+        </div>
       </details>
     </header>
     {errorMessage && <p role="alert" className="error">{errorMessage}</p>}

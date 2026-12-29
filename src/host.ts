@@ -15,6 +15,7 @@ export type Workspace = {
 };
 type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked";
 export type Snapshot = {
+  codex_on_path: boolean | null;
   workspaces: Workspace[];
   active: string | null;
   active_changes: {
@@ -28,7 +29,7 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" }
+  | { kind: "snapshot" | "check_codex" }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh"; root: string }
   | { kind: "save_draft"; root: string; text: string }

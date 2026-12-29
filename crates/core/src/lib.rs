@@ -1,3 +1,4 @@
+mod codex;
 mod git;
 
 pub use git::{Change, FileStatus, LinkedWorktree};
@@ -39,6 +40,7 @@ pub struct Preferences {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
+    CheckCodex,
     Open { path: String },
     Select { root: String },
     Refresh { root: String },
@@ -80,6 +82,7 @@ struct SavedState {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
+    pub codex_on_path: Option<bool>,
     pub workspaces: Vec<Workspace>,
     pub active: Option<String>,
     pub active_changes: Option<Vec<Change>>,
@@ -114,6 +117,7 @@ impl From<InspectError> for Error {
 }
 
 pub struct Desk {
+    codex_on_path: Option<bool>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -133,6 +137,7 @@ impl Desk {
             _ => Language::English,
         };
         Ok(Self {
+            codex_on_path: None,
             path,
             system_language,
             state,
@@ -144,10 +149,14 @@ impl Desk {
         if matches!(request, Request::Snapshot) {
             return Ok(self.snapshot());
         }
+        if matches!(request, Request::CheckCodex) {
+            self.codex_on_path = Some(codex::on_path(std::env::var_os("PATH").as_deref()));
+            return Ok(self.snapshot());
+        }
         let mut next = self.state.clone();
         let mut changes = None;
         match request {
-            Request::Snapshot => unreachable!(),
+            Request::Snapshot | Request::CheckCodex => unreachable!(),
             Request::Open { path } => {
                 if path.trim().is_empty() {
                     return Err(Error::InvalidWorktree);
@@ -254,6 +263,7 @@ impl Desk {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            codex_on_path: self.codex_on_path,
             workspaces: self.state.workspaces.clone(),
             active: self.state.active.clone(),
             active_changes: self
