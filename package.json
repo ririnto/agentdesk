@@ -21,13 +21,13 @@
     "@tauri-apps/api": "2.13.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "three": "0.183.2"
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@types/three": "^0.183.0",
+    "@types/three": "^0.188.0",
     "playwright": "1.66.1",
     "typescript": "^7.1.2",
     "vite": "8.4.6"
