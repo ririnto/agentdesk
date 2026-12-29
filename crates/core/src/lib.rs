@@ -53,6 +53,7 @@ pub enum Request {
     ReadCommitDiff { root: String, id: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
+    DuplicateSessionDraft { root: String, draft: SessionDraft },
     RenameSessionDraft { root: String, name: String },
     DeleteSessionDraft { root: String, name: String },
     SelectSessionDraft { root: String, name: Option<String> },
@@ -308,20 +309,7 @@ impl Desk {
                 existing.linked_worktrees = inspected.linked_worktrees;
             }
             Request::SaveDraft { root, text } => {
-                if text.chars().take(MAX_DRAFT_CHARS + 1).count() > MAX_DRAFT_CHARS {
-                    return Err(Error::DraftTooLong);
-                }
-                let workspace = next.workspace_mut(&root)?;
-                if let Some(name) = &workspace.selected_session_draft {
-                    let session = workspace
-                        .session_drafts
-                        .iter_mut()
-                        .find(|draft| &draft.name == name)
-                        .ok_or(Error::UnknownSessionDraft)?;
-                    session.text = text;
-                } else {
-                    workspace.draft = text;
-                }
+                next.workspace_mut(&root)?.set_current_draft(text)?;
             }
             Request::CreateSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -330,6 +318,14 @@ impl Desk {
                     name: name.clone(),
                     text: String::new(),
                 });
+                workspace.selected_session_draft = Some(name);
+            }
+            Request::DuplicateSessionDraft { root, mut draft } => {
+                let workspace = next.workspace_mut(&root)?;
+                let name = workspace.validated_draft_name(&draft.name, None)?;
+                workspace.set_current_draft(draft.text.clone())?;
+                draft.name = name.clone();
+                workspace.session_drafts.push(draft);
                 workspace.selected_session_draft = Some(name);
             }
             Request::RenameSessionDraft { root, name } => {
@@ -437,6 +433,23 @@ impl Desk {
 }
 
 impl Workspace {
+    fn set_current_draft(&mut self, text: String) -> Result<(), Error> {
+        if text.chars().take(MAX_DRAFT_CHARS + 1).count() > MAX_DRAFT_CHARS {
+            return Err(Error::DraftTooLong);
+        }
+        if let Some(name) = &self.selected_session_draft {
+            let draft = self
+                .session_drafts
+                .iter_mut()
+                .find(|draft| &draft.name == name)
+                .ok_or(Error::UnknownSessionDraft)?;
+            draft.text = text;
+        } else {
+            self.draft = text;
+        }
+        Ok(())
+    }
+
     fn validated_draft_name(&self, name: &str, replacing: Option<&str>) -> Result<String, Error> {
         let name = name.trim();
         if name.is_empty()
@@ -690,6 +703,62 @@ mod tests {
         assert_eq!(snapshot.workspaces[1].root, orbit);
         assert_eq!(snapshot.preferences.language, Language::Korean);
         assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn duplicate_session_draft_saves_the_source_and_copy_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = worktree(dir.path(), "sample");
+        let profile = dir.path().join("profile");
+        let mut desk = Desk::load(&profile, "en-US").unwrap();
+        let snapshot = desk
+            .dispatch(Request::Open {
+                path: fixture.to_str().unwrap().into(),
+            })
+            .unwrap();
+        let root = snapshot.active.unwrap();
+
+        desk.dispatch(Request::DuplicateSessionDraft {
+            root: root.clone(),
+            draft: SessionDraft {
+                name: "Variation".into(),
+                text: "Pending default edit".into(),
+            },
+        })
+        .unwrap();
+        let before = fs::read(profile.join("workspace-v1.json")).unwrap();
+        assert!(matches!(
+            desk.dispatch(Request::DuplicateSessionDraft {
+                root: root.clone(),
+                draft: SessionDraft {
+                    name: "variation".into(),
+                    text: "Do not save on failure".into(),
+                },
+            }),
+            Err(Error::DuplicateSessionDraft)
+        ));
+        assert_eq!(fs::read(profile.join("workspace-v1.json")).unwrap(), before);
+
+        desk.dispatch(Request::DuplicateSessionDraft {
+            root: root.clone(),
+            draft: SessionDraft {
+                name: "Review".into(),
+                text: "Pending named edit".into(),
+            },
+        })
+        .unwrap();
+        desk.dispatch(Request::SaveDraft {
+            root,
+            text: "Edit the copy only".into(),
+        })
+        .unwrap();
+        let mut restarted = Desk::load(&profile, "en-US").unwrap();
+        let snapshot = restarted.dispatch(Request::Snapshot).unwrap();
+        let worktree = &snapshot.workspaces[0];
+        assert_eq!(worktree.draft, "Pending default edit");
+        assert_eq!(worktree.selected_session_draft.as_deref(), Some("Review"));
+        assert_eq!(worktree.session_drafts[0].text, "Pending named edit");
+        assert_eq!(worktree.session_drafts[1].text, "Edit the copy only");
     }
 
     #[test]

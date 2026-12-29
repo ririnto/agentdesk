@@ -76,6 +76,7 @@ function App() {
   const inFlight = useRef(false);
   const restoreWorkspaceFocus = useRef(false);
   const folderInput = useRef<HTMLInputElement>(null);
+  const draftInput = useRef<HTMLTextAreaElement>(null);
   const sessionDraftsSummary = useRef<HTMLElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const active = view?.workspaces.find(item => item.root === view.active);
@@ -114,11 +115,12 @@ function App() {
     setBusy(true);
     setError(undefined);
     try {
-      const namingDraft = request.kind === "create_session_draft" || request.kind === "rename_session_draft";
+      const duplicatingDraft = request.kind === "duplicate_session_draft";
+      const namingDraft = duplicatingDraft || request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
       const deletingDraft = request.kind === "delete_session_draft";
       const changingWorkspace = request.kind === "open" || request.kind === "reopen" || request.kind === "select" || request.kind === "close";
-      if (active && dirty && (changingDraft || changingWorkspace)) {
+      if (active && dirty && !duplicatingDraft && (changingDraft || changingWorkspace)) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
       const next = await send(request);
@@ -131,6 +133,7 @@ function App() {
         deleteDialog.current?.close();
         sessionDraftsSummary.current?.focus();
       }
+      if (duplicatingDraft) draftInput.current?.focus();
       if (request.kind === "open") setFolder("");
       if (focusOpened || request.kind === "close") restoreWorkspaceFocus.current = true;
     } catch (reason) {
@@ -277,6 +280,11 @@ function App() {
                     onBlur={() => { draftNameImeKey.current = false; }} />
                   <div className="actions">
                     <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
+                    <button type="button" disabled={busy || composing || !draftName.trim() || !draft}
+                      onClick={() => void update({ kind: "duplicate_session_draft",
+                        root: active.root, draft: { name: draftName, text: draft } })}>
+                      {text.duplicateDraft}
+                    </button>
                     {active.selected_session_draft !== null && <button type="button"
                       disabled={busy || composing || !draftName.trim()}
                       onClick={() => void update({ kind: "rename_session_draft", root: active.root, name: draftName })}>
@@ -287,7 +295,7 @@ function App() {
               </form>
             </details>
             <label htmlFor="request-draft">{text.draft}</label>
-            <textarea id="request-draft" placeholder={text.hint} value={draft} rows={6}
+            <textarea ref={draftInput} id="request-draft" placeholder={text.hint} value={draft} rows={6}
               maxLength={16384} readOnly={busy}
               onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
               onChange={event => setDraft(event.currentTarget.value)} />
