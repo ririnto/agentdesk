@@ -1,11 +1,20 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Worktree {
     pub root: String,
     pub branch: Option<String>,
     pub changed: usize,
+    pub linked_worktrees: Vec<LinkedWorktree>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct LinkedWorktree {
+    pub root: String,
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -59,6 +68,7 @@ impl Worktree {
             }
         }
         Ok(Self {
+            linked_worktrees: linked_worktrees(&root),
             root,
             branch,
             changed,
@@ -71,6 +81,40 @@ impl Worktree {
             .and_then(|name| name.to_str())
             .unwrap_or(&self.root)
     }
+}
+
+fn linked_worktrees(root: &str) -> Vec<LinkedWorktree> {
+    let Ok(output) = git(Path::new(root), &["worktree", "list", "--porcelain", "-z"]) else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    let mut links = Vec::new();
+    let mut current: Option<LinkedWorktree> = None;
+    for field in output.stdout.split(|byte| *byte == 0) {
+        if field.is_empty() {
+            if let Some(link) = current.take() {
+                links.push(link);
+            }
+        } else if let Some(path) = field.strip_prefix(b"worktree ") {
+            current = std::str::from_utf8(path)
+                .ok()
+                .filter(|path| *path != root && Path::new(path).is_dir())
+                .map(|path| LinkedWorktree {
+                    root: path.to_owned(),
+                    branch: None,
+                });
+        } else if field == b"bare" || field == b"prunable" || field.starts_with(b"prunable ") {
+            current = None;
+        } else if let (Some(link), Some(branch)) =
+            (&mut current, field.strip_prefix(b"branch refs/heads/"))
+        {
+            link.branch = Some(String::from_utf8_lossy(branch).into_owned());
+        }
+    }
+    links
 }
 
 fn git(path: &Path, args: &[&str]) -> std::io::Result<Output> {
@@ -132,6 +176,27 @@ mod tests {
         let main = Worktree::inspect(&repo).unwrap();
         let review = Worktree::inspect(&linked).unwrap();
         assert_ne!(main.root, review.root);
+        assert_eq!(
+            main.linked_worktrees,
+            vec![LinkedWorktree {
+                root: review.root.clone(),
+                branch: Some("review".into()),
+            }]
+        );
+        assert_eq!(
+            review.linked_worktrees,
+            vec![LinkedWorktree {
+                root: main.root,
+                branch: Some("main".into()),
+            }]
+        );
+        fs::remove_dir_all(linked).unwrap();
+        assert!(
+            Worktree::inspect(&repo)
+                .unwrap()
+                .linked_worktrees
+                .is_empty()
+        );
         assert_eq!((main.branch.as_deref(), main.changed), (Some("main"), 0));
         assert_eq!(
             (review.branch.as_deref(), review.changed),

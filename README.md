@@ -2,7 +2,9 @@
 
 AgentDesk is a desktop workspace for coding-agent sessions and Git worktrees.
 This foundation opens local Git worktrees, shows their branch and change count,
-and keeps a request draft for each worktree. Settings let you follow the
+and keeps a request draft for each worktree. The sidebar lists available linked
+worktrees for the active repository. Select one to open it. Refresh updates both
+Git status and the linked worktree list. Settings let you follow the
 system language and appearance or choose a preference. The available languages
 are English and Korean, with English as the fallback.
 

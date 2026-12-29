@@ -54,7 +54,8 @@ h2 { font-size: 1.05rem; }
 .layout { display: grid; grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); gap: 16px; align-items: start; }
 .workspace { display: grid; min-width: 0; gap: 16px; }
 .panel { border: 1px solid var(--border); background: var(--panel); border-radius: 10px; padding: 16px; min-width: 0; }
-.rail form, .rail nav, .composer { display: grid; gap: 8px; }
+.rail form, .rail nav, .composer, .linked-worktrees { display: grid; gap: 8px; }
+.linked-worktrees { margin-block-start: 16px; }
 .rail form { margin-block: 12px; }
 .rail label, .composer label { font-weight: 600; }
 button, input, textarea, select, summary { font: inherit; }

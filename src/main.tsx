@@ -56,8 +56,11 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
+  const focusAfterOpen = useRef<string | null>(null);
   const active = view?.workspaces.find(item => item.root === view.active);
   const dirty = active !== undefined && active.draft !== draft;
+  const openedRoots = new Set(view?.workspaces.map(item => item.root));
+  const linkedWorktrees = active?.linked_worktrees.filter(item => !openedRoots.has(item.root)) ?? [];
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
@@ -74,7 +77,15 @@ function App() {
     }).catch(reason => setError(typeof reason === "string" ? reason : "unknown"));
   }, []);
 
-  async function update(request: Request) {
+  useEffect(() => {
+    if (busy || focusAfterOpen.current === null) return;
+    if (view?.active === focusAfterOpen.current) {
+      document.querySelector<HTMLButtonElement>('.rail nav button[aria-pressed="true"]')?.focus();
+    }
+    focusAfterOpen.current = null;
+  }, [busy, view?.active]);
+
+  async function update(request: Request, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
     setBusy(true);
@@ -88,7 +99,10 @@ function App() {
       if (next.active !== view?.active || request.kind === "save_draft") {
         setDraft(next.workspaces.find(item => item.root === next.active)?.draft ?? "");
       }
-      if (request.kind === "open") setFolder("");
+      if (request.kind === "open") {
+        setFolder("");
+        if (focusOpened) focusAfterOpen.current = next.active;
+      }
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
@@ -149,6 +163,13 @@ function App() {
             <strong>{item.name}</strong><span>{item.branch ?? text.detached}</span>
           </button>)}
         </nav>
+        {linkedWorktrees.length > 0 && <section className="linked-worktrees" aria-labelledby="linked-worktrees">
+          <h2 id="linked-worktrees">{text.linkedWorktrees}</h2>
+          {linkedWorktrees.map(item => <button key={item.root} type="button" className="worktree"
+            disabled={busy} onClick={() => void update({ kind: "open", path: item.root }, true)}>
+            <strong>{item.branch ?? text.detached}</strong><span className="path">{item.root}</span>
+          </button>)}
+        </section>}
       </aside>
       <main className="workspace">
         {active && view ? <>
