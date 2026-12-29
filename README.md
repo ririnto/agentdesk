@@ -94,3 +94,9 @@ The React shell provides navigation and the draft controls. Schema Stage renders
 the worktree overview and hosts a lazy Three.js WebGL2 topology. The worktree
 list supports keyboard navigation and remains usable when WebGL2 is unavailable.
 Native Rust handles local Git and persistence. The frontend requires no Wasm.
+
+## Execution evaluation
+
+The core includes a matched evaluation contract for choosing between structured
+tools and a shell-first interface. See the [evaluation and workflow design](docs/execution-evaluation.md)
+for the evidence gates and the planned isolated runner.
