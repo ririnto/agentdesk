@@ -2,7 +2,7 @@ mod codex;
 mod git;
 
 pub use git::{
-    Change, CommitSummary, Divergence, FileStatus, LinkedWorktree, StagedDiff, Upstream,
+    Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
 };
 use git::{InspectError, Worktree, WorktreeEvidence};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,7 @@ pub enum Request {
     Close { root: String },
     Refresh { root: String },
     ReadStagedDiff { root: String },
+    ReadCommitDiff { root: String, id: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
     RenameSessionDraft { root: String, name: String },
@@ -96,9 +97,16 @@ pub struct Snapshot {
     pub active_changes: Option<Vec<Change>>,
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub active_upstream: Option<Upstream>,
-    pub staged_diff: Option<StagedDiff>,
+    pub staged_diff: Option<DiffPreview>,
+    pub commit_diff: Option<CommitDiff>,
     pub preferences: Preferences,
     pub system_language: Language,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CommitDiff {
+    pub id: String,
+    pub patch: DiffPreview,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -109,6 +117,7 @@ pub enum Error {
     UnsupportedPath,
     StatusUnavailable,
     UnknownWorkspace,
+    UnknownCommit,
     DraftTooLong,
     InvalidSessionDraftName,
     DuplicateSessionDraft,
@@ -133,7 +142,8 @@ pub struct Desk {
     system_language: Language,
     state: SavedState,
     evidence: HashMap<String, WorktreeEvidence>,
-    staged_diff: Option<StagedDiff>,
+    staged_diff: Option<DiffPreview>,
+    commit_diff: Option<CommitDiff>,
 }
 
 impl Desk {
@@ -155,6 +165,7 @@ impl Desk {
             state,
             evidence: HashMap::new(),
             staged_diff: None,
+            commit_diff: None,
         })
     }
 
@@ -173,12 +184,31 @@ impl Desk {
             self.staged_diff = Some(git::staged_diff(root));
             return Ok(self.snapshot());
         }
+        if let Request::ReadCommitDiff { root, id } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            let commit = self
+                .evidence
+                .get(root)
+                .and_then(|entry| entry.recent_commits.as_ref())
+                .and_then(|commits| commits.iter().find(|commit| &commit.id == id))
+                .ok_or(Error::UnknownCommit)?;
+            self.commit_diff = Some(CommitDiff {
+                id: id.clone(),
+                patch: git::commit_diff(root, &commit.oid),
+            });
+            return Ok(self.snapshot());
+        }
         let refreshes_active = matches!(&request, Request::Open { .. })
             || matches!(&request, Request::Refresh { root } if self.state.active.as_ref() == Some(root));
         let mut next = self.state.clone();
         let mut evidence = None;
         match request {
-            Request::Snapshot | Request::CheckCodex | Request::ReadStagedDiff { .. } => {
+            Request::Snapshot
+            | Request::CheckCodex
+            | Request::ReadStagedDiff { .. }
+            | Request::ReadCommitDiff { .. } => {
                 unreachable!()
             }
             Request::Open { path } => {
@@ -300,15 +330,14 @@ impl Desk {
             }
             Request::SetPreferences { preferences } => next.preferences = preferences,
         }
+        let switched_worktree = next.active != self.state.active;
         if next != self.state {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
-            if next.active != self.state.active {
-                self.staged_diff = None;
-            }
             self.state = next;
         }
-        if refreshes_active {
+        if refreshes_active || switched_worktree {
             self.staged_diff = None;
+            self.commit_diff = None;
         }
         if let Some((root, evidence)) = evidence {
             self.evidence.insert(root, evidence);
@@ -344,6 +373,7 @@ impl Desk {
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
             staged_diff: self.staged_diff.clone(),
+            commit_diff: self.commit_diff.clone(),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }

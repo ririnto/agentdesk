@@ -100,9 +100,13 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .worktree-evidence p, .worktree-evidence ul, .worktree-evidence ol { margin: 8px 0 0; }
 .worktree-evidence ul, .worktree-evidence ol { list-style: none; padding: 0; }
 .staged-diff button { margin-block-start: 8px; }
-.staged-diff button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
-.staged-diff pre { max-height: 22rem; overflow: auto; margin: 8px 0 0; padding: 8px;
+.worktree-evidence button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
+.git-diff { max-height: 22rem; overflow: auto; margin: 8px 0 0; padding: 8px;
   border: 1px solid var(--border); border-radius: 6px; direction: ltr; }
+.commit-details { display: grid; min-width: 0; gap: 4px; }
+.commit-patch { flex-basis: 100%; min-width: 0; }
+.recent-commits button { justify-self: start; }
+.recent-commits button[aria-pressed="true"] { background: var(--selected); }
 .worktree-evidence li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
   padding-block: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .change-filter { display: grid; gap: 4px; margin-block-start: 8px; max-width: 24rem; }

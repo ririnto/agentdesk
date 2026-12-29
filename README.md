@@ -16,10 +16,11 @@ Expand Changed paths to inspect staged, unstaged, untracked and conflicted
 entries. Refresh updates the evidence and the linked worktree list. Changed
 paths stay in memory and can be refreshed after restart. The list shows up to
 100 entries, while the overview shows the full count. Filter the shown entries
-by current or previous path. Staged diff reads a local preview of the index
-against HEAD, limited to 32 KiB. Recent commits lists the last eight commits for the
-active worktree, including a detached HEAD. Commit
-history also stays in memory. Settings let you follow
+by current or previous path. Staged diff previews the index against HEAD.
+Recent commits lists up to eight commits for the active worktree. Select a
+commit to preview its patch. Merge patches use the first parent. Both previews
+use at most the first 32 KiB of raw Git output and stay in memory.
+Settings let you follow
 the system language and appearance or choose a preference. The available
 languages are English and Korean, with English as the fallback.
 

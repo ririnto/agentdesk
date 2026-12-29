@@ -105,12 +105,17 @@ try {
   const recentCommits = page.locator(".recent-commits");
   await recentCommits.getByText("Recent commits", { exact: true }).press("Enter");
   await recentCommits.getByText("Initial fixture", { exact: true }).waitFor();
+  await recentCommits.getByRole("button", { name: /^Read commit patch / }).press("Enter");
+  await recentCommits.getByRole("status").getByText("This commit has no changes.").waitFor();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
+
   execFileSync("git", [
     "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
     "commit", "--no-gpg-sign", "-qm", "Update the fictional guide", "--allow-empty"
   ]);
   await page.getByRole("button", { name: "Refresh" }).click();
   await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
+  assert.equal(await recentCommits.locator(".commit-patch").count(), 0);
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await settings.click();
@@ -246,10 +251,24 @@ try {
   assert.ok((await compactPatch.locator("pre").textContent())?.includes("rename to current guide.txt"));
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "staged-diff-ko.png"), fullPage: true });
+  const reviewCommit = compactCommits.getByRole("listitem").filter({ hasText: "Prepare linked review" });
+  const readCommit = reviewCommit.getByRole("button", { name: /^커밋 변경 내용 읽기 / });
+  await readCommit.press("Enter");
+  const commitPatch = reviewCommit.locator("pre");
+  await commitPatch.waitFor();
+  const commitText = await commitPatch.textContent();
+  assert.ok(commitText?.includes("previous guide.txt") && commitText.includes("+Fictional guide"));
+  assert.ok(!commitText?.includes("current guide.txt"));
+  assert.equal(await readCommit.evaluate(button => document.activeElement === button), true);
+  assert.equal(await readCommit.getAttribute("aria-pressed"), "true");
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "commit-diff-ko.png"), fullPage: true });
+
 
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /^atlas main$/ }).click();
   await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
+  assert.equal(await compactCommits.locator(".commit-patch").count(), 0);
   await links.waitFor({ state: "hidden" });
   await compact.locator(".session-drafts summary").click();
   const sessionName = compact.getByLabel("초안 이름");
@@ -387,8 +406,8 @@ try {
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
-  assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff"));
-  console.log("Pass: worktree evidence, path filtering, staged diff and recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") && !savedProfile.includes("commit_diff"));
+  console.log("Pass: worktree evidence, path filtering, staged and commit patches, recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

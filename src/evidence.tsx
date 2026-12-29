@@ -1,14 +1,16 @@
 import { useState } from "react";
 import type { Copy } from "./copy";
-import type { Snapshot, StagedDiff } from "./host";
+import type { DiffPreview, Snapshot } from "./host";
 
-export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDiff, canReadDiff, readDiff, changed, text }: {
+export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDiff, commitDiff, canReadDiff, readStagedDiff, readCommitDiff, changed, text }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
   recentCommits: Snapshot["recent_commits"];
-  stagedDiff: StagedDiff | null;
+  stagedDiff: DiffPreview | null;
+  commitDiff: Snapshot["commit_diff"];
   canReadDiff: boolean;
-  readDiff: () => void;
+  readStagedDiff: () => void;
+  readCommitDiff: (id: string) => void;
   changed: number;
   text: Copy;
 }) {
@@ -22,17 +24,10 @@ export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDif
     <details className="staged-diff">
       <summary>{text.stagedDiff}</summary>
       <button type="button" aria-disabled={!canReadDiff} onClick={() => {
-        if (canReadDiff) readDiff();
+        if (canReadDiff) readStagedDiff();
       }}>{text.readStagedDiff}</button>
-      <div role="status">
-        {stagedDiff?.state === "unavailable" && <p>{text.stagedDiffUnavailable}</p>}
-        {stagedDiff?.state === "ready" && (stagedDiff.truncated
-          ? <p>{text.stagedDiffTruncated}</p>
-          : !stagedDiff.text && <p>{text.stagedDiffEmpty}</p>)}
-      </div>
-      {stagedDiff?.state === "ready" && stagedDiff.text && <pre tabIndex={0} aria-label={text.stagedDiff}>
-        {stagedDiff.text}
-      </pre>}
+      <DiffOutput preview={stagedDiff} label={text.stagedDiff} unavailable={text.stagedDiffUnavailable}
+        empty={text.stagedDiffEmpty} truncated={text.diffTruncated} />
     </details>
     <details className="recent-commits">
       <summary>{text.recentCommits}</summary>
@@ -41,12 +36,39 @@ export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDif
         : recentCommits.length === 0 ? <p>{text.noCommits}</p>
         : <ol role="list">
           {recentCommits.map(commit => <li key={commit.id}>
-            <bdi>{commit.subject || text.emptySubject}</bdi>
-            <span><time dateTime={commit.committed_at}>{commit.committed_at}</time> · <code>{commit.id}</code></span>
+            <div className="commit-details">
+              <bdi>{commit.subject || text.emptySubject}</bdi>
+              <span><time dateTime={commit.committed_at}>{commit.committed_at}</time> · <code>{commit.id}</code></span>
+            </div>
+            <button type="button" aria-disabled={!canReadDiff} aria-pressed={commitDiff?.id === commit.id}
+              aria-label={`${text.readCommitDiff} ${commit.id}`} onClick={() => {
+                if (canReadDiff) readCommitDiff(commit.id);
+              }}>{text.readCommitDiff}</button>
+            {commitDiff?.id === commit.id && <div className="commit-patch">
+              <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${commit.id}`}
+                unavailable={text.commitDiffUnavailable} empty={text.commitDiffEmpty} truncated={text.diffTruncated} />
+            </div>}
           </li>)}
         </ol>}
     </details>
   </section>;
+}
+
+function DiffOutput({ preview, label, unavailable, empty, truncated }: {
+  preview: DiffPreview | null;
+  label: string;
+  unavailable: string;
+  empty: string;
+  truncated: string;
+}) {
+  return <>
+    <div role="status">
+      {preview?.state === "unavailable" && <p>{unavailable}</p>}
+      {preview?.state === "ready" && (preview.truncated ? <p>{truncated}</p> : !preview.text && <p>{empty}</p>)}
+    </div>
+    {preview?.state === "ready" && preview.text &&
+      <pre className="git-diff" tabIndex={0} aria-label={label}>{preview.text}</pre>}
+  </>;
 }
 
 function ChangedPathList({ changes, changed, text }: {

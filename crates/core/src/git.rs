@@ -5,7 +5,7 @@ use std::process::{Command, Output, Stdio};
 use serde::{Deserialize, Serialize};
 
 const MAX_CHANGE_ROWS: usize = 100;
-const STAGED_DIFF_BYTES: usize = 32 * 1024;
+const DIFF_PREVIEW_BYTES: usize = 32 * 1024;
 const RECENT_COMMIT_LIMIT: &str = "--max-count=8";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct WorktreeEvidence {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum StagedDiff {
+pub enum DiffPreview {
     Ready { text: String, truncated: bool },
     Unavailable,
 }
@@ -46,6 +46,8 @@ pub struct Divergence {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CommitSummary {
     pub id: String,
+    #[serde(skip)]
+    pub(crate) oid: String,
     pub committed_at: String,
     pub subject: String,
 }
@@ -179,20 +181,40 @@ fn worktree_root(path: &Path) -> Result<String, InspectError> {
         .to_owned())
 }
 
-pub fn staged_diff(root: &str) -> StagedDiff {
-    let path = Path::new(root);
-    if worktree_root(path).as_deref() != Ok(root) {
-        return StagedDiff::Unavailable;
-    }
-    bounded_staged_diff(path).unwrap_or(StagedDiff::Unavailable)
+pub fn staged_diff(root: &str) -> DiffPreview {
+    read_diff(root, "diff", &["--cached", "--"])
 }
 
-fn bounded_staged_diff(path: &Path) -> std::io::Result<StagedDiff> {
-    let mut child = git_command(
-        path,
+pub fn commit_diff(root: &str, oid: &str) -> DiffPreview {
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return DiffPreview::Unavailable;
+    }
+    read_diff(
+        root,
+        "show",
         &[
-            "diff",
-            "--cached",
+            "--format=",
+            "--no-notes",
+            "--no-show-signature",
+            "--root",
+            "--diff-merges=first-parent",
+            oid,
+            "--",
+        ],
+    )
+}
+
+fn read_diff(root: &str, command: &str, args: &[&str]) -> DiffPreview {
+    let path = Path::new(root);
+    if worktree_root(path).as_deref() != Ok(root) {
+        return DiffPreview::Unavailable;
+    }
+    bounded_diff(path, command, args).unwrap_or(DiffPreview::Unavailable)
+}
+
+fn bounded_diff(path: &Path, command: &str, args: &[&str]) -> std::io::Result<DiffPreview> {
+    let mut child = git_command(path, &[command])
+        .args([
             "--patch",
             "--no-ext-diff",
             "--no-textconv",
@@ -200,30 +222,29 @@ fn bounded_staged_diff(path: &Path) -> std::io::Result<StagedDiff> {
             "--no-relative",
             "--submodule=short",
             "--ignore-submodules=none",
-            "--",
-        ],
-    )
-    .stdin(Stdio::null())
-    .stderr(Stdio::null())
-    .stdout(Stdio::piped())
-    .spawn()?;
+        ])
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
     let mut output = Vec::new();
     let read = child
         .stdout
         .take()
         .expect("piped Git stdout")
-        .take((STAGED_DIFF_BYTES + 1) as u64)
+        .take((DIFF_PREVIEW_BYTES + 1) as u64)
         .read_to_end(&mut output);
-    let truncated = output.len() > STAGED_DIFF_BYTES;
+    let truncated = output.len() > DIFF_PREVIEW_BYTES;
     if truncated || read.is_err() {
         let _ = child.kill();
     }
     let status = child.wait()?;
     read?;
     if !truncated && !status.success() {
-        return Ok(StagedDiff::Unavailable);
+        return Ok(DiffPreview::Unavailable);
     }
-    output.truncate(STAGED_DIFF_BYTES);
+    output.truncate(DIFF_PREVIEW_BYTES);
     let mut text = String::new();
     for character in String::from_utf8_lossy(&output).chars() {
         if matches!(character, '\n' | '\t') || !needs_display_escape(character) {
@@ -232,7 +253,7 @@ fn bounded_staged_diff(path: &Path) -> std::io::Result<StagedDiff> {
             text.extend(character.escape_default());
         }
     }
-    Ok(StagedDiff::Ready { text, truncated })
+    Ok(DiffPreview::Ready { text, truncated })
 }
 
 fn read_divergence(counts: &[u8]) -> Option<Divergence> {
@@ -262,7 +283,7 @@ fn recent_commits(root: &Path, head: &str) -> Option<Vec<CommitSummary>> {
             "--abbrev=12",
             RECENT_COMMIT_LIMIT,
             "-z",
-            "--format=%h%x00%cs%x00%s",
+            "--format=%h%x00%H%x00%cs%x00%s",
             head,
             "--",
         ],
@@ -276,6 +297,7 @@ fn recent_commits(root: &Path, head: &str) -> Option<Vec<CommitSummary>> {
     while let Some(id) = fields.next() {
         commits.push(CommitSummary {
             id: std::str::from_utf8(id).ok()?.to_owned(),
+            oid: std::str::from_utf8(fields.next()?).ok()?.to_owned(),
             committed_at: std::str::from_utf8(fields.next()?).ok()?.to_owned(),
             subject: display_text(fields.next()?),
         });
@@ -543,7 +565,7 @@ mod tests {
         let root = worktree_root(path).unwrap();
         assert_eq!(
             staged_diff(&root),
-            StagedDiff::Ready {
+            DiffPreview::Ready {
                 text: String::new(),
                 truncated: false,
             },
@@ -572,7 +594,7 @@ mod tests {
         fs::write(&notes, "unstaged text").unwrap();
         fs::write(path.join("untracked.txt"), "untracked text").unwrap();
 
-        let StagedDiff::Ready { text, truncated } = staged_diff(&root) else {
+        let DiffPreview::Ready { text, truncated } = staged_diff(&root) else {
             panic!("staged preview unavailable");
         };
         assert!(!truncated);
@@ -580,13 +602,61 @@ mod tests {
         assert!(!text.contains("unstaged text"));
         assert!(!text.contains("untracked.txt"));
 
-        fs::write(&notes, "document line\n".repeat(STAGED_DIFF_BYTES)).unwrap();
+        fs::write(&notes, "document line\n".repeat(DIFF_PREVIEW_BYTES)).unwrap();
         setup_git(path, &["add", "notes.txt"]);
-        let StagedDiff::Ready { text, truncated } = staged_diff(&root) else {
+        let DiffPreview::Ready { text, truncated } = staged_diff(&root) else {
             panic!("bounded preview unavailable");
         };
         assert!(truncated);
-        assert_eq!(text.len(), STAGED_DIFF_BYTES);
+        assert_eq!(text.len(), DIFF_PREVIEW_BYTES);
+    }
+
+    #[test]
+    fn previews_initial_and_merge_commits_using_the_first_parent() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        setup_git(path, &["init", "-q", "-b", "main"]);
+        setup_git(path, &["config", "user.name", "Fixture"]);
+        setup_git(path, &["config", "user.email", "fixture@example.invalid"]);
+        setup_git(path, &["config", "commit.gpgsign", "false"]);
+        fs::write(path.join("guide.txt"), "initial guide\n").unwrap();
+        setup_git(path, &["add", "."]);
+        setup_git(path, &["commit", "-qm", "Guide"]);
+        let worktree = Worktree::inspect(path).unwrap();
+        let commits = worktree.evidence.recent_commits.as_ref().unwrap();
+        let DiffPreview::Ready { text, truncated } = commit_diff(&worktree.root, &commits[0].oid)
+        else {
+            panic!("initial commit preview unavailable");
+        };
+        assert!(text.contains("+initial guide"));
+        assert!(!truncated);
+        assert_eq!(
+            commit_diff(&worktree.root, "HEAD"),
+            DiffPreview::Unavailable
+        );
+
+        setup_git(path, &["switch", "-qc", "review"]);
+        fs::write(path.join("review.txt"), "side branch addition\n").unwrap();
+        setup_git(path, &["add", "."]);
+        setup_git(path, &["commit", "-qm", "Review"]);
+        setup_git(path, &["switch", "-q", "main"]);
+        fs::write(path.join("main.txt"), "first parent addition\n").unwrap();
+        setup_git(path, &["add", "."]);
+        setup_git(path, &["commit", "-qm", "Main"]);
+        setup_git(
+            path,
+            &["merge", "-q", "--no-ff", "-m", "Merge review", "review"],
+        );
+
+        let worktree = Worktree::inspect(path).unwrap();
+        let commits = worktree.evidence.recent_commits.as_ref().unwrap();
+        let DiffPreview::Ready { text, truncated } = commit_diff(&worktree.root, &commits[0].oid)
+        else {
+            panic!("merge commit preview unavailable");
+        };
+        assert!(text.contains("+side branch addition"));
+        assert!(!text.contains("first parent addition"));
+        assert!(!truncated);
     }
 
     #[test]
