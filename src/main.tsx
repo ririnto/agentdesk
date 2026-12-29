@@ -168,8 +168,11 @@ function App() {
           <button type="button" aria-disabled={codexCheckDisabled} onClick={() => {
             if (!codexCheckDisabled) void update({ kind: "check_codex" });
           }}>{text.checkCodex}</button>
-          <span role="status">{view?.codex_on_path === true ? text.codexFound
-            : view?.codex_on_path === false ? text.codexMissing : null}</span>
+          <span role="status">
+            <span>{view?.codex_on_path === true ? text.codexFound
+              : view?.codex_on_path === false ? text.codexMissing : null}</span>
+            {view?.codex_launcher_path && <code><bdi>{view.codex_launcher_path}</bdi></code>}
+          </span>
         </div>
       </details>
     </header>

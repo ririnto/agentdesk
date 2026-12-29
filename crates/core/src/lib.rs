@@ -84,6 +84,7 @@ struct SavedState {
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub codex_on_path: Option<bool>,
+    pub codex_launcher_path: Option<String>,
     pub workspaces: Vec<Workspace>,
     pub active: Option<String>,
     pub active_changes: Option<Vec<Change>>,
@@ -119,7 +120,7 @@ impl From<InspectError> for Error {
 }
 
 pub struct Desk {
-    codex_on_path: Option<bool>,
+    codex_discovery: codex::Discovery,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -139,7 +140,7 @@ impl Desk {
             _ => Language::English,
         };
         Ok(Self {
-            codex_on_path: None,
+            codex_discovery: codex::Discovery::Unchecked,
             path,
             system_language,
             state,
@@ -152,7 +153,7 @@ impl Desk {
             return Ok(self.snapshot());
         }
         if matches!(request, Request::CheckCodex) {
-            self.codex_on_path = Some(codex::on_path(std::env::var_os("PATH").as_deref()));
+            self.codex_discovery = codex::discover(std::env::var_os("PATH").as_deref());
             return Ok(self.snapshot());
         }
         let mut next = self.state.clone();
@@ -277,13 +278,21 @@ impl Desk {
     }
 
     fn snapshot(&self) -> Snapshot {
+        let (codex_on_path, codex_launcher_path) = match &self.codex_discovery {
+            codex::Discovery::Unchecked => (None, None),
+            codex::Discovery::Missing => (Some(false), None),
+            codex::Discovery::Found(path) => {
+                (Some(true), Some(path.to_string_lossy().into_owned()))
+            }
+        };
         let evidence = self
             .state
             .active
             .as_ref()
             .and_then(|root| self.evidence.get(root));
         Snapshot {
-            codex_on_path: self.codex_on_path,
+            codex_on_path,
+            codex_launcher_path,
             workspaces: self.state.workspaces.clone(),
             active: self.state.active.clone(),
             active_changes: evidence.map(|entry| entry.changes.clone()),
