@@ -171,6 +171,10 @@ try {
   await compact.getByRole("button", { name: "새로 고침" }).click();
   await compact.getByText("업스트림 브랜치", { exact: true }).waitFor();
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
+  const [upstreamRow, aheadRow, behindRow] = await compact.locator(".upstream-status > div").evaluateAll(
+    groups => groups.map(group => group.getBoundingClientRect().top)
+  );
+  assert.ok(upstreamRow < aheadRow && aheadRow === behindRow);
   await compact.getByText("설정", { exact: true }).click();
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
