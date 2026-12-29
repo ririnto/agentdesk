@@ -75,6 +75,14 @@ pub struct Workspace {
     pub selected_session_draft: Option<String>,
     #[serde(default)]
     pub linked_worktrees: Vec<LinkedWorktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_observation: Option<RepositoryObservation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RepositoryObservation {
+    pub common_directory: String,
+    pub sequence: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -262,11 +270,14 @@ impl Desk {
                     return Err(Error::UnknownWorkspace);
                 }
                 let root = inspected.root.clone();
+                let observation =
+                    next.repository_observation(inspected.common_directory.as_deref());
                 if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
                     existing.closed = false;
                     existing.branch = inspected.branch;
                     existing.changed = inspected.changed;
                     existing.linked_worktrees = inspected.linked_worktrees;
+                    existing.repository_observation = observation;
                 } else {
                     next.workspaces.push(Workspace {
                         name: inspected.name().to_owned(),
@@ -278,6 +289,7 @@ impl Desk {
                         session_drafts: Vec::new(),
                         selected_session_draft: None,
                         linked_worktrees: inspected.linked_worktrees,
+                        repository_observation: observation,
                     });
                 }
                 evidence = Some((root.clone(), inspected.evidence));
@@ -298,15 +310,19 @@ impl Desk {
                 }
             }
             Request::Refresh { root } => {
-                let existing = next.workspace_mut(&root)?;
-                let inspected = Worktree::inspect(Path::new(&existing.root))?;
-                if inspected.root != existing.root {
+                next.workspace_mut(&root)?;
+                let inspected = Worktree::inspect(Path::new(&root))?;
+                if inspected.root != root {
                     return Err(Error::UnknownWorkspace);
                 }
-                evidence = Some((root, inspected.evidence));
+                let observation =
+                    next.repository_observation(inspected.common_directory.as_deref());
+                let existing = next.workspace_mut(&root)?;
                 existing.branch = inspected.branch;
                 existing.changed = inspected.changed;
                 existing.linked_worktrees = inspected.linked_worktrees;
+                existing.repository_observation = observation;
+                evidence = Some((root, inspected.evidence));
             }
             Request::SaveDraft { root, text } => {
                 next.workspace_mut(&root)?.set_current_draft(text)?;
@@ -468,6 +484,22 @@ impl Workspace {
 }
 
 impl SavedState {
+    fn repository_observation(&self, directory: Option<&str>) -> Option<RepositoryObservation> {
+        let common_directory = directory?.to_owned();
+        let sequence = self
+            .workspaces
+            .iter()
+            .filter_map(|item| item.repository_observation.as_ref())
+            .map(|item| item.sequence)
+            .max()
+            .unwrap_or_default()
+            .saturating_add(1);
+        Some(RepositoryObservation {
+            common_directory,
+            sequence,
+        })
+    }
+
     fn workspace_mut(&mut self, root: &str) -> Result<&mut Workspace, Error> {
         self.workspaces
             .iter_mut()
@@ -518,6 +550,7 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.workspaces[0].draft, "Keep this draft.");
         assert!(snapshot.workspaces[0].linked_worktrees.is_empty());
+        assert!(snapshot.workspaces[0].repository_observation.is_none());
     }
 
     #[test]

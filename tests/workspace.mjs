@@ -179,9 +179,8 @@ try {
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   const canvas = page.locator("canvas");
   await canvas.waitFor();
-  const box = await canvas.boundingBox();
-  assert.ok(box);
-  await canvas.click({ position: { x: box.width / 2 + 0.54 * box.height / 1.4, y: box.height / 2 } });
+  const graph = page.getByRole("group", { name: "Topology worktrees" });
+  await graph.getByRole("button", { name: "atlas main" }).click();
   await page.getByRole("heading", { name: "atlas" }).waitFor();
   await page.getByText("No changes in this worktree.").waitFor();
   await patch.waitFor({ state: "hidden" });
@@ -213,7 +212,7 @@ try {
   await compact.getByText("추적되지 않음", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "changed-paths-ko.png"), fullPage: true });
-  await compact.getByText("워크트리 목록에서 선택을 변경하세요.").waitFor();
+  await compact.getByText("연결선을 표시할 수 없지만 워크트리는 선택할 수 있습니다.").waitFor();
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas/ }).click();
   await compact.getByRole("heading", { name: "atlas" }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Explain the sample parser.");
@@ -246,6 +245,30 @@ try {
   await compact.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
   assert.equal(await linkedButton.getAttribute("aria-pressed"), "true");
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "");
+  const compactGraph = compact.getByRole("group", { name: "관계도 워크트리" });
+  const compactScope = compact.getByRole("button", { name: "현재 저장소만 보기" });
+  await compactScope.press("Enter");
+  assert.equal(await compactGraph.getByRole("button").count(), 2);
+  assert.equal(await compactGraph.getByRole("button", { name: /orbit/ }).count(), 0);
+  const compactMain = compactGraph.getByRole("button", { name: "atlas main" });
+  await compactMain.press("Enter");
+  await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  assert.equal(await compactMain.getAttribute("aria-pressed"), "true");
+  assert.equal(await compactMain.evaluate(button => button === document.activeElement), true);
+  await compactGraph.getByRole("button", { name: "atlas-review review" }).press("Enter");
+  await compact.getByRole("heading", { name: "atlas-review" }).waitFor();
+  await compact.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-compact-ko.png") });
+  await compactScope.press("Enter");
+
+  const topology = await newPage(host, { width: 1280, height: 800 });
+  await topology.locator("canvas").waitFor();
+  const wideGraph = topology.getByRole("group", { name: "관계도 워크트리" });
+  assert.equal(await wideGraph.getByRole("button").count(), 3);
+  await topology.getByText("연결선은 같은 Git 저장소의 워크트리를 잇습니다.").waitFor();
+  await topology.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-wide-ko.png") });
+  await topology.close();
   const compactCommits = compact.locator(".recent-commits");
   await compactCommits.getByText("최근 커밋", { exact: true }).press("Enter");
   await compactCommits.getByText("Prepare linked review", { exact: true }).waitFor();
@@ -493,6 +516,27 @@ try {
   assert.ok(!savedProfile.includes("codex_launcher_path"));
   assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
     !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
+  // A path reused by an independent repository must not retain its previous relationship.
+  execFileSync("git", ["-C", atlas, "worktree", "remove", "--force", linked]);
+  execFileSync("git", ["init", "-q", "-b", "independent", linked]);
+  const currentRail = afterDuplicate.getByRole("navigation", { name: "워크트리" });
+  await currentRail.getByRole("button", { name: /^atlas-review / }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-review", exact: true }).waitFor();
+  await afterDuplicate.getByRole("button", { name: "새로 고침" }).click();
+  await currentRail.getByRole("button", { name: "atlas-review independent" }).waitFor();
+  const currentGraph = afterDuplicate.getByRole("group", { name: "관계도 워크트리" });
+  await afterDuplicate.getByRole("button", { name: "현재 저장소만 보기" }).press("Enter");
+  await currentGraph.getByRole("button", { name: "atlas-review independent" }).waitFor();
+  assert.equal(await currentGraph.getByRole("button").count(), 1);
+
+  // A worktree opened after its peer was inspected uses the new listing.
+  const fresh = join(fixture, "atlas-fresh");
+  execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "fresh", fresh]);
+  await afterDuplicate.getByLabel("Git 워크트리 폴더").fill(fresh);
+  await afterDuplicate.getByLabel("Git 워크트리 폴더").press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-fresh", exact: true }).waitFor();
+  await currentGraph.getByRole("button", { name: "atlas main" }).waitFor();
+  assert.equal(await currentGraph.getByRole("button").count(), 2);
   console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
