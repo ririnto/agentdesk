@@ -15,6 +15,10 @@ history also stays in memory. Settings let you follow
 the system language and appearance or choose a preference. The available
 languages are English and Korean, with English as the fallback.
 
+Use **Check for Codex CLI** in Settings to look for a launcher on the desktop
+process's PATH. The check reads file metadata and leaves authentication and
+execution for the provider integration.
+
 ## Develop
 
 Use Node.js 24.24.0 or newer within the 24 series, the pnpm version pinned in

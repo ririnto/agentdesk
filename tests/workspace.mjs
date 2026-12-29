@@ -3,7 +3,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { chromium } from "playwright";
 const fixture = await mkdtemp(join(tmpdir(), "agentdesk-synthetic-"));
@@ -13,6 +13,9 @@ await mkdir(evidence, { recursive: true });
 const atlas = join(fixture, "atlas");
 const orbit = join(fixture, "orbit");
 const linked = join(fixture, "atlas-review");
+const launchers = join(fixture, "fixture-bin");
+await mkdir(launchers);
+await writeFile(join(launchers, process.platform === "win32" ? "codex.cmd" : "codex"), "fixture", { mode: 0o755 });
 execFileSync("git", ["init", "-q", "-b", "main", atlas]);
 execFileSync("git", [
   "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
@@ -32,10 +35,11 @@ const browser = await chromium.launch({
 });
 
 function startHost(locale) {
-  const process = spawn("target/debug/examples/fixture_host", [state, locale], {
-    stdio: ["pipe", "pipe", "inherit"]
+  const child = spawn("target/debug/examples/fixture_host", [state, locale], {
+    stdio: ["pipe", "pipe", "inherit"],
+    env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter) }
   });
-  const lines = createInterface({ input: process.stdout });
+  const lines = createInterface({ input: child.stdout });
   const pending = [];
   lines.on("line", line => {
     const { resolve, reject } = pending.shift();
@@ -43,15 +47,15 @@ function startHost(locale) {
     if ("Ok" in result) resolve(result.Ok);
     else reject(new Error(result.Err));
   });
-  process.on("exit", () => {
+  child.on("exit", () => {
     for (const item of pending) item.reject(new Error("Fixture host exited"));
   });
   return {
     send: request => new Promise((resolve, reject) => {
       pending.push({ resolve, reject });
-      process.stdin.write(JSON.stringify(request) + "\n");
+      child.stdin.write(JSON.stringify(request) + "\n");
     }),
-    close: () => process.stdin.end()
+    close: () => child.stdin.end()
   };
 }
 
@@ -74,6 +78,16 @@ async function newPage(host, viewport, withoutWebGL = false) {
 let host = startHost("fr-FR");
 try {
   const page = await newPage(host, { width: 1280, height: 800 });
+  const settings = page.getByText("Settings", { exact: true });
+  await settings.click();
+  const checkCodex = page.getByRole("button", { name: "Check for Codex CLI" }).and(page.locator('[aria-disabled="false"]'));
+  const beforeCheck = await checkCodex.boundingBox();
+  assert.ok(beforeCheck);
+  await checkCodex.press("Enter");
+  await page.getByText("Codex launcher found on PATH.", { exact: true }).waitFor();
+  assert.equal((await checkCodex.boundingBox())?.x, beforeCheck.x);
+  assert.ok(await checkCodex.evaluate(button => button === document.activeElement));
+  await settings.click();
   const input = page.getByLabel("Git worktree folder");
   const open = page.getByRole("button", { name: "Open worktree" });
   await input.fill(atlas);
@@ -90,8 +104,13 @@ try {
   await page.getByRole("button", { name: "Refresh" }).click();
   await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
+  await settings.click();
+  await page.getByRole("button", { name: "Check for Codex CLI" }).press("Enter");
+  await settings.click();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("status").getByText("Draft saved locally").waitFor();
+  assert.ok(!(await readFile(join(state, "workspace-v1.json"), "utf8")).includes("codex_on_path"));
 
   await input.fill(orbit);
   await open.click();
@@ -144,6 +163,11 @@ try {
   await compact.getByText("설정", { exact: true }).click();
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
+  assert.equal(await compact.getByText("PATH에서 Codex 실행 파일을 찾았습니다.", { exact: true }).count(), 0);
+  await compact.getByRole("button", { name: "Codex CLI 확인" }).press("Enter");
+  await compact.getByText("PATH에서 Codex 실행 파일을 찾았습니다.", { exact: true }).waitFor();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "codex-discovery-ko.png") });
   await compact.getByText("설정", { exact: true }).click();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
