@@ -3,9 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": "^24.22.3"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit",
+    "build": "pnpm check && vite build",
     "desktop": "tauri dev",
     "build:desktop": "tauri build",
     "test:browser": "node tests/workspace.mjs"
@@ -24,7 +29,7 @@
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.183.0",
     "playwright": "1.66.0",
-    "typescript": "~5.9.3",
+    "typescript": "^7.1.2",
     "vite": "8.4.6"
   }
 }

@@ -8,27 +8,29 @@ are English and Korean, with English as the fallback.
 
 ## Develop
 
-Use Node.js 22.12 or newer, stable Rust, Git, and the platform prerequisites in
-the [Tauri guide](https://v2.tauri.app/start/prerequisites/).
+Use Node.js 24.22.3 or newer within the 24 series, the pnpm version pinned in
+`package.json`, stable Rust, Git, and the platform prerequisites in the
+[Tauri guide](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
-npm ci
+pnpm install --frozen-lockfile
 cargo test --locked -p agentdesk-core
-npm run build
-npm run desktop
-npm run build:desktop
+pnpm check
+pnpm build
+pnpm desktop
+pnpm build:desktop
 ```
 
 The desktop build produces an executable. Installer bundling is disabled for
 this foundation. Agent execution and remote automation are future milestones.
 
 The browser smoke test uses two generated Git worktrees and a fresh profile.
-Install the browser with `npx playwright install chromium`, and run the
-following with `npm run dev` running in a separate terminal.
+Install the browser with `pnpm exec playwright install chromium`, and run the
+following with `pnpm dev` running in a separate terminal.
 
 ```sh
 cargo build --locked -p agentdesk-core --example fixture_host
-npm run test:browser
+pnpm test:browser
 ```
 
 The smoke test runs the real frontend and Rust core through a development
