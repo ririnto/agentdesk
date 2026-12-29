@@ -64,6 +64,8 @@ function App() {
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
   const focusAfterOpen = useRef<string | null>(null);
+  const sessionDraftsSummary = useRef<HTMLElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
   const active = view?.workspaces.find(item => item.root === view.active);
   const persistedDraft = savedDraft(active);
   const dirty = active !== undefined && persistedDraft !== draft;
@@ -101,15 +103,20 @@ function App() {
     try {
       const namingDraft = request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
+      const deletingDraft = request.kind === "delete_session_draft";
       if (active && dirty && (changingDraft || request.kind === "open" || request.kind === "select")) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
       const next = await send(request);
       setView(next);
-      if (next.active !== view?.active || changingDraft || request.kind === "save_draft") {
+      if (next.active !== view?.active || changingDraft || deletingDraft || request.kind === "save_draft") {
         setDraft(savedDraft(next.workspaces.find(item => item.root === next.active)));
       }
-      if (next.active !== view?.active || namingDraft) setDraftName("");
+      if (next.active !== view?.active || namingDraft || deletingDraft) setDraftName("");
+      if (deletingDraft) {
+        deleteDialog.current?.close();
+        sessionDraftsSummary.current?.focus();
+      }
       if (request.kind === "open") {
         setFolder("");
         if (focusOpened) focusAfterOpen.current = next.active;
@@ -215,16 +222,23 @@ function App() {
           </details>
           <section className="panel composer">
             <details className="session-drafts">
-              <summary>{text.sessionDrafts}</summary>
-              {active.session_drafts.length > 0 && <label>{text.activeDraft}
-                <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
-                  onChange={event => void update({
-                    kind: "select_session_draft", root: active.root, name: event.currentTarget.value || null,
-                  })}>
-                  <option value="">{text.defaultDraft}</option>
-                  {active.session_drafts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-                </select>
-              </label>}
+              <summary ref={sessionDraftsSummary}>{text.sessionDrafts}</summary>
+              {active.session_drafts.length > 0 && <div className="draft-selection actions">
+                <label>{text.activeDraft}
+                  <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
+                    onChange={event => void update({
+                      kind: "select_session_draft", root: active.root, name: event.currentTarget.value || null,
+                    })}>
+                    <option value="">{text.defaultDraft}</option>
+                    {active.session_drafts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                  </select>
+                </label>
+                {active.selected_session_draft !== null && <button type="button" className="danger"
+                  disabled={busy || composing} onClick={() => {
+                    setError(undefined);
+                    deleteDialog.current?.showModal();
+                  }}>{text.deleteDraft}</button>}
+              </div>}
               <form onSubmit={event => {
                 event.preventDefault();
                 if (draftName.trim()) void update({ kind: "create_session_draft", root: active.root, name: draftName });
@@ -263,6 +277,23 @@ function App() {
                 onClick={() => void update({ kind: "save_draft", root: active.root, text: draft })}>{text.save}</button>
               <span role="status">{dirty ? text.unsaved : persistedDraft ? text.saved : ""}</span>
             </div>
+            <dialog className="panel draft-dialog" ref={deleteDialog} aria-labelledby="delete-draft-title"
+              aria-describedby="delete-draft-name delete-draft-description"
+              onCancel={event => { if (inFlight.current) event.preventDefault(); }}>
+              <h2 id="delete-draft-title">{text.deleteDraftTitle}</h2>
+              <p id="delete-draft-name"><strong><bdi>{active.selected_session_draft}</bdi></strong></p>
+              <p id="delete-draft-description">{text.deleteDraftDescription}</p>
+              {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
+              <div className="actions">
+                <button type="button" disabled={busy} onClick={() => deleteDialog.current?.close()}>{text.cancel}</button>
+                <button type="button" className="danger" disabled={busy || active.selected_session_draft === null}
+                  onClick={() => {
+                    if (active.selected_session_draft !== null) void update({
+                      kind: "delete_session_draft", root: active.root, name: active.selected_session_draft,
+                    });
+                  }}>{text.deleteDraft}</button>
+              </div>
+            </dialog>
           </section>
         </> : <p className="panel empty">{text.empty}</p>}
       </main>
