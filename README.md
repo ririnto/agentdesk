@@ -37,6 +37,24 @@ The smoke test runs the real frontend and Rust core through a development
 transport. Run the installed app separately to validate its Tauri invocation,
 OS WebView, IME, keyboard, screen reader and display scaling behavior.
 
+## Desktop verification
+
+CI builds the desktop executable on Linux, macOS and Windows. The Chromium
+smoke test exercises the frontend and Rust fixture transport in a separate
+job. Check desktop interactions on each operating system with a synthetic
+profile and two local Git worktrees.
+
+| Platform | Native interaction evidence |
+| --- | --- |
+| Linux WebKitGTK | The Debian 13 desktop executable was exercised with a software-rendered X11 display. Verified keyboard and graph selection, draft isolation and restart, Korean labels, and compact and 2× layouts. |
+| macOS WKWebView | Native app launch and interaction verification are pending. |
+| Windows WebView2 | Native app launch and interaction verification are pending. |
+
+Native physical IME composition, assistive technology, hardware rendering,
+and installer behavior are still unverified. Test draft entry and switching
+by keyboard and pointer, then restart to check persistence. Include compact
+and scaled windows, Korean text, and worktree selection with WebGL2 unavailable.
+
 ## Architecture
 
 `crates/core` owns worktree inspection, workspace state and persistence.
