@@ -1,0 +1,37 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
+export type Language = "system" | "english" | "korean";
+export type Appearance = "system" | "light" | "dark";
+export type Preferences = { language: Language; appearance: Appearance };
+export type Workspace = {
+  root: string;
+  name: string;
+  branch: string | null;
+  changed: number;
+  draft: string;
+};
+export type Snapshot = {
+  workspaces: Workspace[];
+  active: string | null;
+  preferences: Preferences;
+  system_language: "english" | "korean";
+};
+export type Request =
+  | { kind: "snapshot" }
+  | { kind: "open"; path: string }
+  | { kind: "select" | "refresh"; root: string }
+  | { kind: "save_draft"; root: string; text: string }
+  | { kind: "set_preferences"; preferences: Preferences };
+
+declare global {
+  interface Window {
+    /** Supplied only by the synthetic browser integration test. */
+    agentDeskFixture?: (request: Request) => Promise<Snapshot>;
+  }
+}
+
+export function send(request: Request): Promise<Snapshot> {
+  if (isTauri()) return invoke("workspace", { request });
+  if (import.meta.env.DEV && window.agentDeskFixture) return window.agentDeskFixture(request);
+  return Promise.reject("desktop_unavailable");
+}

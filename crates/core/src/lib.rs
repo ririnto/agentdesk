@@ -1,0 +1,317 @@
+mod git;
+
+use git::{InspectError, Worktree};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const MAX_DRAFT_CHARS: usize = 16_384;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    System,
+    English,
+    Korean,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Preferences {
+    pub language: Language,
+    pub appearance: Appearance,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Snapshot,
+    Open { path: String },
+    Select { root: String },
+    Refresh { root: String },
+    SaveDraft { root: String, text: String },
+    SetPreferences { preferences: Preferences },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Workspace {
+    pub root: String,
+    pub name: String,
+    pub branch: Option<String>,
+    pub changed: usize,
+    pub draft: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+struct SavedState {
+    workspaces: Vec<Workspace>,
+    active: Option<String>,
+    preferences: Preferences,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Snapshot {
+    pub workspaces: Vec<Workspace>,
+    pub active: Option<String>,
+    pub preferences: Preferences,
+    pub system_language: Language,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Error {
+    InvalidWorktree,
+    GitUnavailable,
+    UnsupportedPath,
+    StatusUnavailable,
+    UnknownWorkspace,
+    DraftTooLong,
+    StorageUnavailable,
+}
+
+impl From<InspectError> for Error {
+    fn from(error: InspectError) -> Self {
+        match error {
+            InspectError::GitUnavailable => Self::GitUnavailable,
+            InspectError::InvalidWorktree => Self::InvalidWorktree,
+            InspectError::UnsupportedPath => Self::UnsupportedPath,
+            InspectError::StatusUnavailable => Self::StatusUnavailable,
+        }
+    }
+}
+
+pub struct Desk {
+    path: PathBuf,
+    system_language: Language,
+    state: SavedState,
+}
+
+impl Desk {
+    pub fn load(directory: &Path, locale: &str) -> Result<Self, Error> {
+        let path = directory.join("workspace-v1.json");
+        let state = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Error::StorageUnavailable)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => SavedState::default(),
+            Err(_) => return Err(Error::StorageUnavailable),
+        };
+        let system_language = match locale.split(['-', '_']).next() {
+            Some(tag) if tag.eq_ignore_ascii_case("ko") => Language::Korean,
+            _ => Language::English,
+        };
+        Ok(Self {
+            path,
+            system_language,
+            state,
+        })
+    }
+
+    pub fn dispatch(&mut self, request: Request) -> Result<Snapshot, Error> {
+        if matches!(request, Request::Snapshot) {
+            return Ok(self.snapshot());
+        }
+        let mut next = self.state.clone();
+        match request {
+            Request::Snapshot => unreachable!(),
+            Request::Open { path } => {
+                if path.trim().is_empty() {
+                    return Err(Error::InvalidWorktree);
+                }
+                let inspected = Worktree::inspect(Path::new(&path))?;
+                let root = inspected.root.clone();
+                if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
+                    existing.branch = inspected.branch;
+                    existing.changed = inspected.changed;
+                } else {
+                    next.workspaces.push(Workspace {
+                        name: inspected.name().to_owned(),
+                        root: inspected.root,
+                        branch: inspected.branch,
+                        changed: inspected.changed,
+                        draft: String::new(),
+                    });
+                }
+                next.active = Some(root);
+            }
+            Request::Select { root } => {
+                next.workspace_mut(&root)?;
+                next.active = Some(root);
+            }
+            Request::Refresh { root } => {
+                let existing = next.workspace_mut(&root)?;
+                let inspected = Worktree::inspect(Path::new(&existing.root))?;
+                if inspected.root != existing.root {
+                    return Err(Error::UnknownWorkspace);
+                }
+                existing.branch = inspected.branch;
+                existing.changed = inspected.changed;
+            }
+            Request::SaveDraft { root, text } => {
+                if text.chars().take(MAX_DRAFT_CHARS + 1).count() > MAX_DRAFT_CHARS {
+                    return Err(Error::DraftTooLong);
+                }
+                next.workspace_mut(&root)?.draft = text;
+            }
+            Request::SetPreferences { preferences } => next.preferences = preferences,
+        }
+        if next != self.state {
+            persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
+            self.state = next;
+        }
+        Ok(self.snapshot())
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            workspaces: self.state.workspaces.clone(),
+            active: self.state.active.clone(),
+            preferences: self.state.preferences.clone(),
+            system_language: self.system_language,
+        }
+    }
+}
+
+impl SavedState {
+    fn workspace_mut(&mut self, root: &str) -> Result<&mut Workspace, Error> {
+        self.workspaces
+            .iter_mut()
+            .find(|item| item.root == root)
+            .ok_or(Error::UnknownWorkspace)
+    }
+}
+
+fn persist(path: &Path, state: &SavedState) -> std::io::Result<()> {
+    let directory = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut file, state)?;
+    file.write_all(b"\n")?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn worktree(directory: &Path, name: &str) -> PathBuf {
+        let path = directory.join(name);
+        let status = Command::new("git")
+            .args(["init", "--quiet", "--initial-branch", "main"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        path
+    }
+
+    #[test]
+    fn keeps_worktree_drafts_and_settings_independent_after_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let first = worktree(root.path(), "atlas");
+        let second = worktree(root.path(), "orbit");
+        fs::write(second.join("notes.txt"), "sample").unwrap();
+        let mut desk = Desk::load(&state, "fr-FR").unwrap();
+        let first_view = desk
+            .dispatch(Request::Open {
+                path: first.to_string_lossy().into(),
+            })
+            .unwrap();
+        let atlas = first_view.active.unwrap();
+        assert_eq!(first_view.system_language, Language::English);
+        assert_eq!(first_view.workspaces[0].changed, 0);
+        desk.dispatch(Request::SaveDraft {
+            root: atlas.clone(),
+            text: "Explain the parser.".into(),
+        })
+        .unwrap();
+        let second_view = desk
+            .dispatch(Request::Open {
+                path: second.to_string_lossy().into(),
+            })
+            .unwrap();
+        let orbit = second_view.active.unwrap();
+        assert_eq!(second_view.workspaces[1].changed, 1);
+        desk.dispatch(Request::SaveDraft {
+            root: orbit.clone(),
+            text: "샘플을 검토하세요.".into(),
+        })
+        .unwrap();
+        desk.dispatch(Request::SetPreferences {
+            preferences: Preferences {
+                language: Language::Korean,
+                appearance: Appearance::Dark,
+            },
+        })
+        .unwrap();
+        drop(desk);
+
+        let mut reloaded = Desk::load(&state, "en-US").unwrap();
+        let snapshot = reloaded
+            .dispatch(Request::Select {
+                root: atlas.clone(),
+            })
+            .unwrap();
+        assert_eq!(snapshot.active, Some(atlas));
+        assert_eq!(snapshot.workspaces[0].draft, "Explain the parser.");
+        assert_eq!(snapshot.workspaces[1].draft, "샘플을 검토하세요.");
+        assert_eq!(snapshot.workspaces[1].root, orbit);
+        assert_eq!(snapshot.preferences.language, Language::Korean);
+        assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn rejects_unregistered_roots_without_modifying_saved_data() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let repo = worktree(root.path(), "atlas");
+        let mut desk = Desk::load(&state, "ko-KR").unwrap();
+        let view = desk
+            .dispatch(Request::Open {
+                path: repo.to_string_lossy().into(),
+            })
+            .unwrap();
+        assert_eq!(view.system_language, Language::Korean);
+        let before = fs::read(state.join("workspace-v1.json")).unwrap();
+        assert!(matches!(
+            desk.dispatch(Request::SaveDraft {
+                root: "unknown".into(),
+                text: "sample".into()
+            }),
+            Err(Error::UnknownWorkspace)
+        ));
+        assert!(matches!(
+            desk.dispatch(Request::SaveDraft {
+                root: view.active.unwrap(),
+                text: "나".repeat(MAX_DRAFT_CHARS + 1)
+            }),
+            Err(Error::DraftTooLong)
+        ));
+        assert_eq!(fs::read(state.join("workspace-v1.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn treats_corrupt_state_as_an_error_instead_of_overwriting_it() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("workspace-v1.json");
+        fs::write(&file, "corrupt").unwrap();
+        assert!(matches!(
+            Desk::load(root.path(), "en-US"),
+            Err(Error::StorageUnavailable)
+        ));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "corrupt");
+    }
+}

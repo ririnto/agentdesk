@@ -1,0 +1,43 @@
+const en = {
+  workspaces: "Worktrees", folder: "Git worktree folder", open: "Open worktree",
+  empty: "Open a Git worktree to inspect its branch and compose a request.",
+  branch: "Branch", detached: "Detached HEAD", changes: "Changed entries",
+  draft: "Request draft", hint: "Describe the change or investigation.",
+  save: "Save draft", saved: "Draft saved locally", unsaved: "Unsaved draft",
+  refresh: "Refresh", topology: "Worktree overview", graphUnavailable: "Use the worktree list to change selection.",
+  graphHidden: "Topology shows up to eight worktrees.",
+  settings: "Settings", language: "Language", appearance: "Appearance",
+  system: "System", light: "Light", dark: "Dark",
+  invalid_worktree: "Could not inspect that folder as a Git worktree.",
+  git_unavailable: "Git could not start. Check that Git is installed and on PATH.",
+  unsupported_path: "The worktree path must use UTF-8.",
+  status_unavailable: "Could not read Git status.",
+  unknown_workspace: "That worktree is no longer available.",
+  draft_too_long: "The draft exceeds the character limit.",
+  storage_unavailable: "Could not read or save local workspace data.",
+  desktop_unavailable: "Open AgentDesk through the desktop host.",
+  unknown: "The workspace request failed.",
+};
+const ko: typeof en = {
+  workspaces: "워크트리", folder: "Git 워크트리 폴더", open: "워크트리 열기",
+  empty: "Git 워크트리를 열어 브랜치를 확인하고 요청을 작성하세요.",
+  branch: "브랜치", detached: "분리된 HEAD", changes: "변경 항목",
+  draft: "요청 초안", hint: "변경하거나 조사할 내용을 적어 보세요.",
+  save: "초안 저장", saved: "초안을 이 기기에 저장했습니다", unsaved: "저장하지 않은 초안",
+  refresh: "새로 고침", topology: "워크트리 개요", graphUnavailable: "워크트리 목록에서 선택을 변경하세요.",
+  graphHidden: "그래픽에는 워크트리가 최대 8개까지 표시됩니다.",
+  settings: "설정", language: "언어", appearance: "화면 모드",
+  system: "시스템", light: "밝게", dark: "어둡게",
+  invalid_worktree: "이 폴더를 Git 워크트리로 확인할 수 없습니다.",
+  git_unavailable: "Git을 시작할 수 없습니다. 설치 및 PATH를 확인하세요.",
+  unsupported_path: "워크트리 경로는 UTF-8이어야 합니다.",
+  status_unavailable: "Git 상태를 읽을 수 없습니다.",
+  unknown_workspace: "이 워크트리를 더 이상 사용할 수 없습니다.",
+  draft_too_long: "초안이 글자 수 제한을 초과합니다.",
+  storage_unavailable: "이 기기의 워크스페이스 데이터를 읽거나 저장할 수 없습니다.",
+  desktop_unavailable: "AgentDesk 데스크톱 앱에서 열어 주세요.",
+  unknown: "워크스페이스 요청에 실패했습니다.",
+};
+
+export type Copy = typeof en;
+export const catalog = { english: en, korean: ko };
