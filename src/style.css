@@ -58,6 +58,8 @@ h2 { font-size: 1.05rem; }
 .linked-worktrees { margin-block-start: 16px; }
 .rail form { margin-block: 12px; }
 .rail label, .composer label { font-weight: 600; }
+.session-drafts > label, .session-drafts form { display: grid; gap: 6px; margin-block: 8px; }
+.session-drafts input { flex: 1; }
 button, input, textarea, select, summary { font: inherit; }
 button, input, textarea, select {
   border: 1px solid var(--border);

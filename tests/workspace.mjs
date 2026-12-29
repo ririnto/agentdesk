@@ -130,7 +130,37 @@ try {
   await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
   await links.waitFor({ state: "hidden" });
-  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, and keyboard opening of a linked worktree.");
+  await compact.locator(".session-drafts summary").click();
+  const sessionName = compact.getByLabel("초안 이름");
+  const composer = compact.getByLabel("요청 초안");
+  const sessions = compact.getByRole("combobox", { name: "편집할 초안" });
+  await sessionName.fill("Investigate");
+  await sessionName.press("Enter");
+  await sessions.waitFor();
+  assert.equal(await sessions.inputValue(), "Investigate");
+  assert.equal(await composer.inputValue(), "");
+  await composer.fill("Look at the logs.");
+  await sessionName.fill("Review");
+  await sessionName.press("Enter");
+  await compact.waitForFunction(() => document.querySelector(".session-drafts select")?.value === "Review");
+  await composer.fill("Review the diff.");
+  await sessions.selectOption("");
+  await compact.waitForFunction(() => document.querySelector("#request-draft")?.value === "Keep this draft while opening a linked worktree.");
+  await sessions.selectOption("Investigate");
+  await compact.waitForFunction(() => document.querySelector("#request-draft")?.value === "Look at the logs.");
+  await compact.close();
+  host.close();
+
+  host = startHost("ko-KR");
+  const restored = await newPage(host, { width: 360, height: 640 }, true);
+  await restored.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  assert.equal(await restored.getByLabel("요청 초안").inputValue(), "Look at the logs.");
+  await restored.locator(".session-drafts summary").click();
+  const restoredSessions = restored.getByRole("combobox", { name: "편집할 초안" });
+  assert.equal(await restoredSessions.inputValue(), "Investigate");
+  await restoredSessions.selectOption("Review");
+  await restored.waitForFunction(() => document.querySelector("#request-draft")?.value === "Review the diff.");
+  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, and named session drafts after restart.");
 } finally {
   host.close();
   await browser.close();

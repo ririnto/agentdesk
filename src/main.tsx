@@ -48,17 +48,24 @@ function WorkspaceStage({ active, workspaces, text, choose }: {
   </section>;
 }
 
+function savedDraft(workspace: Workspace | undefined): string {
+  if (!workspace) return "";
+  return workspace.session_drafts.find(item => item.name === workspace.selected_session_draft)?.text ?? workspace.draft;
+}
+
 function App() {
   const [view, setView] = useState<Snapshot>();
   const [folder, setFolder] = useState("");
   const [draft, setDraft] = useState("");
+  const [draftName, setDraftName] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
   const focusAfterOpen = useRef<string | null>(null);
   const active = view?.workspaces.find(item => item.root === view.active);
-  const dirty = active !== undefined && active.draft !== draft;
+  const persistedDraft = savedDraft(active);
+  const dirty = active !== undefined && persistedDraft !== draft;
   const openedRoots = new Set(view?.workspaces.map(item => item.root));
   const linkedWorktrees = active?.linked_worktrees.filter(item => !openedRoots.has(item.root)) ?? [];
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
@@ -73,7 +80,7 @@ function App() {
   useEffect(() => {
     send({ kind: "snapshot" }).then(snapshot => {
       setView(snapshot);
-      setDraft(snapshot.workspaces.find(item => item.root === snapshot.active)?.draft ?? "");
+      setDraft(savedDraft(snapshot.workspaces.find(item => item.root === snapshot.active)));
     }).catch(reason => setError(typeof reason === "string" ? reason : "unknown"));
   }, []);
 
@@ -91,14 +98,16 @@ function App() {
     setBusy(true);
     setError(undefined);
     try {
-      if (active && dirty && (request.kind === "open" || request.kind === "select")) {
+      const changingDraft = request.kind === "create_session_draft" || request.kind === "select_session_draft";
+      if (active && dirty && (changingDraft || request.kind === "open" || request.kind === "select")) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
       const next = await send(request);
       setView(next);
-      if (next.active !== view?.active || request.kind === "save_draft") {
-        setDraft(next.workspaces.find(item => item.root === next.active)?.draft ?? "");
+      if (next.active !== view?.active || changingDraft || request.kind === "save_draft") {
+        setDraft(savedDraft(next.workspaces.find(item => item.root === next.active)));
       }
+      if (next.active !== view?.active || request.kind === "create_session_draft") setDraftName("");
       if (request.kind === "open") {
         setFolder("");
         if (focusOpened) focusAfterOpen.current = next.active;
@@ -179,6 +188,29 @@ function App() {
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} text={text} choose={choose} />
           <section className="panel composer">
+            <details className="session-drafts">
+              <summary>{text.sessionDrafts}</summary>
+              {active.session_drafts.length > 0 && <label>{text.activeDraft}
+                <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
+                  onChange={event => void update({
+                    kind: "select_session_draft", root: active.root, name: event.currentTarget.value || null,
+                  })}>
+                  <option value="">{text.defaultDraft}</option>
+                  {active.session_drafts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                </select>
+              </label>}
+              <form onSubmit={event => {
+                event.preventDefault();
+                if (draftName.trim()) void update({ kind: "create_session_draft", root: active.root, name: draftName });
+              }}>
+                <label htmlFor="session-draft-name">{text.draftName}</label>
+                <div className="actions">
+                  <input id="session-draft-name" value={draftName} maxLength={80} disabled={busy}
+                    onChange={event => setDraftName(event.currentTarget.value)} />
+                  <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
+                </div>
+              </form>
+            </details>
             <label htmlFor="request-draft">{text.draft}</label>
             <textarea id="request-draft" placeholder={text.hint} value={draft} rows={6}
               maxLength={16384} readOnly={busy}
@@ -187,7 +219,7 @@ function App() {
             <div className="actions">
               <button className="primary" disabled={!dirty || busy || composing}
                 onClick={() => void update({ kind: "save_draft", root: active.root, text: draft })}>{text.save}</button>
-              <span role="status">{dirty ? text.unsaved : active.draft ? text.saved : ""}</span>
+              <span role="status">{dirty ? text.unsaved : persistedDraft ? text.saved : ""}</span>
             </div>
           </section>
         </> : <p className="panel empty">{text.empty}</p>}

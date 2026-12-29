@@ -9,6 +9,8 @@ export type Workspace = {
   branch: string | null;
   changed: number;
   draft: string;
+  session_drafts: { name: string; text: string }[];
+  selected_session_draft: string | null;
   linked_worktrees: { root: string; branch: string | null }[];
 };
 export type Snapshot = {
@@ -22,6 +24,8 @@ export type Request =
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh"; root: string }
   | { kind: "save_draft"; root: string; text: string }
+  | { kind: "create_session_draft"; root: string; name: string }
+  | { kind: "select_session_draft"; root: string; name: string | null }
   | { kind: "set_preferences"; preferences: Preferences };
 
 declare global {
