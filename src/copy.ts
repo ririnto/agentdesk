@@ -1,5 +1,6 @@
 const en = {
   workspaces: "Worktrees", folder: "Git worktree folder", open: "Open worktree",
+  linkedWorktrees: "Linked worktrees",
   empty: "Open a Git worktree to inspect its branch and compose a request.",
   branch: "Branch", detached: "Detached HEAD", changes: "Changed entries",
   draft: "Request draft", hint: "Describe the change or investigation.",
@@ -20,6 +21,7 @@ const en = {
 };
 const ko: typeof en = {
   workspaces: "워크트리", folder: "Git 워크트리 폴더", open: "워크트리 열기",
+  linkedWorktrees: "연결된 워크트리",
   empty: "Git 워크트리를 열어 브랜치를 확인하고 요청을 작성하세요.",
   branch: "브랜치", detached: "분리된 HEAD", changes: "변경 항목",
   draft: "요청 초안", hint: "변경하거나 조사할 내용을 적어 보세요.",

@@ -1,5 +1,6 @@
 mod git;
 
+pub use git::LinkedWorktree;
 use git::{InspectError, Worktree};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -50,6 +51,8 @@ pub struct Workspace {
     pub branch: Option<String>,
     pub changed: usize,
     pub draft: String,
+    #[serde(default)]
+    pub linked_worktrees: Vec<LinkedWorktree>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -132,6 +135,7 @@ impl Desk {
                 if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
                     existing.branch = inspected.branch;
                     existing.changed = inspected.changed;
+                    existing.linked_worktrees = inspected.linked_worktrees;
                 } else {
                     next.workspaces.push(Workspace {
                         name: inspected.name().to_owned(),
@@ -139,6 +143,7 @@ impl Desk {
                         branch: inspected.branch,
                         changed: inspected.changed,
                         draft: String::new(),
+                        linked_worktrees: inspected.linked_worktrees,
                     });
                 }
                 next.active = Some(root);
@@ -155,6 +160,7 @@ impl Desk {
                 }
                 existing.branch = inspected.branch;
                 existing.changed = inspected.changed;
+                existing.linked_worktrees = inspected.linked_worktrees;
             }
             Request::SaveDraft { root, text } => {
                 if text.chars().take(MAX_DRAFT_CHARS + 1).count() > MAX_DRAFT_CHARS {
@@ -215,6 +221,23 @@ mod tests {
             .unwrap();
         assert!(status.success());
         path
+    }
+
+    #[test]
+    fn loads_a_workspace_saved_before_linked_worktree_discovery() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("workspace-v1.json"),
+            r#"{"workspaces":[{"root":"atlas","name":"atlas","branch":"main","changed":0,"draft":"Keep this draft."}],"active":"atlas"}"#,
+        )
+        .unwrap();
+
+        let snapshot = Desk::load(root.path(), "en")
+            .unwrap()
+            .dispatch(Request::Snapshot)
+            .unwrap();
+        assert_eq!(snapshot.workspaces[0].draft, "Keep this draft.");
+        assert!(snapshot.workspaces[0].linked_worktrees.is_empty());
     }
 
     #[test]

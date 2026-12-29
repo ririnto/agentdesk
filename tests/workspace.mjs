@@ -12,7 +12,13 @@ const evidence = process.env.EVIDENCE_DIR || join(fixture, "evidence");
 await mkdir(evidence, { recursive: true });
 const atlas = join(fixture, "atlas");
 const orbit = join(fixture, "orbit");
+const linked = join(fixture, "atlas-review");
 execFileSync("git", ["init", "-q", "-b", "main", atlas]);
+execFileSync("git", [
+  "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
+  "-c", "commit.gpgsign=false", "commit", "-qm", "Initial fixture", "--allow-empty"
+]);
+execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "review", linked]);
 execFileSync("git", ["init", "-q", "-b", "docs", orbit]);
 await writeFile(join(orbit, "sample.txt"), "Fictional guide\n");
 const url = process.env.AGENTDESK_FIXTURE_URL || "http://127.0.0.1:1420/";
@@ -110,7 +116,21 @@ try {
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
   await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
-  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, and no-WebGL fallback.");
+  const links = compact.getByRole("region", { name: "연결된 워크트리" });
+  const discovered = links.getByRole("button", { name: /review/ });
+  await compact.getByLabel("요청 초안").fill("Keep this draft while opening a linked worktree.");
+  await discovered.focus();
+  await compact.keyboard.press("Enter");
+  await compact.getByRole("heading", { name: "atlas-review" }).waitFor();
+  const linkedButton = compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas-review/ });
+  await compact.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
+  assert.equal(await linkedButton.getAttribute("aria-pressed"), "true");
+  assert.equal(await compact.getByLabel("요청 초안").inputValue(), "");
+  await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /^atlas main$/ }).click();
+  await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
+  await links.waitFor({ state: "hidden" });
+  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, and keyboard opening of a linked worktree.");
 } finally {
   host.close();
   await browser.close();

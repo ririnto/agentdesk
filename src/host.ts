@@ -9,6 +9,7 @@ export type Workspace = {
   branch: string | null;
   changed: number;
   draft: string;
+  linked_worktrees: { root: string; branch: string | null }[];
 };
 export type Snapshot = {
   workspaces: Workspace[];
