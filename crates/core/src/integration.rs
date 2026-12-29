@@ -54,7 +54,7 @@ pub enum Platform {
 const ALL_PLATFORMS: [Platform; 3] = [Platform::Linux, Platform::MacOs, Platform::Windows];
 const MAX_BATCH: usize = 3;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlatformRequirements {
     pub feature: BTreeSet<Platform>,
     pub performance: BTreeSet<Platform>,
@@ -69,11 +69,28 @@ impl Default for PlatformRequirements {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PolicyFields")]
 pub struct QueuePolicy {
     coordinator: Agent,
     checks_observer: Agent,
     required: PlatformRequirements,
+}
+
+#[derive(Deserialize)]
+struct PolicyFields {
+    coordinator: Agent,
+    checks_observer: Agent,
+    required: PlatformRequirements,
+}
+
+impl TryFrom<PolicyFields> for QueuePolicy {
+    type Error = &'static str;
+
+    fn try_from(fields: PolicyFields) -> Result<Self, Self::Error> {
+        Self::new(fields.coordinator, fields.checks_observer, fields.required)
+            .map_err(|_| "separate actors and nonempty platform requirements are required")
+    }
 }
 
 impl QueuePolicy {
@@ -106,7 +123,7 @@ impl QueuePolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueueMode {
     Live,
     Simulation,
@@ -168,6 +185,12 @@ pub enum Resolution {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Withdrawal {
+    Closed,
+    HeadChanged { current: GitId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Submit(Build),
     AssignReview {
@@ -184,6 +207,19 @@ pub enum Event {
         head: GitId,
     },
     Check(CheckReport),
+    RetractCheck {
+        attempt: AttemptId,
+        head: GitId,
+        platform: Platform,
+        source: CheckSource,
+    },
+    Withdraw {
+        pull_request: PullRequest,
+        isolation: NonZeroU64,
+        head: GitId,
+        attempt: Option<AttemptId>,
+        reason: Withdrawal,
+    },
     Finish {
         attempt: AttemptId,
         resolution: Resolution,
@@ -208,6 +244,14 @@ pub struct Entry {
     pub event: Event,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Journal {
+    policy: QueuePolicy,
+    mode: QueueMode,
+    initial_base: GitId,
+    entries: Vec<Entry>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CandidateStatus {
     AwaitingReview,
@@ -215,6 +259,7 @@ pub enum CandidateStatus {
     Reviewed,
     ChangesRequested,
     Rejected,
+    Withdrawn,
     StaleBase,
     Merged,
 }
@@ -236,6 +281,7 @@ pub enum Rejection {
     MergeReady,
     InvalidMerge,
     InvalidBase,
+    InvalidWithdrawal,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -305,12 +351,19 @@ enum ReviewState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum Disposition {
+    Pending,
+    Rejected,
+    Withdrawn,
+    Merged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
     build: Build,
     review: ReviewState,
     solo: bool,
-    rejected: bool,
-    merged: bool,
+    disposition: Disposition,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -318,6 +371,7 @@ pub struct Queue {
     policy: QueuePolicy,
     mode: QueueMode,
     base: GitId,
+    initial_base: GitId,
     audit: Vec<Entry>,
     candidates: BTreeMap<PullRequest, Candidate>,
     order: Vec<PullRequest>,
@@ -332,6 +386,7 @@ impl Queue {
         Self {
             policy,
             mode,
+            initial_base: base.clone(),
             base,
             audit: Vec::new(),
             candidates: BTreeMap::new(),
@@ -347,10 +402,13 @@ impl Queue {
         policy: QueuePolicy,
         mode: QueueMode,
         base: GitId,
-        entries: impl IntoIterator<Item = Entry>,
+        journal: Journal,
     ) -> Result<Self, Rejection> {
+        if policy != journal.policy || mode != journal.mode || base != journal.initial_base {
+            return Err(Rejection::InvalidPolicy);
+        }
         let mut queue = Self::new(policy, mode, base);
-        for entry in entries {
+        for entry in journal.entries {
             queue.record(queue.revision(), entry)?;
         }
         Ok(queue)
@@ -368,6 +426,15 @@ impl Queue {
         &self.audit
     }
 
+    pub fn journal(&self) -> Journal {
+        Journal {
+            policy: self.policy.clone(),
+            mode: self.mode,
+            initial_base: self.initial_base.clone(),
+            entries: self.audit.clone(),
+        }
+    }
+
     pub fn active(&self) -> Option<&Attempt> {
         self.active.as_ref()
     }
@@ -381,21 +448,19 @@ impl Queue {
 
     pub fn candidate_status(&self, pull_request: PullRequest) -> Option<CandidateStatus> {
         let candidate = self.candidates.get(&pull_request)?;
-        Some(if candidate.merged {
-            CandidateStatus::Merged
-        } else if candidate.rejected {
-            CandidateStatus::Rejected
-        } else if candidate.build.base != self.base {
-            CandidateStatus::StaleBase
-        } else {
-            match candidate.review {
+        Some(match candidate.disposition {
+            Disposition::Merged => CandidateStatus::Merged,
+            Disposition::Rejected => CandidateStatus::Rejected,
+            Disposition::Withdrawn => CandidateStatus::Withdrawn,
+            Disposition::Pending if candidate.build.base != self.base => CandidateStatus::StaleBase,
+            Disposition::Pending => match candidate.review {
                 ReviewState::Unassigned => CandidateStatus::AwaitingReview,
                 ReviewState::Assigned { .. } => CandidateStatus::InReview,
                 ReviewState::Complete(ReviewResult::Accept) => CandidateStatus::Reviewed,
                 ReviewState::Complete(ReviewResult::RequestChanges) => {
                     CandidateStatus::ChangesRequested
                 }
-            }
+            },
         })
     }
 
@@ -467,7 +532,7 @@ impl Queue {
         use Event::*;
         let allowed = match &entry.event {
             Review { .. } => true,
-            Check(_) => entry.actor == self.policy.checks_observer,
+            Check(_) | RetractCheck { .. } => entry.actor == self.policy.checks_observer,
             _ => entry.actor == self.policy.coordinator,
         };
         if !allowed {
@@ -486,6 +551,23 @@ impl Queue {
                 head,
             } => self.start(pull_requests, base, head)?,
             Check(report) => self.record_check(report)?,
+            RetractCheck {
+                attempt,
+                head,
+                platform,
+                source,
+            } => {
+                self.retract_check(*attempt, head, *platform, *source)?;
+            }
+            Withdraw {
+                pull_request,
+                isolation,
+                head,
+                attempt,
+                reason,
+            } => {
+                self.withdraw(*pull_request, *isolation, head, *attempt, reason)?;
+            }
             Finish {
                 attempt,
                 resolution,
@@ -516,7 +598,7 @@ impl Queue {
                 {
                     return Err(Rejection::InvalidMerge);
                 }
-                self.candidates.get_mut(pull_request).unwrap().merged = true;
+                self.candidates.get_mut(pull_request).unwrap().disposition = Disposition::Merged;
                 self.base = merge.clone();
                 self.active = None;
             }
@@ -536,7 +618,7 @@ impl Queue {
             return Err(Rejection::CandidateInUse);
         }
         let existing = self.candidates.get(&pr);
-        if existing.is_some_and(|candidate| candidate.merged) {
+        if existing.is_some_and(|candidate| candidate.disposition == Disposition::Merged) {
             return Err(Rejection::AlreadyMerged);
         }
         if build.builder == self.policy.coordinator
@@ -545,7 +627,8 @@ impl Queue {
             || build.head == build.base
             || self.isolations.contains(&build.isolation)
             || existing.is_some_and(|candidate| {
-                candidate.build.head == build.head && candidate.build.base == build.base
+                candidate.build.head == build.head
+                    && candidate.disposition != Disposition::Withdrawn
             })
         {
             return Err(Rejection::InvalidBuild);
@@ -560,8 +643,7 @@ impl Queue {
                 build: build.clone(),
                 review: ReviewState::Unassigned,
                 solo: false,
-                rejected: false,
-                merged: false,
+                disposition: Disposition::Pending,
             },
         );
         Ok(())
@@ -667,6 +749,78 @@ impl Queue {
         Ok(())
     }
 
+    fn retract_check(
+        &mut self,
+        id: AttemptId,
+        head: &GitId,
+        platform: Platform,
+        source: CheckSource,
+    ) -> Result<(), Rejection> {
+        let active = self
+            .active
+            .as_ref()
+            .filter(|attempt| attempt.id == id)
+            .ok_or(Rejection::StaleAttempt)?;
+        if &active.head != head
+            || !active
+                .checks
+                .get(&platform)
+                .is_some_and(|report| report.source == source)
+        {
+            return Err(Rejection::InvalidCheck);
+        }
+        self.abandon_active(None);
+        Ok(())
+    }
+
+    fn withdraw(
+        &mut self,
+        pr: PullRequest,
+        isolation: NonZeroU64,
+        head: &GitId,
+        attempt: Option<AttemptId>,
+        reason: &Withdrawal,
+    ) -> Result<(), Rejection> {
+        let candidate = self
+            .candidates
+            .get_mut(&pr)
+            .ok_or(Rejection::InvalidWithdrawal)?;
+        let active = self
+            .active
+            .as_ref()
+            .filter(|active| active.pull_requests.contains(&pr))
+            .map(|active| active.id);
+        if candidate.disposition != Disposition::Pending
+            || candidate.build.isolation != isolation
+            || &candidate.build.head != head
+            || active != attempt
+            || matches!(reason, Withdrawal::HeadChanged { current } if current == head)
+        {
+            return Err(Rejection::InvalidWithdrawal);
+        }
+        candidate.disposition = Disposition::Withdrawn;
+        if active.is_some() {
+            self.abandon_active(Some(pr));
+        }
+        self.probes.retain_mut(|group| {
+            group.retain(|member| *member != pr);
+            !group.is_empty()
+        });
+        Ok(())
+    }
+
+    fn abandon_active(&mut self, withdrawn: Option<PullRequest>) {
+        let mut active = self.active.take().unwrap();
+        if active.probe {
+            active
+                .pull_requests
+                .retain(|member| Some(*member) != withdrawn);
+            if !active.pull_requests.is_empty() {
+                self.probes.push_front(active.pull_requests);
+            }
+        }
+    }
+
     fn finish(&mut self, id: AttemptId, resolution: Resolution) -> Result<(), Rejection> {
         let active = self
             .active
@@ -694,15 +848,14 @@ impl Queue {
             }
             _ => {}
         }
-        let active = self.active.take().unwrap();
-        let prs = active.pull_requests;
         if resolution == Resolution::EvidenceUnavailable {
-            if active.probe {
-                self.probes.push_front(prs);
-            }
-        } else if failed || resolution == Resolution::Conflict {
+            self.abandon_active(None);
+            return Ok(());
+        }
+        let prs = self.active.take().unwrap().pull_requests;
+        if failed || resolution == Resolution::Conflict {
             if let &[pr] = prs.as_slice() {
-                self.candidates.get_mut(&pr).unwrap().rejected = true;
+                self.candidates.get_mut(&pr).unwrap().disposition = Disposition::Rejected;
             } else {
                 let middle = prs.len().div_ceil(2);
                 self.probes.push_front(prs[middle..].to_vec());

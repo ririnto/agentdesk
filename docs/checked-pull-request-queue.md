@@ -25,15 +25,19 @@ The adapter must verify the hosted check's identity, candidate SHA, applicable r
 Skipped, cancelled and missing receipts leave the attempt blocked.
 The coordinator can finish an inconclusive attempt and request fresh evidence.
 The queue rejects late receipts for finished attempts and reuse of hosted job IDs.
+The CI observer can retract the exact recorded receipt and invalidate the attempt.
+A coordinator can withdraw an exact build after its PR closes or changes head.
 
 A live merge permit identifies one pull request, its current base, and the reviewed and tested head and tree.
-The integration adapter must confirm those facts and use the repository's ordinary pull-request merge operation with its protections and approvals.
+The integration adapter must confirm those facts and the current hosted check status immediately before using the repository's ordinary pull-request merge operation with its protections and approvals.
 It must verify the resulting tree before recording the merge.
 An external change to the base revokes the active attempt and requires a fresh build and review for stale candidates.
 
 ## Replay and simulation
 
 The core records authorized entries and rejects writes against an older revision.
+The journal pins the initial base, policy and mode for replay.
+Changing the policy requires a fresh queue with fresh evidence.
 An application must use one integration writer and serialize durable appends, or compare and swap at the event store.
 The core contains the policy and replay logic.
 The worktree runner, blinded artifact delivery, CI observer and pull-request adapter are integration boundaries.

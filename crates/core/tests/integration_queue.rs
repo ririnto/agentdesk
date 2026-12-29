@@ -376,8 +376,8 @@ fn failed_batches_and_conflicts_split_deterministically_and_clean_members_revali
     submit_reviewed(&mut queue, &new_perf);
     assert_eq!(queue.next_batch(), [pr(3)]);
 
-    let json = serde_json::to_string(queue.audit()).unwrap();
-    let entries: Vec<Entry> = serde_json::from_str(&json).unwrap();
+    let json = serde_json::to_string(&queue.journal()).unwrap();
+    let entries: Journal = serde_json::from_str(&json).unwrap();
     assert_eq!(
         Queue::replay(
             policy(),
@@ -390,7 +390,7 @@ fn failed_batches_and_conflicts_split_deterministically_and_clean_members_revali
     );
     assert_eq!(
         Queue::replay(policy(), QueueMode::Live, base, entries),
-        Err(Rejection::InvalidCheck)
+        Err(Rejection::InvalidPolicy)
     );
 }
 
@@ -486,4 +486,119 @@ fn passing_a_batch_still_requires_fresh_individual_pr_evidence() {
     start(&mut queue, first.head.clone());
     assert!(queue.active().unwrap().checks().is_empty());
     assert!(queue.merge_permit().is_none());
+}
+
+fn pass_hosted_checks(queue: &mut Queue) {
+    for (index, platform) in PLATFORMS.into_iter().enumerate() {
+        let check = report(
+            queue,
+            platform,
+            CheckOutcome::Passed,
+            hosted(index as u64 + 1),
+        );
+        record(queue, CI, check).unwrap();
+    }
+}
+
+#[test]
+fn a_closed_or_updated_pr_revokes_its_ready_attempt_and_releases_the_queue() {
+    for reason in [
+        Withdrawal::Closed,
+        Withdrawal::HeadChanged {
+            current: object(102),
+        },
+    ] {
+        let mut queue = Queue::new(policy(), QueueMode::Live, object(1));
+        let first = build(&queue, 1, 1, Lane::Feature, Risk::Routine);
+        let second = build(&queue, 2, 1, Lane::Performance, Risk::Routine);
+        submit_reviewed(&mut queue, &first);
+        submit_reviewed(&mut queue, &second);
+        let attempt = start(&mut queue, first.head.clone());
+        pass_hosted_checks(&mut queue);
+        assert!(queue.merge_permit().is_some());
+        let withdraw = Event::Withdraw {
+            attempt: Some(attempt),
+            pull_request: first.pull_request,
+            head: first.head.clone(),
+            isolation: first.isolation,
+            reason,
+        };
+        assert_eq!(
+            record(&mut queue, REVIEWER, withdraw.clone()),
+            Err(Rejection::Unauthorized)
+        );
+        assert!(queue.merge_permit().is_some());
+        let late_merge = merge(&queue, &first, object(900));
+        record(&mut queue, COORDINATOR, withdraw).unwrap();
+        assert_eq!(
+            queue.candidate_status(pr(1)),
+            Some(CandidateStatus::Withdrawn)
+        );
+        assert!(queue.merge_permit().is_none());
+        assert_eq!(
+            record(&mut queue, COORDINATOR, late_merge),
+            Err(Rejection::MissingEvidence)
+        );
+        assert_eq!(queue.next_batch(), [pr(2)]);
+    }
+}
+
+#[test]
+fn only_the_observer_can_retract_current_evidence_and_retry_requires_fresh_jobs() {
+    let mut queue = Queue::new(policy(), QueueMode::Live, object(1));
+    let candidate = build(&queue, 1, 1, Lane::Feature, Risk::Routine);
+    submit_reviewed(&mut queue, &candidate);
+    let attempt = start(&mut queue, candidate.head.clone());
+    pass_hosted_checks(&mut queue);
+    let retract = |number| Event::RetractCheck {
+        attempt,
+        head: candidate.head.clone(),
+        platform: Platform::MacOs,
+        source: hosted(number),
+    };
+    assert_eq!(
+        record(&mut queue, COORDINATOR, retract(2)),
+        Err(Rejection::Unauthorized)
+    );
+    assert_eq!(
+        record(&mut queue, CI, retract(9)),
+        Err(Rejection::InvalidCheck)
+    );
+    assert!(queue.merge_permit().is_some());
+    record(&mut queue, CI, retract(2)).unwrap();
+    assert!(queue.merge_permit().is_none());
+    start(&mut queue, candidate.head.clone());
+    let stale = report(&queue, Platform::MacOs, CheckOutcome::Passed, hosted(2));
+    assert_eq!(record(&mut queue, CI, stale), Err(Rejection::InvalidCheck));
+}
+
+#[test]
+fn replay_cannot_lower_the_requirements_for_an_attempt_with_partial_evidence() {
+    let base = object(1);
+    let mut queue = Queue::new(policy(), QueueMode::Live, base.clone());
+    let candidate = build(&queue, 1, 1, Lane::Feature, Risk::Routine);
+    submit_reviewed(&mut queue, &candidate);
+    start(&mut queue, candidate.head.clone());
+    let linux = report(&queue, Platform::Linux, CheckOutcome::Passed, hosted(1));
+    record(&mut queue, CI, linux).unwrap();
+    let reduced = QueuePolicy::new(
+        COORDINATOR,
+        CI,
+        PlatformRequirements {
+            feature: [Platform::Linux].into(),
+            performance: [Platform::Windows].into(),
+        },
+    )
+    .unwrap();
+    let journal = queue.journal();
+    assert_eq!(
+        Queue::replay(reduced, QueueMode::Live, base.clone(), journal.clone()),
+        Err(Rejection::InvalidPolicy)
+    );
+    let restored = Queue::replay(policy(), QueueMode::Live, base, journal).unwrap();
+    assert_eq!(restored, queue);
+    assert!(restored.merge_permit().is_none());
+
+    let invalid = r#"{"coordinator":1,"checks_observer":2,"required":{"feature":[],"performance":["Windows"]}}"#;
+    assert!(serde_json::from_str::<QueuePolicy>(invalid).is_err());
 }
