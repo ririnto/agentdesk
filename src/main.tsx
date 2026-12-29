@@ -81,8 +81,9 @@ function App() {
   const active = view?.workspaces.find(item => item.root === view.active);
   const persistedDraft = savedDraft(active);
   const dirty = active !== undefined && persistedDraft !== draft;
-  const openedRoots = new Set(view?.workspaces.map(item => item.root));
-  const linkedWorktrees = active?.linked_worktrees.filter(item => !openedRoots.has(item.root)) ?? [];
+  const closedWorktrees = view?.closed_worktrees ?? [];
+  const knownRoots = new Set([...(view?.workspaces ?? []), ...closedWorktrees].map(item => item.root));
+  const linkedWorktrees = active?.linked_worktrees.filter(item => !knownRoots.has(item.root)) ?? [];
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
@@ -116,7 +117,7 @@ function App() {
       const namingDraft = request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
       const deletingDraft = request.kind === "delete_session_draft";
-      const changingWorkspace = request.kind === "open" || request.kind === "select" || request.kind === "close";
+      const changingWorkspace = request.kind === "open" || request.kind === "reopen" || request.kind === "select" || request.kind === "close";
       if (active && dirty && (changingDraft || changingWorkspace)) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
@@ -208,6 +209,17 @@ function App() {
             <strong>{item.branch ?? text.detached}</strong><span className="path">{item.root}</span>
           </button>)}
         </section>}
+        {closedWorktrees.length > 0 && <details className="closed-worktrees">
+          <summary>{text.closedWorktrees}</summary>
+          <ul>
+            {closedWorktrees.map(item => <li key={item.root}>
+              <button type="button" className="worktree" aria-disabled={busy || composing}
+                onClick={() => void update({ kind: "reopen", root: item.root }, true)}>
+                <strong><bdi>{item.name}</bdi></strong><span className="path"><bdi>{item.root}</bdi></span>
+              </button>
+            </li>)}
+          </ul>
+        </details>}
       </aside>
       <main className="workspace">
         {active && view ? <>

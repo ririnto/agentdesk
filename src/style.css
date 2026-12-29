@@ -55,7 +55,10 @@ h2 { font-size: 1.05rem; }
 .workspace { display: grid; min-width: 0; gap: 16px; }
 .panel { border: 1px solid var(--border); background: var(--panel); border-radius: 10px; padding: 16px; min-width: 0; }
 .rail form, .rail nav, .composer, .linked-worktrees { display: grid; gap: 8px; }
-.linked-worktrees { margin-block-start: 16px; }
+.linked-worktrees, .closed-worktrees { margin-block-start: 16px; }
+.closed-worktrees ul { display: grid; gap: 8px; list-style: none; margin: 8px 0 0; padding: 0; }
+.closed-worktrees button { width: 100%; }
+.closed-worktrees button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .rail form { margin-block: 12px; }
 .rail label, .composer label { font-weight: 600; }
 .session-drafts form, .draft-selection label { display: grid; gap: 6px; }
