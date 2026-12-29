@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -79,6 +79,9 @@ function App() {
   const draftInput = useRef<HTMLTextAreaElement>(null);
   const sessionDraftsSummary = useRef<HTMLElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
+  const switchDialog = useRef<HTMLDialogElement>(null);
+  const worktreeSearchInput = useRef<HTMLInputElement>(null);
+  const [worktreeSearch, setWorktreeSearch] = useState("");
   const active = view?.workspaces.find(item => item.root === view.active);
   const persistedDraft = savedDraft(active);
   const dirty = active !== undefined && persistedDraft !== draft;
@@ -89,6 +92,37 @@ function App() {
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
   const codexCheckDisabled = !view || busy || composing;
+  const destinations = [
+    ...(view?.workspaces ?? []).filter(item => item.root !== view?.active)
+      .map(item => ({ ...item, kind: "select" as const, label: item.branch ?? text.detached })),
+    ...closedWorktrees.map(item => ({ ...item, kind: "reopen" as const, label: text.closedWorktree })),
+  ];
+  const query = worktreeSearch.trim().toLowerCase();
+  const matches = destinations.filter(item =>
+    [item.name, item.root, item.label].some(value => value.toLowerCase().includes(query)));
+  const canSwitch = destinations.length > 0 && !busy && !composing;
+
+  const showSwitcher = useCallback(() => {
+    const dialog = switchDialog.current;
+    if (!canSwitch || inFlight.current || !dialog || dialog.open || deleteDialog.current?.open) return;
+    setError(undefined);
+    setWorktreeSearch("");
+    dialog.showModal();
+    worktreeSearchInput.current?.focus();
+  }, [canSwitch]);
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if (!canSwitch || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
+        || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k"
+        || deleteDialog.current?.open) return;
+      event.preventDefault();
+      showSwitcher();
+    }
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [canSwitch, showSwitcher]);
+
 
   useEffect(() => {
     document.documentElement.lang = language === "korean" ? "ko" : "en";
@@ -135,7 +169,10 @@ function App() {
       }
       if (duplicatingDraft) draftInput.current?.focus();
       if (request.kind === "open") setFolder("");
-      if (focusOpened || request.kind === "close") restoreWorkspaceFocus.current = true;
+      if (focusOpened || request.kind === "close") {
+        switchDialog.current?.close();
+        restoreWorkspaceFocus.current = true;
+      }
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
@@ -190,9 +227,47 @@ function App() {
       </details>
     </header>
     {errorMessage && <p role="alert" className="error">{errorMessage}</p>}
+    <dialog className="panel switch-dialog" aria-labelledby="switch-worktree-title" ref={switchDialog}
+      onCancel={event => { if (inFlight.current) event.preventDefault(); }}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        event.preventDefault();
+        if (!inFlight.current) event.currentTarget.close();
+      }}>
+      <h2 id="switch-worktree-title">{text.switchWorktree}</h2>
+      <label htmlFor="switch-worktree-search">{text.worktreeSearch}</label>
+      <input ref={worktreeSearchInput} id="switch-worktree-search" type="search" autoComplete="off"
+        spellCheck={false} readOnly={busy} value={worktreeSearch}
+        onChange={event => setWorktreeSearch(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          const [match, next] = matches;
+          if (match && !next) {
+            event.preventDefault();
+            void update({ kind: match.kind, root: match.root }, true);
+          }
+        }} />
+      {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
+      {matches.length === 0 ? <p role="status">{text.noMatchingWorktrees}</p> :
+        <ul>
+          {matches.map(item => <li key={item.root}>
+            <button type="button" className="worktree" aria-disabled={busy}
+              onClick={() => void update({ kind: item.kind, root: item.root }, true)}>
+              <strong><bdi>{item.name}</bdi></strong>
+              <span><bdi>{item.label}</bdi></span>
+              <span className="path"><bdi>{item.root}</bdi></span>
+            </button>
+          </li>)}
+        </ul>}
+      <button type="button" disabled={busy} onClick={() => switchDialog.current?.close()}>{text.cancel}</button>
+    </dialog>
     <div className="layout">
       <aside className="panel rail">
         <h2>{text.workspaces}</h2>
+        {destinations.length > 0 && <button type="button" className="switch-worktree-button"
+          disabled={!canSwitch} aria-keyshortcuts="Control+K Meta+K" onClick={showSwitcher}>
+          {text.switchWorktree}
+        </button>}
         <form onSubmit={open}>
           <label htmlFor="worktree-path">{text.folder}</label>
           <input ref={folderInput} id="worktree-path" type="text" autoComplete="off" spellCheck={false}
