@@ -1,9 +1,13 @@
-name: Checks
+name: Check
 
 on:
   pull_request:
   push:
     branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -58,8 +62,6 @@ jobs:
       - name: Run the synthetic worktree smoke test
         run: |
           pnpm dev &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --output /dev/null \
             --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:1420/
           pnpm test:browser
