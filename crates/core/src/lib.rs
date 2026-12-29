@@ -43,6 +43,7 @@ pub enum Request {
     CheckCodex,
     Open { path: String },
     Select { root: String },
+    Close { root: String },
     Refresh { root: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
@@ -59,6 +60,8 @@ pub struct Workspace {
     pub branch: Option<String>,
     pub changed: usize,
     pub draft: String,
+    #[serde(default)]
+    closed: bool,
     #[serde(default)]
     pub session_drafts: Vec<SessionDraft>,
     #[serde(default)]
@@ -168,6 +171,7 @@ impl Desk {
                 let inspected = Worktree::inspect(Path::new(&path))?;
                 let root = inspected.root.clone();
                 if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
+                    existing.closed = false;
                     existing.branch = inspected.branch;
                     existing.changed = inspected.changed;
                     existing.linked_worktrees = inspected.linked_worktrees;
@@ -178,6 +182,7 @@ impl Desk {
                         branch: inspected.branch,
                         changed: inspected.changed,
                         draft: String::new(),
+                        closed: false,
                         session_drafts: Vec::new(),
                         selected_session_draft: None,
                         linked_worktrees: inspected.linked_worktrees,
@@ -189,6 +194,16 @@ impl Desk {
             Request::Select { root } => {
                 next.workspace_mut(&root)?;
                 next.active = Some(root);
+            }
+            Request::Close { root } => {
+                next.workspace_mut(&root)?.closed = true;
+                if next.active.as_ref() == Some(&root) {
+                    next.active = next
+                        .workspaces
+                        .iter()
+                        .find(|item| !item.closed)
+                        .map(|item| item.root.clone());
+                }
             }
             Request::Refresh { root } => {
                 let existing = next.workspace_mut(&root)?;
@@ -294,7 +309,13 @@ impl Desk {
         Snapshot {
             codex_on_path,
             codex_launcher_path,
-            workspaces: self.state.workspaces.clone(),
+            workspaces: self
+                .state
+                .workspaces
+                .iter()
+                .filter(|item| !item.closed)
+                .cloned()
+                .collect(),
             active: self.state.active.clone(),
             active_changes: evidence.map(|entry| entry.changes.clone()),
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
@@ -327,7 +348,7 @@ impl SavedState {
     fn workspace_mut(&mut self, root: &str) -> Result<&mut Workspace, Error> {
         self.workspaces
             .iter_mut()
-            .find(|item| item.root == root)
+            .find(|item| item.root == root && !item.closed)
             .ok_or(Error::UnknownWorkspace)
     }
 }
@@ -559,6 +580,39 @@ mod tests {
         assert_eq!(snapshot.workspaces[1].root, orbit);
         assert_eq!(snapshot.preferences.language, Language::Korean);
         assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn closing_an_inactive_worktree_keeps_the_active_worktree() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let mut desk = Desk::load(&state, "en-US").unwrap();
+        let atlas = desk
+            .dispatch(Request::Open {
+                path: worktree(root.path(), "atlas").to_string_lossy().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        let orbit = desk
+            .dispatch(Request::Open {
+                path: worktree(root.path(), "orbit").to_string_lossy().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+
+        let snapshot = desk
+            .dispatch(Request::Close {
+                root: atlas.clone(),
+            })
+            .unwrap();
+        assert_eq!(snapshot.active.as_deref(), Some(orbit.as_str()));
+        assert_eq!(snapshot.workspaces.len(), 1);
+        assert!(matches!(
+            desk.dispatch(Request::Select { root: atlas }),
+            Err(Error::UnknownWorkspace)
+        ));
     }
 
     #[test]

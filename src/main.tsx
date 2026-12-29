@@ -74,7 +74,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
-  const focusAfterOpen = useRef<string | null>(null);
+  const restoreWorkspaceFocus = useRef(false);
+  const folderInput = useRef<HTMLInputElement>(null);
   const sessionDraftsSummary = useRef<HTMLElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const active = view?.workspaces.find(item => item.root === view.active);
@@ -100,11 +101,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (busy || focusAfterOpen.current === null) return;
-    if (view?.active === focusAfterOpen.current) {
-      document.querySelector<HTMLButtonElement>('.rail nav button[aria-pressed="true"]')?.focus();
-    }
-    focusAfterOpen.current = null;
+    if (busy || !restoreWorkspaceFocus.current) return;
+    restoreWorkspaceFocus.current = false;
+    const selected = document.querySelector<HTMLButtonElement>('.rail nav button[aria-pressed="true"]');
+    (selected ?? folderInput.current)?.focus();
   }, [busy, view?.active]);
 
   async function update(request: Request, focusOpened = false) {
@@ -116,7 +116,8 @@ function App() {
       const namingDraft = request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
       const deletingDraft = request.kind === "delete_session_draft";
-      if (active && dirty && (changingDraft || request.kind === "open" || request.kind === "select")) {
+      const changingWorkspace = request.kind === "open" || request.kind === "select" || request.kind === "close";
+      if (active && dirty && (changingDraft || changingWorkspace)) {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
       const next = await send(request);
@@ -129,10 +130,8 @@ function App() {
         deleteDialog.current?.close();
         sessionDraftsSummary.current?.focus();
       }
-      if (request.kind === "open") {
-        setFolder("");
-        if (focusOpened) focusAfterOpen.current = next.active;
-      }
+      if (request.kind === "open") setFolder("");
+      if (focusOpened || request.kind === "close") restoreWorkspaceFocus.current = true;
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
@@ -192,7 +191,7 @@ function App() {
         <h2>{text.workspaces}</h2>
         <form onSubmit={open}>
           <label htmlFor="worktree-path">{text.folder}</label>
-          <input id="worktree-path" type="text" autoComplete="off" spellCheck={false}
+          <input ref={folderInput} id="worktree-path" type="text" autoComplete="off" spellCheck={false}
             value={folder} onChange={event => setFolder(event.currentTarget.value)} />
           <button className="primary" disabled={busy || !view || !folder.trim()}>{text.open}</button>
         </form>
@@ -214,7 +213,11 @@ function App() {
         {active && view ? <>
           <div className="workspace-title">
             <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
-            <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+              <button type="button" disabled={busy || composing}
+                onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
+            </div>
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} />
