@@ -97,12 +97,13 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .settings summary { padding: 6px 10px; }
 .setting-options { display: flex; flex-wrap: wrap; gap: 12px; }
 .setting-options label { display: grid; gap: 4px; }
-.provider-check { display: grid; justify-items: start; gap: 6px; margin-block-start: 8px; }
+.provider-check { display: grid; justify-content: stretch; justify-items: start; gap: 6px; margin-block-start: 8px; }
 .provider-check span { justify-self: stretch; contain: inline-size; overflow-wrap: anywhere; }
 .error { margin-block: 10px 16px; color: var(--error); }
 @media (max-width: 670px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .rail nav { display: flex; flex-wrap: wrap; }
+  .settings[open] { width: 100%; }
 }
 
 .overview .schema-stage[data-theme] {
