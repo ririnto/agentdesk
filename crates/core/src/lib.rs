@@ -1,8 +1,8 @@
 mod codex;
 mod git;
 
-pub use git::{Change, FileStatus, LinkedWorktree};
-use git::{InspectError, Worktree};
+pub use git::{Change, CommitSummary, FileStatus, LinkedWorktree};
+use git::{InspectError, Worktree, WorktreeEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -87,6 +87,7 @@ pub struct Snapshot {
     pub workspaces: Vec<Workspace>,
     pub active: Option<String>,
     pub active_changes: Option<Vec<Change>>,
+    pub recent_commits: Option<Vec<CommitSummary>>,
     pub preferences: Preferences,
     pub system_language: Language,
 }
@@ -122,7 +123,7 @@ pub struct Desk {
     path: PathBuf,
     system_language: Language,
     state: SavedState,
-    changes: HashMap<String, Vec<Change>>,
+    evidence: HashMap<String, WorktreeEvidence>,
 }
 
 impl Desk {
@@ -142,7 +143,7 @@ impl Desk {
             path,
             system_language,
             state,
-            changes: HashMap::new(),
+            evidence: HashMap::new(),
         })
     }
 
@@ -155,7 +156,7 @@ impl Desk {
             return Ok(self.snapshot());
         }
         let mut next = self.state.clone();
-        let mut changes = None;
+        let mut evidence = None;
         match request {
             Request::Snapshot | Request::CheckCodex => unreachable!(),
             Request::Open { path } => {
@@ -180,7 +181,7 @@ impl Desk {
                         linked_worktrees: inspected.linked_worktrees,
                     });
                 }
-                changes = Some((root.clone(), inspected.changes));
+                evidence = Some((root.clone(), inspected.evidence));
                 next.active = Some(root);
             }
             Request::Select { root } => {
@@ -193,7 +194,7 @@ impl Desk {
                 if inspected.root != existing.root {
                     return Err(Error::UnknownWorkspace);
                 }
-                changes = Some((root, inspected.changes));
+                evidence = Some((root, inspected.evidence));
                 existing.branch = inspected.branch;
                 existing.changed = inspected.changed;
                 existing.linked_worktrees = inspected.linked_worktrees;
@@ -269,23 +270,24 @@ impl Desk {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
             self.state = next;
         }
-        if let Some((root, changes)) = changes {
-            self.changes.insert(root, changes);
+        if let Some((root, evidence)) = evidence {
+            self.evidence.insert(root, evidence);
         }
         Ok(self.snapshot())
     }
 
     fn snapshot(&self) -> Snapshot {
+        let evidence = self
+            .state
+            .active
+            .as_ref()
+            .and_then(|root| self.evidence.get(root));
         Snapshot {
             codex_on_path: self.codex_on_path,
             workspaces: self.state.workspaces.clone(),
             active: self.state.active.clone(),
-            active_changes: self
-                .state
-                .active
-                .as_ref()
-                .and_then(|root| self.changes.get(root))
-                .cloned(),
+            active_changes: evidence.map(|entry| entry.changes.clone()),
+            recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }

@@ -5,6 +5,7 @@ import { SchemaStage } from "@schema-stage/react";
 import "@schema-stage/react/style.css";
 import "./style.css";
 import { catalog, type Copy } from "./copy";
+import { WorktreeEvidence } from "./evidence";
 import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
 
 const Topology = lazy(() => import("./topology"));
@@ -203,31 +204,8 @@ function App() {
             <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} text={text} choose={choose} />
-          <details className="panel changed-paths">
-            <summary>{text.changedPaths}</summary>
-            {view.active_changes === null ? <p>{text.readChanges}</p>
-              : view.active_changes.length === 0 ? <p>{text.noChanges}</p>
-              : <>
-                {view.active_changes.length < active.changed &&
-                  <p>{text.shownChanges} {view.active_changes.length} / {active.changed}</p>}
-                <ul role="list">
-                  {view.active_changes.map((change, index) => <li key={index}>
-                    <div className="change-path">
-                      <code><bdi>{change.path}</bdi></code>
-                      {change.previous_path &&
-                        <span>{text.previousPath} <code><bdi>{change.previous_path}</bdi></code></span>}
-                    </div>
-                    <div className="change-status">
-                      {change.conflicted ? <span>{text.conflicted}</span> : <>
-                        {change.index && <span>{text.staged} · {text.fileStatus[change.index]}</span>}
-                        {change.worktree === "untracked" ? <span>{text.fileStatus.untracked}</span>
-                          : change.worktree && <span>{text.unstaged} · {text.fileStatus[change.worktree]}</span>}
-                      </>}
-                    </div>
-                  </li>)}
-                </ul>
-              </>}
-          </details>
+          <WorktreeEvidence activeChanges={view.active_changes} recentCommits={view.recent_commits}
+            changed={active.changed} text={text} />
           <section className="panel composer">
             <details className="session-drafts">
               <summary ref={sessionDraftsSummary}>{text.sessionDrafts}</summary>

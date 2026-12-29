@@ -22,6 +22,10 @@ execFileSync("git", [
   "-c", "commit.gpgsign=false", "commit", "-qm", "Initial fixture", "--allow-empty"
 ]);
 execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "review", linked]);
+execFileSync("git", [
+  "-C", linked, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
+  "commit", "--no-gpg-sign", "-qm", "Prepare linked review", "--allow-empty"
+]);
 execFileSync("git", ["init", "-q", "-b", "docs", orbit]);
 await writeFile(join(orbit, "sample.txt"), "Fictional guide\n");
 const url = process.env.AGENTDESK_FIXTURE_URL || "http://127.0.0.1:1420/";
@@ -90,6 +94,16 @@ try {
   await input.press("Enter");
   await page.getByRole("heading", { name: "atlas" }).waitFor();
   await page.getByLabel("Request draft").fill("Explain the sample parser.");
+  const recentCommits = page.locator(".recent-commits");
+  await recentCommits.getByText("Recent commits", { exact: true }).press("Enter");
+  await recentCommits.getByText("Initial fixture", { exact: true }).waitFor();
+  execFileSync("git", [
+    "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
+    "commit", "--no-gpg-sign", "-qm", "Update the fictional guide", "--allow-empty"
+  ]);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await settings.click();
   await page.getByRole("button", { name: "Check for Codex CLI" }).press("Enter");
   await settings.click();
@@ -101,6 +115,7 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
   await page.getByText("Changed paths", { exact: true }).press("Enter");
   await page.getByText("sample.txt", { exact: true }).waitFor();
@@ -167,6 +182,12 @@ try {
   await compact.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
   assert.equal(await linkedButton.getAttribute("aria-pressed"), "true");
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "");
+  const compactCommits = compact.locator(".recent-commits");
+  await compactCommits.getByText("최근 커밋", { exact: true }).press("Enter");
+  await compactCommits.getByText("Prepare linked review", { exact: true }).waitFor();
+  assert.equal(await compactCommits.getByText("Update the fictional guide", { exact: true }).count(), 0);
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "recent-commits-ko.png"), fullPage: true });
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /^atlas main$/ }).click();
   await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
@@ -270,7 +291,9 @@ try {
   assert.deepEqual(await remainingDrafts.locator("option").evaluateAll(options => options.map(option => option.value)), ["", "Investigate", "Review"]);
   assert.equal(await remainingDrafts.inputValue(), "");
   assert.equal(await afterDelete.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
-  console.log("Pass: worktree evidence, draft isolation, rename, confirmed deletion and restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
+  assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
+  console.log("Pass: worktree evidence and recent commits, draft isolation, rename, confirmed deletion and restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();
