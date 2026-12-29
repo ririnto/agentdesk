@@ -1,7 +1,7 @@
 //! Match evaluation receipts and choose a tool interface under one execution boundary.
 
-use std::collections::HashSet;
 use std::num::{NonZeroU8, NonZeroU64, NonZeroUsize};
+use std::{collections::HashSet, fmt, ptr};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ExecutionBoundary<'a> {
@@ -51,6 +51,24 @@ pub struct TrialSlot<'a> {
     pub fixture: &'a str,
     pub ordinal: usize,
     pub arm: BlindArm,
+    registration: TrialRegistration<'a>,
+}
+
+#[derive(Clone, Copy)]
+struct TrialRegistration<'a>(&'a BlindArm);
+
+impl PartialEq for TrialRegistration<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for TrialRegistration<'_> {}
+
+impl fmt::Debug for TrialRegistration<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TrialRegistration")
+    }
 }
 
 #[derive(Debug)]
@@ -99,13 +117,12 @@ impl<'a> Evaluation<'a> {
     pub fn new(plan: &'a EvaluationPlan<'a>, shell_first: BlindArm) -> Self {
         Self { plan, shell_first }
     }
-}
 
-impl<'a> EvaluationPlan<'a> {
-    pub fn slots(&self) -> impl Iterator<Item = TrialSlot<'a>> + '_ {
+    pub fn slots(&self) -> impl Iterator<Item = TrialSlot<'_>> {
         use BlindArm::{A, B};
 
-        self.fixtures
+        self.plan
+            .fixtures
             .iter()
             .enumerate()
             .flat_map(move |(index, &fixture)| {
@@ -118,16 +135,15 @@ impl<'a> EvaluationPlan<'a> {
                     .into_iter()
                     .enumerate()
                     .map(move |(position, arm)| TrialSlot {
-                        plan_id: self.id,
+                        plan_id: self.plan.id,
                         fixture,
                         ordinal: index * order.len() + position,
                         arm,
+                        registration: TrialRegistration(&self.shell_first),
                     })
             })
     }
-}
 
-impl<'a> Evaluation<'a> {
     pub fn qualify(
         &self,
         receipts: &[TrialReceipt<'_>],
@@ -155,7 +171,7 @@ impl<'a> Evaluation<'a> {
         }
 
         if receipts.len() != plan.fixtures.len() * 4
-            || plan
+            || self
                 .slots()
                 .zip(receipts)
                 .any(|(slot, receipt)| slot != receipt.slot || receipt.scope != &plan.scope)

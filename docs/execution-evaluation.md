@@ -26,7 +26,8 @@ AgentDesk has no benchmark results yet.
 Use representative maintenance, feature and performance tasks with independently reproducible checks.
 Keep approval and audit records outside model-editable memory.
 The shell-first adapter should offer one Bash interface inside the shared boundary, with the same broker enforcing limits and wall-time accounting as the structured adapter.
-The runner must verify that boundary and the origin of each receipt.
+The core ties receipts to one in-process registration.
+A distributed runner must persist the preregistration and verify the boundary and origin of each receipt.
 
 The first qualification contract requires all trials to pass, a minimum number of distinct fixtures, a configured wall-time improvement in each fixture block and a configurable peak-memory tolerance.
 A scope or receipt mismatch, exceeded limit, missing result or failed gate keeps structured tools selected.

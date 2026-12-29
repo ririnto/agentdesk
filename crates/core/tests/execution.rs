@@ -27,8 +27,12 @@ fn fixture_plan() -> EvaluationPlan<'static> {
     }
 }
 
-fn receipts<'a>(plan: &'a EvaluationPlan<'a>) -> Vec<TrialReceipt<'a>> {
-    plan.slots()
+fn receipts<'a>(
+    plan: &'a EvaluationPlan<'a>,
+    evaluation: &'a Evaluation<'a>,
+) -> Vec<TrialReceipt<'a>> {
+    evaluation
+        .slots()
         .map(|slot| TrialReceipt {
             slot,
             scope: &plan.scope,
@@ -50,12 +54,12 @@ fn chooses_shell_first_only_for_the_qualified_plan_and_supported_runner() {
     use StrategyPreference::ShellFirstWhenQualified;
 
     let plan = fixture_plan();
+    let evaluation = Evaluation::new(&plan, A);
     assert_eq!(
-        plan.slots().map(|slot| slot.arm).collect::<Vec<_>>(),
+        evaluation.slots().map(|slot| slot.arm).collect::<Vec<_>>(),
         [A, B, B, A, B, A, A, B]
     );
-    let evaluation = Evaluation::new(&plan, A);
-    let evidence = evaluation.qualify(&receipts(&plan)).unwrap();
+    let evidence = evaluation.qualify(&receipts(&plan, &evaluation)).unwrap();
     assert_eq!(
         choose_strategy(ShellFirstWhenQualified, true, &plan, Some(&evidence)),
         ShellFirst {
@@ -95,7 +99,7 @@ fn requires_a_complete_ordered_matrix_under_the_same_boundary() {
 
     let plan = fixture_plan();
     let evaluation = Evaluation::new(&plan, BlindArm::A);
-    let mut runs = receipts(&plan);
+    let mut runs = receipts(&plan, &evaluation);
     assert_eq!(
         evaluation.qualify(&runs[..7]).unwrap_err(),
         MissingOrMismatchedReceipt
@@ -124,7 +128,7 @@ fn rejects_quality_regressions_and_blocks_that_miss_either_resource_gate() {
 
     let plan = fixture_plan();
     let evaluation = Evaluation::new(&plan, BlindArm::A);
-    let mut runs = receipts(&plan);
+    let mut runs = receipts(&plan, &evaluation);
     for outcome in [
         TrialOutcome::Failed,
         TrialOutcome::Regressed,
@@ -148,7 +152,33 @@ fn repeated_fixtures_do_not_satisfy_the_minimum_sample_gate() {
     plan.fixtures = &["bug-fix@1", "bug-fix@1"];
     let evaluation = Evaluation::new(&plan, BlindArm::A);
     assert_eq!(
-        evaluation.qualify(&receipts(&plan)).unwrap_err(),
+        evaluation
+            .qualify(&receipts(&plan, &evaluation))
+            .unwrap_err(),
         EvaluationRejection::InvalidPlan
+    );
+}
+
+#[test]
+fn a_blinded_receipt_cannot_be_reused_after_registration_changes() {
+    use EvaluationRejection::*;
+
+    let mut stricter = fixture_plan();
+    stricter.gates.minimum_wall_time_improvement_percent = NonZero::new(20).unwrap();
+    let first = Evaluation::new(&stricter, BlindArm::A);
+    let runs = receipts(&stricter, &first);
+    assert_eq!(first.qualify(&runs).unwrap_err(), WallTimeGate);
+
+    let relaxed = fixture_plan();
+    let second = Evaluation::new(&relaxed, BlindArm::A);
+    assert_eq!(
+        second.qualify(&runs).unwrap_err(),
+        MissingOrMismatchedReceipt
+    );
+
+    let reversed = Evaluation::new(&stricter, BlindArm::B);
+    assert_eq!(
+        reversed.qualify(&runs).unwrap_err(),
+        MissingOrMismatchedReceipt
     );
 }
