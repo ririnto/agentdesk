@@ -76,12 +76,13 @@ try {
   const page = await newPage(host, { width: 1280, height: 800 });
   const settings = page.getByText("Settings", { exact: true });
   await settings.click();
-  const checkCodex = page.getByRole("button", { name: "Check for Codex CLI" }).and(page.locator(":enabled"));
+  const checkCodex = page.getByRole("button", { name: "Check for Codex CLI" }).and(page.locator('[aria-disabled="false"]'));
   const beforeCheck = await checkCodex.boundingBox();
   assert.ok(beforeCheck);
   await checkCodex.press("Enter");
   await page.getByText("Codex launcher found on PATH.", { exact: true }).waitFor();
   assert.equal((await checkCodex.boundingBox())?.x, beforeCheck.x);
+  assert.ok(await checkCodex.evaluate(button => button === document.activeElement));
   await settings.click();
   const input = page.getByLabel("Git worktree folder");
   const open = page.getByRole("button", { name: "Open worktree" });

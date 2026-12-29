@@ -72,6 +72,7 @@ function App() {
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
+  const codexCheckDisabled = !view || busy || composing;
 
   useEffect(() => {
     document.documentElement.lang = language === "korean" ? "ko" : "en";
@@ -156,8 +157,9 @@ function App() {
           </label>
         </div>
         <div className="actions provider-check">
-          <button type="button" disabled={!view || busy || composing}
-            onClick={() => void update({ kind: "check_codex" })}>{text.checkCodex}</button>
+          <button type="button" aria-disabled={codexCheckDisabled} onClick={() => {
+            if (!codexCheckDisabled) void update({ kind: "check_codex" });
+          }}>{text.checkCodex}</button>
           <span role="status">{view?.codex_on_path === true ? text.codexFound
             : view?.codex_on_path === false ? text.codexMissing : null}</span>
         </div>
