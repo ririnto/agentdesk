@@ -179,7 +179,24 @@ try {
   assert.equal(await imeName.inputValue(), "한");
   await imeName.press("Enter");
   await restored.waitForFunction(() => document.querySelector(".session-drafts select")?.value === "한");
-  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, named session drafts after restart, and draft-name IME Enter handling.");
+
+  await restored.getByLabel("요청 초안").fill("Keep this edit through the rename.");
+  await imeName.fill("검토 노트");
+  await restored.getByRole("button", { name: "선택한 초안 이름 변경" }).press("Enter");
+  await restored.waitForFunction(() => document.querySelector(".session-drafts select")?.value === "검토 노트");
+  assert.equal(await restoredSessions.locator('option[value="한"]').count(), 0);
+  assert.equal(await restored.getByLabel("요청 초안").inputValue(), "Keep this edit through the rename.");
+  await restored.screenshot({ path: join(evidence, "renamed-draft-ko.png"), fullPage: true });
+  await restored.close();
+  host.close();
+
+  host = startHost("ko-KR");
+  const reopened = await newPage(host, { width: 360, height: 640 }, true);
+  await reopened.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  assert.equal(await reopened.getByLabel("요청 초안").inputValue(), "Keep this edit through the rename.");
+  await reopened.locator(".session-drafts summary").click();
+  assert.equal(await reopened.getByRole("combobox", { name: "편집할 초안" }).inputValue(), "검토 노트");
+  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, draft-name IME Enter handling, and named draft rename and persistence.");
 } finally {
   host.close();
   await browser.close();
