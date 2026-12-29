@@ -237,7 +237,40 @@ try {
   assert.equal(await reopened.getByLabel("요청 초안").inputValue(), "Keep this edit through the rename.");
   await reopened.locator(".session-drafts summary").click();
   assert.equal(await reopened.getByRole("combobox", { name: "편집할 초안" }).inputValue(), "검토 노트");
-  console.log("Pass: two worktrees, changed path refresh, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, draft-name IME Enter handling, and named draft rename and persistence.");
+  await reopened.getByLabel("요청 초안").fill("Pending change to the named draft.");
+  const deleteDraft = reopened.getByRole("button", { name: "초안 삭제" });
+  const deleteDialog = reopened.getByRole("dialog", { name: "이 초안을 삭제할까요?" });
+  await deleteDraft.press("Enter");
+  await deleteDialog.getByText("검토 노트", { exact: true }).waitFor();
+  assert.equal(await deleteDialog.getByRole("button", { name: "취소" }).evaluate(button => button === document.activeElement), true);
+  const dialogBox = await deleteDialog.boundingBox();
+  assert.ok(dialogBox && dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= 360);
+  await reopened.screenshot({ path: join(evidence, "delete-draft-ko.png") });
+  await reopened.keyboard.press("Escape");
+  await deleteDialog.waitFor({ state: "hidden" });
+  assert.equal(await deleteDraft.evaluate(button => button === document.activeElement), true);
+  assert.equal(await reopened.getByLabel("요청 초안").inputValue(), "Pending change to the named draft.");
+
+  await deleteDraft.press("Enter");
+  await reopened.keyboard.press("Tab");
+  assert.equal(await deleteDialog.getByRole("button", { name: "초안 삭제" }).evaluate(button => button === document.activeElement), true);
+  await reopened.keyboard.press("Enter");
+  await deleteDialog.waitFor({ state: "hidden" });
+  await reopened.waitForFunction(() => document.querySelector(".session-drafts select")?.value === "");
+  assert.equal(await reopened.locator(".session-drafts summary").evaluate(summary => summary === document.activeElement), true);
+  assert.equal(await reopened.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
+  await reopened.close();
+  host.close();
+
+  host = startHost("ko-KR");
+  const afterDelete = await newPage(host, { width: 360, height: 640 }, true);
+  await afterDelete.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  await afterDelete.locator(".session-drafts summary").click();
+  const remainingDrafts = afterDelete.getByRole("combobox", { name: "편집할 초안" });
+  assert.deepEqual(await remainingDrafts.locator("option").evaluateAll(options => options.map(option => option.value)), ["", "Investigate", "Review"]);
+  assert.equal(await remainingDrafts.inputValue(), "");
+  assert.equal(await afterDelete.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
+  console.log("Pass: worktree evidence, draft isolation, rename, confirmed deletion and restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

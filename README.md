@@ -3,7 +3,8 @@
 AgentDesk is a desktop workspace for coding-agent sessions and Git worktrees.
 This foundation opens local Git worktrees, shows their branch and change count,
 and keeps a default request draft and optional named session drafts for each
-worktree. Rename the active named draft in the composer. The sidebar lists
+worktree. Rename or delete the active named draft in the composer. Deletion
+requires confirmation and returns to the default draft. The sidebar lists
 available linked worktrees for the active repository. Select one to open it.
 Expand Changed paths to inspect staged, unstaged, untracked and conflicted
 entries. Refresh updates the evidence and the linked worktree list. Changed

@@ -47,6 +47,7 @@ pub enum Request {
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
     RenameSessionDraft { root: String, name: String },
+    DeleteSessionDraft { root: String, name: String },
     SelectSessionDraft { root: String, name: Option<String> },
     SetPreferences { preferences: Preferences },
 }
@@ -236,6 +237,19 @@ impl Desk {
                     .ok_or(Error::UnknownSessionDraft)?;
                 draft.name = name.clone();
                 workspace.selected_session_draft = Some(name);
+            }
+            Request::DeleteSessionDraft { root, name } => {
+                let workspace = next.workspace_mut(&root)?;
+                if workspace.selected_session_draft.as_deref() != Some(name.as_str()) {
+                    return Err(Error::UnknownSessionDraft);
+                }
+                let index = workspace
+                    .session_drafts
+                    .iter()
+                    .position(|draft| draft.name == name)
+                    .ok_or(Error::UnknownSessionDraft)?;
+                workspace.session_drafts.remove(index);
+                workspace.selected_session_draft = None;
             }
             Request::SelectSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -433,9 +447,49 @@ mod tests {
         );
 
         let result = desk
-            .dispatch(Request::SelectSessionDraft { root, name: None })
+            .dispatch(Request::SelectSessionDraft {
+                root: root.clone(),
+                name: None,
+            })
             .unwrap();
         assert_eq!(result.workspaces[0].selected_session_draft, None);
+        assert!(matches!(
+            desk.dispatch(Request::DeleteSessionDraft {
+                root: root.clone(),
+                name: "Delivery notes".into(),
+            }),
+            Err(Error::UnknownSessionDraft)
+        ));
+        desk.dispatch(Request::SelectSessionDraft {
+            root: root.clone(),
+            name: Some("Delivery notes".into()),
+        })
+        .unwrap();
+        assert!(matches!(
+            desk.dispatch(Request::DeleteSessionDraft {
+                root: root.clone(),
+                name: "Investigate".into(),
+            }),
+            Err(Error::UnknownSessionDraft)
+        ));
+        desk.dispatch(Request::DeleteSessionDraft {
+            root,
+            name: "Delivery notes".into(),
+        })
+        .unwrap();
+
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let result = desk.dispatch(Request::Snapshot).unwrap();
+        let workspace = &result.workspaces[0];
+        assert_eq!(workspace.selected_session_draft, None);
+        assert_eq!(workspace.draft, "Default text.");
+        assert_eq!(
+            workspace.session_drafts,
+            vec![SessionDraft {
+                name: "Investigate".into(),
+                text: "Look at the logs.".into(),
+            }]
+        );
     }
 
     #[test]

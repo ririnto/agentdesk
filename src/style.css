@@ -58,8 +58,16 @@ h2 { font-size: 1.05rem; }
 .linked-worktrees { margin-block-start: 16px; }
 .rail form { margin-block: 12px; }
 .rail label, .composer label { font-weight: 600; }
-.session-drafts > label, .session-drafts form { display: grid; gap: 6px; margin-block: 8px; }
+.session-drafts form, .draft-selection label { display: grid; gap: 6px; }
+.session-drafts form, .draft-selection { margin-block: 8px; }
+.draft-selection { align-items: end; }
+.draft-selection label { flex: 1 1 10rem; min-width: 0; }
 .session-drafts input { flex: 1 1 12rem; }
+.draft-dialog { width: min(26rem, calc(100% - 24px)); color: var(--text); overflow-wrap: anywhere; }
+.draft-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.draft-dialog p, .draft-dialog .actions { margin-block-start: 8px; }
+.draft-dialog .actions { justify-content: end; }
+.danger { color: var(--error); }
 button, input, textarea, select, summary { font: inherit; }
 button, input, textarea, select {
   border: 1px solid var(--border);

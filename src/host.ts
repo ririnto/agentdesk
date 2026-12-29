@@ -33,7 +33,7 @@ export type Request =
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh"; root: string }
   | { kind: "save_draft"; root: string; text: string }
-  | { kind: "create_session_draft" | "rename_session_draft"; root: string; name: string }
+  | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }
   | { kind: "select_session_draft"; root: string; name: string | null }
   | { kind: "set_preferences"; preferences: Preferences };
 
