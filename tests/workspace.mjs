@@ -115,7 +115,7 @@ try {
   ]);
   await page.getByRole("button", { name: "Refresh" }).click();
   await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
-  assert.equal(await recentCommits.locator(".commit-patch").count(), 0);
+  assert.equal(await recentCommits.locator(".row-patch").count(), 0);
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await settings.click();
@@ -136,10 +136,12 @@ try {
   await page.getByText("sample.txt", { exact: true }).waitFor();
   await page.getByText("Untracked", { exact: true }).waitFor();
   await writeFile(join(orbit, "guide notes.txt"), "Draft notes\n");
-  execFileSync("git", ["-C", orbit, "add", "guide notes.txt"]);
+  await writeFile(join(orbit, "[guide].txt"), "Literal path evidence\n");
+  await writeFile(join(orbit, "g.txt"), "Unrelated path evidence\n");
+  execFileSync("git", ["-C", orbit, "--literal-pathspecs", "add", "--", "guide notes.txt", "[guide].txt", "g.txt"]);
   await page.getByRole("button", { name: "Refresh" }).click();
   await page.getByText("guide notes.txt", { exact: true }).waitFor();
-  await page.getByText("Staged · Added", { exact: true }).waitFor();
+  await page.getByText("Staged · Added", { exact: true }).first().waitFor();
   const patchPanel = page.locator(".staged-diff");
   await patchPanel.getByText("Staged diff", { exact: true }).press("Enter");
   const readPatch = patchPanel.getByRole("button", { name: "Read staged diff" });
@@ -156,6 +158,21 @@ try {
   await filter.fill("GUIDE NOTES");
   await paths.getByRole("status").getByText("Matching paths 1").waitFor();
   assert.equal(await paths.getByText("sample.txt", { exact: true }).count(), 0);
+  const notesPatchButton = paths.getByRole("button", { name: "Read file patch guide notes.txt" });
+  await notesPatchButton.press("Enter");
+  const filePatch = paths.locator("pre");
+  await filePatch.waitFor();
+  assert.ok((await filePatch.textContent())?.includes("+Draft notes"));
+  assert.ok(!(await filePatch.textContent())?.includes("Literal path evidence"));
+  assert.equal(await notesPatchButton.evaluate(button => document.activeElement === button), true);
+  await filter.fill("[guide].txt");
+  const literalButton = paths.getByRole("button", { name: "Read file patch [guide].txt" });
+  await literalButton.press("Enter");
+  await filePatch.waitFor();
+  assert.ok((await filePatch.textContent())?.includes("+Literal path evidence"));
+  assert.ok(!(await filePatch.textContent())?.includes("Unrelated path evidence"));
+  assert.equal(await patch.textContent(), patchText);
+
   await filter.fill("missing.txt");
   await paths.getByRole("status").getByText("No shown paths match.").waitFor();
   assert.equal(await paths.getByRole("listitem").count(), 0);
@@ -192,7 +209,7 @@ try {
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
   await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
   await compact.getByRole("button", { name: "새로 고침" }).click();
-  await compact.getByText("스테이징됨 · 추가", { exact: true }).waitFor();
+  await compact.getByText("스테이징됨 · 추가", { exact: true }).first().waitFor();
   await compact.getByText("추적되지 않음", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "changed-paths-ko.png"), fullPage: true });
@@ -244,6 +261,14 @@ try {
   await compactPaths.getByText("current guide.txt", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "filtered-paths-ko.png"), fullPage: true });
+  await compactPaths.getByRole("button", { name: "파일 변경 내용 읽기 current guide.txt" }).press("Enter");
+  const compactFilePatch = compactPaths.locator("pre");
+  await compactFilePatch.waitFor();
+  assert.ok((await compactFilePatch.textContent())?.includes("rename from previous guide.txt"));
+  assert.ok((await compactFilePatch.textContent())?.includes("rename to current guide.txt"));
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "staged-path-diff-ko.png"), fullPage: true });
+
   const compactPatch = compact.locator(".staged-diff");
   await compactPatch.getByText("스테이징된 변경 내용", { exact: true }).press("Enter");
   await compactPatch.getByRole("button", { name: "스테이징된 변경 내용 읽기" }).press("Enter");
@@ -268,7 +293,7 @@ try {
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /^atlas main$/ }).click();
   await compact.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Keep this draft while opening a linked worktree.");
-  assert.equal(await compactCommits.locator(".commit-patch").count(), 0);
+  assert.equal(await compactCommits.locator(".row-patch").count(), 0);
   await links.waitFor({ state: "hidden" });
   await compact.locator(".session-drafts summary").click();
   const sessionName = compact.getByLabel("초안 이름");
@@ -406,8 +431,9 @@ try {
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
-  assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") && !savedProfile.includes("commit_diff"));
-  console.log("Pass: worktree evidence, path filtering, staged and commit patches, recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
+    !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
+  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

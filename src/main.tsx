@@ -222,8 +222,9 @@ function App() {
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
-            stagedDiff={view.staged_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
+            stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
+            readStagedPathDiff={row => void update({ kind: "read_staged_path_diff", root: active.root, row })}
             readCommitDiff={id => void update({ kind: "read_commit_diff", root: active.root, id })}
             changed={active.changed} text={text} />
           <section className="panel composer">

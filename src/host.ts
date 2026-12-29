@@ -32,6 +32,7 @@ export type Snapshot = {
   }[] | null;
   recent_commits: { id: string; committed_at: string; subject: string }[] | null;
   staged_diff: DiffPreview | null;
+  staged_path_diff: { row: number; patch: DiffPreview } | null;
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
@@ -41,6 +42,7 @@ export type Request =
   | { kind: "snapshot" | "check_codex" }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh" | "close" | "read_staged_diff"; root: string }
+  | { kind: "read_staged_path_diff"; root: string; row: number }
   | { kind: "read_commit_diff"; root: string; id: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }

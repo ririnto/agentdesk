@@ -2,14 +2,19 @@ import { useState } from "react";
 import type { Copy } from "./copy";
 import type { DiffPreview, Snapshot } from "./host";
 
-export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDiff, commitDiff, canReadDiff, readStagedDiff, readCommitDiff, changed, text }: {
+export function WorktreeEvidence({
+  root, activeChanges, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
+}: {
   root: string;
   activeChanges: Snapshot["active_changes"];
   recentCommits: Snapshot["recent_commits"];
   stagedDiff: DiffPreview | null;
+  stagedPathDiff: Snapshot["staged_path_diff"];
   commitDiff: Snapshot["commit_diff"];
   canReadDiff: boolean;
   readStagedDiff: () => void;
+  readStagedPathDiff: (row: number) => void;
   readCommitDiff: (id: string) => void;
   changed: number;
   text: Copy;
@@ -19,7 +24,8 @@ export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDif
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
         : activeChanges.length === 0 ? <p>{text.noChanges}</p>
-        : <ChangedPathList key={root} changes={activeChanges} changed={changed} text={text} />}
+        : <ChangedPathList key={root} changes={activeChanges} changed={changed} text={text}
+          stagedPathDiff={stagedPathDiff} canReadDiff={canReadDiff} readStagedPathDiff={readStagedPathDiff} />}
     </details>
     <details className="staged-diff">
       <summary>{text.stagedDiff}</summary>
@@ -44,7 +50,7 @@ export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDif
               aria-label={`${text.readCommitDiff} ${commit.id}`} onClick={() => {
                 if (canReadDiff) readCommitDiff(commit.id);
               }}>{text.readCommitDiff}</button>
-            {commitDiff?.id === commit.id && <div className="commit-patch">
+            {commitDiff?.id === commit.id && <div className="row-patch">
               <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${commit.id}`}
                 unavailable={text.commitDiffUnavailable} empty={text.commitDiffEmpty} truncated={text.diffTruncated} />
             </div>}
@@ -71,16 +77,20 @@ function DiffOutput({ preview, label, unavailable, empty, truncated }: {
   </>;
 }
 
-function ChangedPathList({ changes, changed, text }: {
+function ChangedPathList({ changes, changed, text, stagedPathDiff, canReadDiff, readStagedPathDiff }: {
   changes: NonNullable<Snapshot["active_changes"]>;
   changed: number;
   text: Copy;
+  stagedPathDiff: Snapshot["staged_path_diff"];
+  canReadDiff: boolean;
+  readStagedPathDiff: (row: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const search = query.trim().toLowerCase();
-  const matches = search ? changes.filter(change =>
-    change.path.toLowerCase().includes(search) || change.previous_path?.toLowerCase().includes(search)
-  ) : changes;
+  const matches = changes
+    .map((change, row) => ({ change, row }))
+    .filter(({ change }) => !search || change.path.toLowerCase().includes(search) ||
+      change.previous_path?.toLowerCase().includes(search));
 
   return <>
     <label className="change-filter">{text.filterChangedPaths}
@@ -92,19 +102,30 @@ function ChangedPathList({ changes, changed, text }: {
       {search && <p>{matches.length > 0 ? `${text.matchingPaths} ${matches.length}` : text.noMatchingPaths}</p>}
     </div>
     {matches.length > 0 && <ul role="list">
-      {matches.map((change, index) => <li key={index}>
+      {matches.map(({ change, row }) => <li key={row}>
         <div className="change-path">
           <code><bdi>{change.path}</bdi></code>
           {change.previous_path &&
             <span>{text.previousPath} <code><bdi>{change.previous_path}</bdi></code></span>}
         </div>
-        <div className="change-status">
-          {change.conflicted ? <span>{text.conflicted}</span> : <>
-            {change.index && <span>{text.staged} · {text.fileStatus[change.index]}</span>}
-            {change.worktree === "untracked" ? <span>{text.fileStatus.untracked}</span>
-              : change.worktree && <span>{text.unstaged} · {text.fileStatus[change.worktree]}</span>}
-          </>}
+        <div className="change-actions">
+          <div className="change-status">
+            {change.conflicted ? <span>{text.conflicted}</span> : <>
+              {change.index && <span>{text.staged} · {text.fileStatus[change.index]}</span>}
+              {change.worktree === "untracked" ? <span>{text.fileStatus.untracked}</span>
+                : change.worktree && <span>{text.unstaged} · {text.fileStatus[change.worktree]}</span>}
+            </>}
+          </div>
+          {change.index && !change.conflicted &&
+            <button type="button" aria-disabled={!canReadDiff} aria-pressed={stagedPathDiff?.row === row}
+              aria-label={`${text.readStagedPathDiff} ${change.path}`} onClick={() => {
+                if (canReadDiff) readStagedPathDiff(row);
+              }}>{text.readStagedPathDiff}</button>}
         </div>
+        {stagedPathDiff?.row === row && <div className="row-patch">
+          <DiffOutput preview={stagedPathDiff.patch} label={`${text.stagedPathDiff} ${change.path}`}
+            unavailable={text.stagedDiffUnavailable} empty={text.stagedPathDiffEmpty} truncated={text.diffTruncated} />
+        </div>}
       </li>)}
     </ul>}
   </>;

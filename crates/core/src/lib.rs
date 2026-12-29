@@ -48,6 +48,7 @@ pub enum Request {
     Close { root: String },
     Refresh { root: String },
     ReadStagedDiff { root: String },
+    ReadStagedPathDiff { root: String, row: usize },
     ReadCommitDiff { root: String, id: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
@@ -98,9 +99,16 @@ pub struct Snapshot {
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub active_upstream: Option<Upstream>,
     pub staged_diff: Option<DiffPreview>,
+    pub staged_path_diff: Option<StagedPathDiff>,
     pub commit_diff: Option<CommitDiff>,
     pub preferences: Preferences,
     pub system_language: Language,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StagedPathDiff {
+    pub row: usize,
+    pub patch: DiffPreview,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,6 +126,7 @@ pub enum Error {
     StatusUnavailable,
     UnknownWorkspace,
     UnknownCommit,
+    UnknownStagedPath,
     DraftTooLong,
     InvalidSessionDraftName,
     DuplicateSessionDraft,
@@ -143,6 +152,7 @@ pub struct Desk {
     state: SavedState,
     evidence: HashMap<String, WorktreeEvidence>,
     staged_diff: Option<DiffPreview>,
+    staged_path_diff: Option<StagedPathDiff>,
     commit_diff: Option<CommitDiff>,
 }
 
@@ -165,6 +175,7 @@ impl Desk {
             state,
             evidence: HashMap::new(),
             staged_diff: None,
+            staged_path_diff: None,
             commit_diff: None,
         })
     }
@@ -182,6 +193,22 @@ impl Desk {
                 return Err(Error::UnknownWorkspace);
             }
             self.staged_diff = Some(git::staged_diff(root));
+            return Ok(self.snapshot());
+        }
+        if let Request::ReadStagedPathDiff { root, row } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            let change = self
+                .evidence
+                .get(root)
+                .and_then(|entry| entry.changes.get(*row))
+                .filter(|change| change.index.is_some() && !change.conflicted)
+                .ok_or(Error::UnknownStagedPath)?;
+            self.staged_path_diff = Some(StagedPathDiff {
+                row: *row,
+                patch: git::staged_path_diff(root, change),
+            });
             return Ok(self.snapshot());
         }
         if let Request::ReadCommitDiff { root, id } = &request {
@@ -208,6 +235,7 @@ impl Desk {
             Request::Snapshot
             | Request::CheckCodex
             | Request::ReadStagedDiff { .. }
+            | Request::ReadStagedPathDiff { .. }
             | Request::ReadCommitDiff { .. } => {
                 unreachable!()
             }
@@ -337,6 +365,7 @@ impl Desk {
         }
         if refreshes_active || switched_worktree {
             self.staged_diff = None;
+            self.staged_path_diff = None;
             self.commit_diff = None;
         }
         if let Some((root, evidence)) = evidence {
@@ -373,6 +402,7 @@ impl Desk {
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
             staged_diff: self.staged_diff.clone(),
+            staged_path_diff: self.staged_path_diff.clone(),
             commit_diff: self.commit_diff.clone(),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,

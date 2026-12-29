@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -56,6 +57,10 @@ pub struct CommitSummary {
 pub struct Change {
     pub path: String,
     pub previous_path: Option<String>,
+    #[serde(skip)]
+    raw_path: Vec<u8>,
+    #[serde(skip)]
+    raw_previous_path: Option<Vec<u8>>,
     pub index: Option<FileStatus>,
     pub worktree: Option<FileStatus>,
     pub conflicted: bool,
@@ -182,7 +187,35 @@ fn worktree_root(path: &Path) -> Result<String, InspectError> {
 }
 
 pub fn staged_diff(root: &str) -> DiffPreview {
-    read_diff(root, "diff", &["--cached", "--"])
+    read_diff(root, "diff", &["--cached", "--"], &[])
+}
+
+pub fn staged_path_diff(root: &str, change: &Change) -> DiffPreview {
+    let Some(path) = git_path(&change.raw_path) else {
+        return DiffPreview::Unavailable;
+    };
+    let mut paths = vec![path];
+    if matches!(change.index, Some(FileStatus::Renamed | FileStatus::Copied))
+        && let Some(previous) = &change.raw_previous_path
+    {
+        let Some(previous) = git_path(previous) else {
+            return DiffPreview::Unavailable;
+        };
+        paths.push(previous);
+    }
+    read_diff(root, "diff", &["--cached", "--"], &paths)
+}
+
+#[cfg(unix)]
+fn git_path(bytes: &[u8]) -> Option<&OsStr> {
+    use std::os::unix::ffi::OsStrExt;
+
+    Some(OsStr::from_bytes(bytes))
+}
+
+#[cfg(not(unix))]
+fn git_path(bytes: &[u8]) -> Option<&OsStr> {
+    std::str::from_utf8(bytes).ok().map(OsStr::new)
 }
 
 pub fn commit_diff(root: &str, oid: &str) -> DiffPreview {
@@ -201,19 +234,28 @@ pub fn commit_diff(root: &str, oid: &str) -> DiffPreview {
             oid,
             "--",
         ],
+        &[],
     )
 }
 
-fn read_diff(root: &str, command: &str, args: &[&str]) -> DiffPreview {
+fn read_diff(root: &str, command: &str, args: &[&str], paths: &[&OsStr]) -> DiffPreview {
     let path = Path::new(root);
     if worktree_root(path).as_deref() != Ok(root) {
         return DiffPreview::Unavailable;
     }
-    bounded_diff(path, command, args).unwrap_or(DiffPreview::Unavailable)
+    bounded_diff(path, command, args, paths).unwrap_or(DiffPreview::Unavailable)
 }
 
-fn bounded_diff(path: &Path, command: &str, args: &[&str]) -> std::io::Result<DiffPreview> {
-    let mut child = git_command(path, &[command])
+fn bounded_diff(
+    path: &Path,
+    command: &str,
+    args: &[&str],
+    paths: &[&OsStr],
+) -> std::io::Result<DiffPreview> {
+    let mut child = git_command(path, &["--literal-pathspecs", command])
+        .env_remove("GIT_GLOB_PATHSPECS")
+        .env_remove("GIT_NOGLOB_PATHSPECS")
+        .env_remove("GIT_ICASE_PATHSPECS")
         .args([
             "--patch",
             "--no-ext-diff",
@@ -224,6 +266,7 @@ fn bounded_diff(path: &Path, command: &str, args: &[&str]) -> std::io::Result<Di
             "--ignore-submodules=none",
         ])
         .args(args)
+        .args(paths)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -314,6 +357,8 @@ fn read_change(
         return Ok(Change {
             path: display_text(&entry[2..]),
             previous_path: None,
+            raw_path: entry[2..].to_vec(),
+            raw_previous_path: None,
             index: None,
             worktree: Some(FileStatus::Untracked),
             conflicted: false,
@@ -335,6 +380,8 @@ fn read_change(
     Ok(Change {
         path: display_text(path),
         previous_path: previous_path.map(display_text),
+        raw_path: path.to_vec(),
+        raw_previous_path: previous_path.map(<[u8]>::to_vec),
         index: FileStatus::read(*index),
         worktree: FileStatus::read(*worktree),
         conflicted: kind == b'u',
@@ -518,6 +565,8 @@ mod tests {
                 Change {
                     path: "renamed.txt".into(),
                     previous_path: Some("note.txt".into()),
+                    raw_path: b"renamed.txt".to_vec(),
+                    raw_previous_path: Some(b"note.txt".to_vec()),
                     index: Some(FileStatus::Renamed),
                     worktree: Some(FileStatus::Modified),
                     conflicted: false,
@@ -525,6 +574,8 @@ mod tests {
                 Change {
                     path: "draft notes.txt".into(),
                     previous_path: None,
+                    raw_path: b"draft notes.txt".to_vec(),
+                    raw_previous_path: None,
                     index: None,
                     worktree: Some(FileStatus::Untracked),
                     conflicted: false,
@@ -609,6 +660,87 @@ mod tests {
         };
         assert!(truncated);
         assert_eq!(text.len(), DIFF_PREVIEW_BYTES);
+    }
+
+    #[test]
+    fn previews_literal_paths_and_both_sides_of_a_staged_rename() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        setup_git(path, &["init", "-q", "-b", "main"]);
+        fs::write(path.join("previous.txt"), "fictional rename source\n").unwrap();
+        setup_git(path, &["add", "previous.txt"]);
+        setup_git(
+            path,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "Fixture",
+            ],
+        );
+        setup_git(path, &["mv", "previous.txt", "current.txt"]);
+        fs::write(path.join("[draft].txt"), "literal staged text\n").unwrap();
+        fs::write(path.join("d.txt"), "different staged text\n").unwrap();
+        setup_git(
+            path,
+            &["--literal-pathspecs", "add", "--", "[draft].txt", "d.txt"],
+        );
+        let worktree = Worktree::inspect(path).unwrap();
+        let changes = &worktree.evidence.changes;
+
+        let literal = changes
+            .iter()
+            .find(|change| change.path == "[draft].txt")
+            .unwrap();
+        let DiffPreview::Ready { text, truncated } = staged_path_diff(&worktree.root, literal)
+        else {
+            panic!("literal path preview unavailable");
+        };
+        assert!(text.contains("+literal staged text"));
+        assert!(!text.contains("different staged text"));
+        assert!(!truncated);
+
+        let rename = changes
+            .iter()
+            .find(|change| change.path == "current.txt")
+            .unwrap();
+        let DiffPreview::Ready { text, truncated } = staged_path_diff(&worktree.root, rename)
+        else {
+            panic!("rename preview unavailable");
+        };
+        assert!(text.contains("rename from previous.txt"));
+        assert!(text.contains("rename to current.txt"));
+        assert!(!text.contains("literal staged text"));
+        assert!(!truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn previews_paths_that_cannot_be_decoded_as_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        setup_git(path, &["init", "-q", "-b", "main"]);
+        fs::write(
+            path.join(OsStr::from_bytes(b"fixture-\xff.txt")),
+            "raw path contents\n",
+        )
+        .unwrap();
+        setup_git(path, &["add", "--", "."]);
+        let worktree = Worktree::inspect(path).unwrap();
+        let DiffPreview::Ready { text, truncated } =
+            staged_path_diff(&worktree.root, &worktree.evidence.changes[0])
+        else {
+            panic!("raw path preview unavailable");
+        };
+        assert!(text.contains("+raw path contents"));
+        assert!(!truncated);
     }
 
     #[test]
