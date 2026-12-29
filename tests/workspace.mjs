@@ -436,12 +436,35 @@ try {
   await afterClose.waitForFunction(() => document.querySelector("#request-draft")?.value === "Keep this draft while opening a linked worktree.");
   await afterCloseRail.getByRole("button", { name: /^orbit / }).press("Enter");
   await afterClose.waitForFunction(() => document.querySelector("#request-draft")?.value === "Preserve this separate draft while reopening.");
+  const draftEditor = afterClose.getByLabel("요청 초안");
+  const copyName = afterClose.getByLabel("초안 이름");
+  const copyButton = afterClose.getByRole("button", { name: "초안 복제" });
+  await draftEditor.fill("Original draft with pending edits.");
+  await copyName.fill("Variation");
+  await copyButton.press("Enter");
+  const copySelector = afterClose.getByRole("combobox", { name: "편집할 초안" });
+  await afterClose.waitForFunction(() => document.querySelector(".draft-selection select")?.value === "Variation");
+  assert.equal(await draftEditor.inputValue(), "Original draft with pending edits.");
+  assert.equal(await draftEditor.evaluate(element => element === document.activeElement), true);
+  await draftEditor.fill("Only the variation changes.");
+  await copySelector.selectOption("");
+  await afterClose.waitForFunction(() => document.querySelector("#request-draft")?.value === "Original draft with pending edits.");
+  await copySelector.selectOption("Variation");
+  await afterClose.waitForFunction(() => document.querySelector("#request-draft")?.value === "Only the variation changes.");
+  assert.ok(await afterClose.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterClose.screenshot({ path: join(evidence, "duplicate-draft-ko.png"), fullPage: true });
+  await afterClose.close();
+  host.close();
+  host = startHost("ko-KR");
+  const afterDuplicate = await newPage(host, { width: 360, height: 640 }, true);
+  await afterDuplicate.getByRole("heading", { name: "orbit", exact: true }).waitFor();
+  assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Only the variation changes.");
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
   assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
     !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
-  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

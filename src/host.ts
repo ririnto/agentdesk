@@ -46,6 +46,7 @@ export type Request =
   | { kind: "read_staged_path_diff"; root: string; row: number }
   | { kind: "read_commit_diff"; root: string; id: string }
   | { kind: "save_draft"; root: string; text: string }
+  | { kind: "duplicate_session_draft"; root: string; draft: Workspace["session_drafts"][number] }
   | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }
   | { kind: "select_session_draft"; root: string; name: string | null }
   | { kind: "set_preferences"; preferences: Preferences };
