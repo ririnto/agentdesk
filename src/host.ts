@@ -14,7 +14,7 @@ export type Workspace = {
   linked_worktrees: { root: string; branch: string | null }[];
 };
 type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked";
-export type StagedDiff =
+export type DiffPreview =
   | { state: "ready"; text: string; truncated: boolean }
   | { state: "unavailable" };
 
@@ -31,7 +31,8 @@ export type Snapshot = {
     conflicted: boolean;
   }[] | null;
   recent_commits: { id: string; committed_at: string; subject: string }[] | null;
-  staged_diff: StagedDiff | null;
+  staged_diff: DiffPreview | null;
+  commit_diff: { id: string; patch: DiffPreview } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
@@ -40,6 +41,7 @@ export type Request =
   | { kind: "snapshot" | "check_codex" }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh" | "close" | "read_staged_diff"; root: string }
+  | { kind: "read_commit_diff"; root: string; id: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }
   | { kind: "select_session_draft"; root: string; name: string | null }
