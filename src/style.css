@@ -92,6 +92,10 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .actions span, .empty { color: var(--muted); }
 .overview { overflow-wrap: anywhere; }
 .overview > h2 { margin-block-end: 8px; }
+.upstream-status { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; }
+.upstream-status > div { display: flex; flex-wrap: wrap; min-width: 0; gap: 2px 6px; align-items: baseline; }
+.upstream-status dt { color: var(--muted); }
+.upstream-status dd { margin: 0; font-weight: 600; }
 .worktree-evidence details + details { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
 .worktree-evidence p, .worktree-evidence ul, .worktree-evidence ol { margin: 8px 0 0; }
 .worktree-evidence ul, .worktree-evidence ol { list-style: none; padding: 0; }
@@ -114,6 +118,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 @media (max-width: 670px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .rail nav { display: flex; flex-wrap: wrap; }
+  .upstream-status > div:first-child { flex-basis: 100%; }
   .recent-commits li { display: grid; gap: 4px; }
   .settings[open] { width: 100%; }
 }

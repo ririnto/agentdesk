@@ -27,6 +27,7 @@ export type Snapshot = {
     conflicted: boolean;
   }[] | null;
   recent_commits: { id: string; committed_at: string; subject: string }[] | null;
+  active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
 };
