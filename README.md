@@ -8,7 +8,7 @@ are English and Korean, with English as the fallback.
 
 ## Develop
 
-Use Node.js 24.22.3 or newer within the 24 series, the pnpm version pinned in
+Use Node.js 24.24.0 or newer within the 24 series, the pnpm version pinned in
 `package.json`, stable Rust, Git, and the platform prerequisites in the
 [Tauri guide](https://v2.tauri.app/start/prerequisites/).
 
