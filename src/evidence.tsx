@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { Copy } from "./copy";
-import type { Snapshot } from "./host";
+import type { Snapshot, StagedDiff } from "./host";
 
-export function WorktreeEvidence({ root, activeChanges, recentCommits, changed, text }: {
+export function WorktreeEvidence({ root, activeChanges, recentCommits, stagedDiff, canReadDiff, readDiff, changed, text }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
   recentCommits: Snapshot["recent_commits"];
+  stagedDiff: StagedDiff | null;
+  canReadDiff: boolean;
+  readDiff: () => void;
   changed: number;
   text: Copy;
 }) {
@@ -15,6 +18,21 @@ export function WorktreeEvidence({ root, activeChanges, recentCommits, changed, 
       {activeChanges === null ? <p>{text.readChanges}</p>
         : activeChanges.length === 0 ? <p>{text.noChanges}</p>
         : <ChangedPathList key={root} changes={activeChanges} changed={changed} text={text} />}
+    </details>
+    <details className="staged-diff">
+      <summary>{text.stagedDiff}</summary>
+      <button type="button" aria-disabled={!canReadDiff} onClick={() => {
+        if (canReadDiff) readDiff();
+      }}>{text.readStagedDiff}</button>
+      <div role="status">
+        {stagedDiff?.state === "unavailable" && <p>{text.stagedDiffUnavailable}</p>}
+        {stagedDiff?.state === "ready" && (stagedDiff.truncated
+          ? <p>{text.stagedDiffTruncated}</p>
+          : !stagedDiff.text && <p>{text.stagedDiffEmpty}</p>)}
+      </div>
+      {stagedDiff?.state === "ready" && stagedDiff.text && <pre tabIndex={0} aria-label={text.stagedDiff}>
+        {stagedDiff.text}
+      </pre>}
     </details>
     <details className="recent-commits">
       <summary>{text.recentCommits}</summary>

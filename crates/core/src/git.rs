@@ -1,9 +1,11 @@
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde::{Deserialize, Serialize};
 
 const MAX_CHANGE_ROWS: usize = 100;
+const STAGED_DIFF_BYTES: usize = 32 * 1024;
 const RECENT_COMMIT_LIMIT: &str = "--max-count=8";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,6 +22,13 @@ pub struct WorktreeEvidence {
     pub changes: Vec<Change>,
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub upstream: Option<Upstream>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum StagedDiff {
+    Ready { text: String, truncated: bool },
+    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -92,16 +101,7 @@ pub enum InspectError {
 
 impl Worktree {
     pub fn inspect(path: &Path) -> Result<Self, InspectError> {
-        let output = git(path, &["rev-parse", "--show-toplevel"])
-            .map_err(|_| InspectError::GitUnavailable)?;
-        if !output.status.success() {
-            return Err(InspectError::InvalidWorktree);
-        }
-        let root = std::str::from_utf8(&output.stdout)
-            .map_err(|_| InspectError::UnsupportedPath)?
-            .strip_suffix('\n')
-            .ok_or(InspectError::UnsupportedPath)?
-            .to_owned();
+        let root = worktree_root(path)?;
         let output = git(
             Path::new(&root),
             &[
@@ -164,6 +164,75 @@ impl Worktree {
             .and_then(|name| name.to_str())
             .unwrap_or(&self.root)
     }
+}
+
+fn worktree_root(path: &Path) -> Result<String, InspectError> {
+    let output =
+        git(path, &["rev-parse", "--show-toplevel"]).map_err(|_| InspectError::GitUnavailable)?;
+    if !output.status.success() {
+        return Err(InspectError::InvalidWorktree);
+    }
+    Ok(std::str::from_utf8(&output.stdout)
+        .map_err(|_| InspectError::UnsupportedPath)?
+        .strip_suffix('\n')
+        .ok_or(InspectError::UnsupportedPath)?
+        .to_owned())
+}
+
+pub fn staged_diff(root: &str) -> StagedDiff {
+    let path = Path::new(root);
+    if worktree_root(path).as_deref() != Ok(root) {
+        return StagedDiff::Unavailable;
+    }
+    bounded_staged_diff(path).unwrap_or(StagedDiff::Unavailable)
+}
+
+fn bounded_staged_diff(path: &Path) -> std::io::Result<StagedDiff> {
+    let mut child = git_command(
+        path,
+        &[
+            "diff",
+            "--cached",
+            "--patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-relative",
+            "--submodule=short",
+            "--ignore-submodules=none",
+            "--",
+        ],
+    )
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .stdout(Stdio::piped())
+    .spawn()?;
+    let mut output = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped Git stdout")
+        .take((STAGED_DIFF_BYTES + 1) as u64)
+        .read_to_end(&mut output);
+    let truncated = output.len() > STAGED_DIFF_BYTES;
+    if truncated || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    read?;
+    if !truncated && !status.success() {
+        return Ok(StagedDiff::Unavailable);
+    }
+    output.truncate(STAGED_DIFF_BYTES);
+    let mut text = String::new();
+    for character in String::from_utf8_lossy(&output).chars() {
+        if matches!(character, '\n' | '\t') || !needs_display_escape(character) {
+            text.push(character);
+        } else {
+            text.extend(character.escape_default());
+        }
+    }
+    Ok(StagedDiff::Ready { text, truncated })
 }
 
 fn read_divergence(counts: &[u8]) -> Option<Divergence> {
@@ -253,15 +322,17 @@ fn read_change(
 fn display_text(bytes: &[u8]) -> String {
     let mut display = String::new();
     for character in String::from_utf8_lossy(bytes).chars() {
-        if character.is_control()
-            || matches!(character, '\\' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
+        if character == '\\' || needs_display_escape(character) {
             display.extend(character.escape_default());
         } else {
             display.push(character);
         }
     }
     display
+}
+
+fn needs_display_escape(character: char) -> bool {
+    character.is_control() || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn linked_worktrees(root: &str) -> Vec<LinkedWorktree> {
@@ -299,7 +370,12 @@ fn linked_worktrees(root: &str) -> Vec<LinkedWorktree> {
 }
 
 fn git(path: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new("git")
+    git_command(path, args).output()
+}
+
+fn git_command(path: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(path)
         .args(args)
@@ -307,8 +383,8 @@ fn git(path: &Path, args: &[&str]) -> std::io::Result<Output> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_INDEX_FILE")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .output()
+        .env("GIT_NO_LAZY_FETCH", "1");
+    command
 }
 
 #[cfg(test)]
@@ -457,6 +533,60 @@ mod tests {
         let worktree = Worktree::inspect(repo.path()).unwrap();
         assert_eq!(worktree.changed, MAX_CHANGE_ROWS + 1);
         assert_eq!(worktree.evidence.changes.len(), MAX_CHANGE_ROWS);
+    }
+
+    #[test]
+    fn stages_the_preview_from_git_objects_and_caps_output() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        setup_git(path, &["init", "-q", "-b", "main"]);
+        let root = worktree_root(path).unwrap();
+        assert_eq!(
+            staged_diff(&root),
+            StagedDiff::Ready {
+                text: String::new(),
+                truncated: false,
+            },
+        );
+
+        fs::write(path.join(".gitattributes"), "notes.txt diff=fixture\n").unwrap();
+        setup_git(
+            path,
+            &[
+                "config",
+                "diff.fixture.textconv",
+                "agentdesk-missing-fixture-command",
+            ],
+        );
+        setup_git(
+            path,
+            &[
+                "config",
+                "diff.external",
+                "agentdesk-missing-fixture-command",
+            ],
+        );
+        let notes = path.join("notes.txt");
+        fs::write(&notes, "staged text \u{202e}\tfixture\n").unwrap();
+        setup_git(path, &["add", "notes.txt"]);
+        fs::write(&notes, "unstaged text").unwrap();
+        fs::write(path.join("untracked.txt"), "untracked text").unwrap();
+
+        let StagedDiff::Ready { text, truncated } = staged_diff(&root) else {
+            panic!("staged preview unavailable");
+        };
+        assert!(!truncated);
+        assert!(text.contains("+staged text \\u{202e}\tfixture\n"));
+        assert!(!text.contains("unstaged text"));
+        assert!(!text.contains("untracked.txt"));
+
+        fs::write(&notes, "document line\n".repeat(STAGED_DIFF_BYTES)).unwrap();
+        setup_git(path, &["add", "notes.txt"]);
+        let StagedDiff::Ready { text, truncated } = staged_diff(&root) else {
+            panic!("bounded preview unavailable");
+        };
+        assert!(truncated);
+        assert_eq!(text.len(), STAGED_DIFF_BYTES);
     }
 
     #[test]

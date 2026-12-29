@@ -222,6 +222,8 @@ function App() {
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
+            stagedDiff={view.staged_diff} canReadDiff={!busy && !composing}
+            readDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
             changed={active.changed} text={text} />
           <section className="panel composer">
             <details className="session-drafts">

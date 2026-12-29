@@ -1,7 +1,9 @@
 mod codex;
 mod git;
 
-pub use git::{Change, CommitSummary, Divergence, FileStatus, LinkedWorktree, Upstream};
+pub use git::{
+    Change, CommitSummary, Divergence, FileStatus, LinkedWorktree, StagedDiff, Upstream,
+};
 use git::{InspectError, Worktree, WorktreeEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -45,6 +47,7 @@ pub enum Request {
     Select { root: String },
     Close { root: String },
     Refresh { root: String },
+    ReadStagedDiff { root: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
     RenameSessionDraft { root: String, name: String },
@@ -93,6 +96,7 @@ pub struct Snapshot {
     pub active_changes: Option<Vec<Change>>,
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub active_upstream: Option<Upstream>,
+    pub staged_diff: Option<StagedDiff>,
     pub preferences: Preferences,
     pub system_language: Language,
 }
@@ -129,6 +133,7 @@ pub struct Desk {
     system_language: Language,
     state: SavedState,
     evidence: HashMap<String, WorktreeEvidence>,
+    staged_diff: Option<StagedDiff>,
 }
 
 impl Desk {
@@ -149,6 +154,7 @@ impl Desk {
             system_language,
             state,
             evidence: HashMap::new(),
+            staged_diff: None,
         })
     }
 
@@ -160,10 +166,21 @@ impl Desk {
             self.codex_discovery = codex::discover(std::env::var_os("PATH").as_deref());
             return Ok(self.snapshot());
         }
+        if let Request::ReadStagedDiff { root } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.staged_diff = Some(git::staged_diff(root));
+            return Ok(self.snapshot());
+        }
+        let refreshes_active = matches!(&request, Request::Open { .. })
+            || matches!(&request, Request::Refresh { root } if self.state.active.as_ref() == Some(root));
         let mut next = self.state.clone();
         let mut evidence = None;
         match request {
-            Request::Snapshot | Request::CheckCodex => unreachable!(),
+            Request::Snapshot | Request::CheckCodex | Request::ReadStagedDiff { .. } => {
+                unreachable!()
+            }
             Request::Open { path } => {
                 if path.trim().is_empty() {
                     return Err(Error::InvalidWorktree);
@@ -285,7 +302,13 @@ impl Desk {
         }
         if next != self.state {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
+            if next.active != self.state.active {
+                self.staged_diff = None;
+            }
             self.state = next;
+        }
+        if refreshes_active {
+            self.staged_diff = None;
         }
         if let Some((root, evidence)) = evidence {
             self.evidence.insert(root, evidence);
@@ -320,6 +343,7 @@ impl Desk {
             active_changes: evidence.map(|entry| entry.changes.clone()),
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
+            staged_diff: self.staged_diff.clone(),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }
