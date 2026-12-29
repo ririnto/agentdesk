@@ -1,8 +1,9 @@
 mod git;
 
-pub use git::LinkedWorktree;
+pub use git::{Change, FileStatus, LinkedWorktree};
 use git::{InspectError, Worktree};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -81,6 +82,7 @@ struct SavedState {
 pub struct Snapshot {
     pub workspaces: Vec<Workspace>,
     pub active: Option<String>,
+    pub active_changes: Option<Vec<Change>>,
     pub preferences: Preferences,
     pub system_language: Language,
 }
@@ -115,6 +117,7 @@ pub struct Desk {
     path: PathBuf,
     system_language: Language,
     state: SavedState,
+    changes: HashMap<String, Vec<Change>>,
 }
 
 impl Desk {
@@ -133,6 +136,7 @@ impl Desk {
             path,
             system_language,
             state,
+            changes: HashMap::new(),
         })
     }
 
@@ -141,6 +145,7 @@ impl Desk {
             return Ok(self.snapshot());
         }
         let mut next = self.state.clone();
+        let mut changes = None;
         match request {
             Request::Snapshot => unreachable!(),
             Request::Open { path } => {
@@ -165,6 +170,7 @@ impl Desk {
                         linked_worktrees: inspected.linked_worktrees,
                     });
                 }
+                changes = Some((root.clone(), inspected.changes));
                 next.active = Some(root);
             }
             Request::Select { root } => {
@@ -177,6 +183,7 @@ impl Desk {
                 if inspected.root != existing.root {
                     return Err(Error::UnknownWorkspace);
                 }
+                changes = Some((root, inspected.changes));
                 existing.branch = inspected.branch;
                 existing.changed = inspected.changed;
                 existing.linked_worktrees = inspected.linked_worktrees;
@@ -239,6 +246,9 @@ impl Desk {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
             self.state = next;
         }
+        if let Some((root, changes)) = changes {
+            self.changes.insert(root, changes);
+        }
         Ok(self.snapshot())
     }
 
@@ -246,6 +256,12 @@ impl Desk {
         Snapshot {
             workspaces: self.state.workspaces.clone(),
             active: self.state.active.clone(),
+            active_changes: self
+                .state
+                .active
+                .as_ref()
+                .and_then(|root| self.changes.get(root))
+                .cloned(),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }

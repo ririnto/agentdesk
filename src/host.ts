@@ -13,9 +13,17 @@ export type Workspace = {
   selected_session_draft: string | null;
   linked_worktrees: { root: string; branch: string | null }[];
 };
+type FileStatus = "added" | "modified" | "deleted" | "renamed" | "copied" | "type_changed" | "untracked";
 export type Snapshot = {
   workspaces: Workspace[];
   active: string | null;
+  active_changes: {
+    path: string;
+    previous_path: string | null;
+    index: FileStatus | null;
+    worktree: FileStatus | null;
+    conflicted: boolean;
+  }[] | null;
   preferences: Preferences;
   system_language: "english" | "korean";
 };
