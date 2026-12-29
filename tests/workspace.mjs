@@ -83,12 +83,22 @@ try {
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
+  await page.getByText("Changed paths", { exact: true }).press("Enter");
+  await page.getByText("sample.txt", { exact: true }).waitFor();
+  await page.getByText("Untracked", { exact: true }).waitFor();
+  await writeFile(join(orbit, "guide notes.txt"), "Draft notes\n");
+  execFileSync("git", ["-C", orbit, "add", "guide notes.txt"]);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByText("guide notes.txt", { exact: true }).waitFor();
+  await page.getByText("Staged · Added", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   const canvas = page.locator("canvas");
   await canvas.waitFor();
   const box = await canvas.boundingBox();
   assert.ok(box);
   await canvas.click({ position: { x: box.width / 2 + 0.54 * box.height / 1.4, y: box.height / 2 } });
   await page.getByRole("heading", { name: "atlas" }).waitFor();
+  await page.getByText("No changes in this worktree.").waitFor();
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   const orbitButton = page.getByRole("navigation", { name: "Worktrees" }).getByRole("button", { name: /orbit/ });
   await orbitButton.focus();
@@ -105,6 +115,13 @@ try {
   const compact = await newPage(host, { width: 360, height: 640 }, true);
   await compact.getByRole("heading", { name: "orbit" }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
+  await compact.getByText("변경된 경로", { exact: true }).press("Enter");
+  await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
+  await compact.getByRole("button", { name: "새로 고침" }).click();
+  await compact.getByText("스테이징됨 · 추가", { exact: true }).waitFor();
+  await compact.getByText("추적되지 않음", { exact: true }).waitFor();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compact.screenshot({ path: join(evidence, "changed-paths-ko.png"), fullPage: true });
   await compact.getByText("워크트리 목록에서 선택을 변경하세요.").waitFor();
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas/ }).click();
   await compact.getByRole("heading", { name: "atlas" }).waitFor();
@@ -196,7 +213,7 @@ try {
   assert.equal(await reopened.getByLabel("요청 초안").inputValue(), "Keep this edit through the rename.");
   await reopened.locator(".session-drafts summary").click();
   assert.equal(await reopened.getByRole("combobox", { name: "편집할 초안" }).inputValue(), "검토 노트");
-  console.log("Pass: two worktrees, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, draft-name IME Enter handling, and named draft rename and persistence.");
+  console.log("Pass: two worktrees, changed path refresh, independent drafts after host restart, Schema Stage and Three.js selection, keyboard selection, Korean system language, dark compact layout, no-WebGL fallback, keyboard opening of a linked worktree, draft-name IME Enter handling, and named draft rename and persistence.");
 } finally {
   host.close();
   await browser.close();

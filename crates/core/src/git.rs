@@ -3,12 +3,50 @@ use std::process::{Command, Output};
 
 use serde::{Deserialize, Serialize};
 
+const MAX_CHANGE_ROWS: usize = 100;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Worktree {
     pub root: String,
     pub branch: Option<String>,
     pub changed: usize,
+    pub changes: Vec<Change>,
     pub linked_worktrees: Vec<LinkedWorktree>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Change {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub index: Option<FileStatus>,
+    pub worktree: Option<FileStatus>,
+    pub conflicted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+    Untracked,
+}
+
+impl FileStatus {
+    fn read(code: u8) -> Option<Self> {
+        Some(match code {
+            b'A' => Self::Added,
+            b'M' => Self::Modified,
+            b'D' => Self::Deleted,
+            b'R' => Self::Renamed,
+            b'C' => Self::Copied,
+            b'T' => Self::TypeChanged,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -54,6 +92,7 @@ impl Worktree {
 
         let mut branch = None;
         let mut changed = 0;
+        let mut changes = Vec::new();
         let mut entries = output.stdout.split(|byte| *byte == 0);
         while let Some(entry) = entries.next() {
             if let Some(name) = entry.strip_prefix(b"# branch.head ") {
@@ -62,8 +101,9 @@ impl Worktree {
                 }
             } else if let [kind @ (b'1' | b'2' | b'u' | b'?'), b' ', ..] = entry {
                 changed += 1;
-                if *kind == b'2' {
-                    entries.next();
+                let previous_path = if *kind == b'2' { entries.next() } else { None };
+                if changes.len() < MAX_CHANGE_ROWS {
+                    changes.push(read_change(*kind, entry, previous_path)?);
                 }
             }
         }
@@ -72,6 +112,7 @@ impl Worktree {
             root,
             branch,
             changed,
+            changes,
         })
     }
 
@@ -81,6 +122,56 @@ impl Worktree {
             .and_then(|name| name.to_str())
             .unwrap_or(&self.root)
     }
+}
+
+fn read_change(
+    kind: u8,
+    entry: &[u8],
+    previous_path: Option<&[u8]>,
+) -> Result<Change, InspectError> {
+    if kind == b'?' {
+        return Ok(Change {
+            path: display_path(&entry[2..]),
+            previous_path: None,
+            index: None,
+            worktree: Some(FileStatus::Untracked),
+            conflicted: false,
+        });
+    }
+    // Paths follow the fixed porcelain v2 fields and can themselves contain spaces.
+    let fields = match kind {
+        b'1' => 9,
+        b'2' => 10,
+        _ => 11,
+    };
+    let mut parts = entry.splitn(fields, |byte| *byte == b' ');
+    let [index, worktree] = parts.nth(1).ok_or(InspectError::StatusUnavailable)? else {
+        return Err(InspectError::StatusUnavailable);
+    };
+    let path = parts
+        .nth(fields - 3)
+        .ok_or(InspectError::StatusUnavailable)?;
+    Ok(Change {
+        path: display_path(path),
+        previous_path: previous_path.map(display_path),
+        index: FileStatus::read(*index),
+        worktree: FileStatus::read(*worktree),
+        conflicted: kind == b'u',
+    })
+}
+
+fn display_path(path: &[u8]) -> String {
+    let mut display = String::new();
+    for character in String::from_utf8_lossy(path).chars() {
+        if character.is_control()
+            || matches!(character, '\\' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            display.extend(character.escape_default());
+        } else {
+            display.push(character);
+        }
+    }
+    display
 }
 
 fn linked_worktrees(root: &str) -> Vec<LinkedWorktree> {
@@ -171,7 +262,8 @@ mod tests {
             &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
         );
         setup_git(&linked, &["mv", "note.txt", "renamed.txt"]);
-        fs::write(linked.join("draft.txt"), "untracked").unwrap();
+        fs::write(linked.join("renamed.txt"), "unstaged edit").unwrap();
+        fs::write(linked.join("draft notes.txt"), "untracked").unwrap();
 
         let main = Worktree::inspect(&repo).unwrap();
         let review = Worktree::inspect(&linked).unwrap();
@@ -202,6 +294,49 @@ mod tests {
             (review.branch.as_deref(), review.changed),
             (Some("review"), 2)
         );
+        assert_eq!(
+            review.changes,
+            vec![
+                Change {
+                    path: "renamed.txt".into(),
+                    previous_path: Some("note.txt".into()),
+                    index: Some(FileStatus::Renamed),
+                    worktree: Some(FileStatus::Modified),
+                    conflicted: false,
+                },
+                Change {
+                    path: "draft notes.txt".into(),
+                    previous_path: None,
+                    index: None,
+                    worktree: Some(FileStatus::Untracked),
+                    conflicted: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn distinguishes_conflicts_and_escapes_control_characters() {
+        let change = read_change(
+            b'u',
+            b"u UU N... 100644 100644 100644 100644 a b c a\nb.txt",
+            None,
+        )
+        .unwrap();
+        assert!(change.conflicted);
+        assert_eq!(change.path, r"a\nb.txt");
+    }
+
+    #[test]
+    fn keeps_the_full_count_when_change_details_are_capped() {
+        let repo = tempfile::tempdir().unwrap();
+        setup_git(repo.path(), &["init", "-q", "-b", "main"]);
+        for index in 0..=MAX_CHANGE_ROWS {
+            fs::write(repo.path().join(format!("sample-{index}.txt")), "").unwrap();
+        }
+        let worktree = Worktree::inspect(repo.path()).unwrap();
+        assert_eq!(worktree.changed, MAX_CHANGE_ROWS + 1);
+        assert_eq!(worktree.changes.len(), MAX_CHANGE_ROWS);
     }
 
     #[test]
