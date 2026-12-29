@@ -44,6 +44,7 @@ pub enum Request {
     Snapshot,
     CheckCodex,
     Open { path: String },
+    Reopen { root: String },
     Select { root: String },
     Close { root: String },
     Refresh { root: String },
@@ -94,6 +95,7 @@ pub struct Snapshot {
     pub codex_on_path: Option<bool>,
     pub codex_launcher_path: Option<String>,
     pub workspaces: Vec<Workspace>,
+    pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
     pub active_changes: Option<Vec<Change>>,
     pub recent_commits: Option<Vec<CommitSummary>>,
@@ -103,6 +105,12 @@ pub struct Snapshot {
     pub commit_diff: Option<CommitDiff>,
     pub preferences: Preferences,
     pub system_language: Language,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ClosedWorktree {
+    pub root: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -227,7 +235,9 @@ impl Desk {
             });
             return Ok(self.snapshot());
         }
-        let refreshes_active = matches!(&request, Request::Open { .. })
+        let reopens_saved = matches!(&request, Request::Reopen { .. });
+        let refreshes_active = reopens_saved
+            || matches!(&request, Request::Open { .. })
             || matches!(&request, Request::Refresh { root } if self.state.active.as_ref() == Some(root));
         let mut next = self.state.clone();
         let mut evidence = None;
@@ -239,11 +249,17 @@ impl Desk {
             | Request::ReadCommitDiff { .. } => {
                 unreachable!()
             }
-            Request::Open { path } => {
+            Request::Open { path } | Request::Reopen { root: path } => {
                 if path.trim().is_empty() {
                     return Err(Error::InvalidWorktree);
                 }
+                if reopens_saved && !next.workspaces.iter().any(|item| item.root == path) {
+                    return Err(Error::UnknownWorkspace);
+                }
                 let inspected = Worktree::inspect(Path::new(&path))?;
+                if reopens_saved && inspected.root != path {
+                    return Err(Error::UnknownWorkspace);
+                }
                 let root = inspected.root.clone();
                 if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
                     existing.closed = false;
@@ -396,6 +412,16 @@ impl Desk {
                 .iter()
                 .filter(|item| !item.closed)
                 .cloned()
+                .collect(),
+            closed_worktrees: self
+                .state
+                .workspaces
+                .iter()
+                .filter(|item| item.closed)
+                .map(|item| ClosedWorktree {
+                    root: item.root.clone(),
+                    name: item.name.clone(),
+                })
                 .collect(),
             active: self.state.active.clone(),
             active_changes: evidence.map(|entry| entry.changes.clone()),
@@ -664,6 +690,51 @@ mod tests {
         assert_eq!(snapshot.workspaces[1].root, orbit);
         assert_eq!(snapshot.preferences.language, Language::Korean);
         assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn reopening_a_saved_root_never_opens_its_parent_instead() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = worktree(dir.path(), "parent");
+        let fixture = worktree(&parent, "saved");
+        let profile = dir.path().join("profile");
+        let mut desk = Desk::load(&profile, "en-US").unwrap();
+        let opened = desk
+            .dispatch(Request::Open {
+                path: fixture.to_str().unwrap().into(),
+            })
+            .unwrap();
+        let root = opened.active.unwrap();
+        desk.dispatch(Request::Close { root: root.clone() })
+            .unwrap();
+        drop(desk);
+
+        let mut desk = Desk::load(&profile, "en-US").unwrap();
+        let closed = desk.dispatch(Request::Snapshot).unwrap();
+        assert_eq!(closed.closed_worktrees[0].root, root);
+        fs::rename(&fixture, parent.join("hidden-saved")).unwrap();
+        fs::create_dir(&fixture).unwrap();
+        assert!(matches!(
+            desk.dispatch(Request::Reopen { root: root.clone() }),
+            Err(Error::UnknownWorkspace)
+        ));
+        assert!(
+            desk.dispatch(Request::Snapshot)
+                .unwrap()
+                .workspaces
+                .is_empty()
+        );
+        fs::remove_dir(&fixture).unwrap();
+        fs::rename(parent.join("hidden-saved"), &fixture).unwrap();
+
+        for _ in 0..2 {
+            let reopened = desk
+                .dispatch(Request::Reopen { root: root.clone() })
+                .unwrap();
+            assert_eq!(reopened.active.as_deref(), Some(root.as_str()));
+            assert_eq!(reopened.workspaces.len(), 1);
+            assert!(reopened.closed_worktrees.is_empty());
+        }
     }
 
     #[test]

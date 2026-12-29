@@ -22,6 +22,7 @@ export type Snapshot = {
   codex_on_path: boolean | null;
   codex_launcher_path: string | null;
   workspaces: Workspace[];
+  closed_worktrees: Pick<Workspace, "root" | "name">[];
   active: string | null;
   active_changes: {
     path: string;
@@ -41,7 +42,7 @@ export type Snapshot = {
 export type Request =
   | { kind: "snapshot" | "check_codex" }
   | { kind: "open"; path: string }
-  | { kind: "select" | "refresh" | "close" | "read_staged_diff"; root: string }
+  | { kind: "select" | "refresh" | "close" | "reopen" | "read_staged_diff"; root: string }
   | { kind: "read_staged_path_diff"; root: string; row: number }
   | { kind: "read_commit_diff"; root: string; id: string }
   | { kind: "save_draft"; root: string; text: string }
