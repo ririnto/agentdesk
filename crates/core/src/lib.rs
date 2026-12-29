@@ -1,7 +1,7 @@
 mod codex;
 mod git;
 
-pub use git::{Change, CommitSummary, FileStatus, LinkedWorktree};
+pub use git::{Change, CommitSummary, Divergence, FileStatus, LinkedWorktree, Upstream};
 use git::{InspectError, Worktree, WorktreeEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -89,6 +89,7 @@ pub struct Snapshot {
     pub active: Option<String>,
     pub active_changes: Option<Vec<Change>>,
     pub recent_commits: Option<Vec<CommitSummary>>,
+    pub active_upstream: Option<Upstream>,
     pub preferences: Preferences,
     pub system_language: Language,
 }
@@ -297,6 +298,7 @@ impl Desk {
             active: self.state.active.clone(),
             active_changes: evidence.map(|entry| entry.changes.clone()),
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
+            active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
             preferences: self.state.preferences.clone(),
             system_language: self.system_language,
         }

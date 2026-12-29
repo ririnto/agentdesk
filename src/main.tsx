@@ -10,9 +10,10 @@ import { send, type Appearance, type Language, type Request, type Snapshot, type
 
 const Topology = lazy(() => import("./topology"));
 
-function WorkspaceStage({ active, workspaces, text, choose }: {
+function WorkspaceStage({ active, workspaces, upstream, text, choose }: {
   active: Workspace;
   workspaces: Workspace[];
+  upstream: Snapshot["active_upstream"];
   text: Copy;
   choose: (root: string) => void;
 }) {
@@ -45,6 +46,15 @@ function WorkspaceStage({ active, workspaces, text, choose }: {
   };
   return <section className="panel overview" aria-label={text.topology}>
     <h2>{text.topology}</h2>
+    {upstream && <dl className="upstream-status">
+      <div><dt>{text.upstream}</dt><dd><bdi>{upstream.name}</bdi></dd></div>
+      {upstream.divergence
+        ? <>
+          <div><dt>{text.ahead}</dt><dd>{upstream.divergence.ahead}</dd></div>
+          <div><dt>{text.behind}</dt><dd>{upstream.divergence.behind}</dd></div>
+        </>
+        : <div><dt>{text.divergence}</dt><dd>{text.divergenceUnavailable}</dd></div>}
+    </dl>}
     <SchemaStage document={document} slots={slots} onEvent={() => {}} />
   </section>;
 }
@@ -206,7 +216,8 @@ function App() {
             <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
             <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
           </div>
-          <WorkspaceStage active={active} workspaces={view.workspaces} text={text} choose={choose} />
+          <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
+            text={text} choose={choose} />
           <WorktreeEvidence activeChanges={view.active_changes} recentCommits={view.recent_commits}
             changed={active.changed} text={text} />
           <section className="panel composer">

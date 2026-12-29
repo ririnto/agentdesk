@@ -19,6 +19,19 @@ pub struct Worktree {
 pub struct WorktreeEvidence {
     pub changes: Vec<Change>,
     pub recent_commits: Option<Vec<CommitSummary>>,
+    pub upstream: Option<Upstream>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Upstream {
+    pub name: String,
+    pub divergence: Option<Divergence>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Divergence {
+    pub ahead: usize,
+    pub behind: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -95,6 +108,7 @@ impl Worktree {
                 "status",
                 "--porcelain=v2",
                 "--branch",
+                "--ahead-behind",
                 "--untracked-files=normal",
                 "-z",
             ],
@@ -106,6 +120,8 @@ impl Worktree {
 
         let mut branch = None;
         let mut head = None;
+        let mut upstream = None;
+        let mut divergence = None;
         let mut changed = 0;
         let mut changes = Vec::new();
         let mut entries = output.stdout.split(|byte| *byte == 0);
@@ -116,6 +132,10 @@ impl Worktree {
                 }
             } else if let Some(oid) = entry.strip_prefix(b"# branch.oid ") {
                 head = std::str::from_utf8(oid).ok();
+            } else if let Some(name) = entry.strip_prefix(b"# branch.upstream ") {
+                upstream = Some(display_text(name));
+            } else if let Some(counts) = entry.strip_prefix(b"# branch.ab ") {
+                divergence = read_divergence(counts);
             } else if let [kind @ (b'1' | b'2' | b'u' | b'?'), b' ', ..] = entry {
                 changed += 1;
                 let previous_path = if *kind == b'2' { entries.next() } else { None };
@@ -130,6 +150,7 @@ impl Worktree {
                 changes,
                 // Keep history tied to the HEAD that produced the status snapshot.
                 recent_commits: head.and_then(|oid| recent_commits(Path::new(&root), oid)),
+                upstream: upstream.map(|name| Upstream { name, divergence }),
             },
             root,
             branch,
@@ -143,6 +164,14 @@ impl Worktree {
             .and_then(|name| name.to_str())
             .unwrap_or(&self.root)
     }
+}
+
+fn read_divergence(counts: &[u8]) -> Option<Divergence> {
+    let (ahead, behind) = std::str::from_utf8(counts).ok()?.split_once(' ')?;
+    Some(Divergence {
+        ahead: ahead.strip_prefix('+')?.parse().ok()?,
+        behind: behind.strip_prefix('-')?.parse().ok()?,
+    })
 }
 
 fn recent_commits(root: &Path, head: &str) -> Option<Vec<CommitSummary>> {
@@ -428,6 +457,58 @@ mod tests {
         let worktree = Worktree::inspect(repo.path()).unwrap();
         assert_eq!(worktree.changed, MAX_CHANGE_ROWS + 1);
         assert_eq!(worktree.evidence.changes.len(), MAX_CHANGE_ROWS);
+    }
+
+    #[test]
+    fn reports_local_divergence_and_an_unavailable_upstream_ref() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        setup_git(root, &["init", "-q", "-b", "main"]);
+        let commit = |subject| {
+            setup_git(
+                root,
+                &[
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--no-gpg-sign",
+                    "--allow-empty",
+                    "-qm",
+                    subject,
+                ],
+            );
+        };
+        commit("Initial fixture");
+        setup_git(root, &["branch", "tracking"]);
+        commit("Main branch update");
+        setup_git(root, &["switch", "-q", "tracking"]);
+        commit("Upstream update");
+        setup_git(root, &["switch", "-q", "main"]);
+        setup_git(root, &["branch", "--set-upstream-to=tracking", "main"]);
+        setup_git(root, &["config", "status.aheadBehind", "false"]);
+
+        let worktree = Worktree::inspect(root).unwrap();
+        assert_eq!(
+            worktree.evidence.upstream,
+            Some(Upstream {
+                name: "tracking".into(),
+                divergence: Some(Divergence {
+                    ahead: 1,
+                    behind: 1
+                }),
+            })
+        );
+        setup_git(root, &["branch", "-D", "tracking"]);
+        let worktree = Worktree::inspect(root).unwrap();
+        assert_eq!(
+            worktree.evidence.upstream,
+            Some(Upstream {
+                name: "tracking".into(),
+                divergence: None,
+            })
+        );
     }
 
     #[test]

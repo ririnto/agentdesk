@@ -23,6 +23,8 @@ execFileSync("git", [
   "-c", "commit.gpgsign=false", "commit", "-qm", "Initial fixture", "--allow-empty"
 ]);
 execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "review", linked]);
+execFileSync("git", ["-C", atlas, "branch", "tracking"]);
+execFileSync("git", ["-C", atlas, "branch", "--set-upstream-to=tracking", "main"]);
 execFileSync("git", [
   "-C", linked, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
   "commit", "--no-gpg-sign", "-qm", "Prepare linked review", "--allow-empty"
@@ -95,6 +97,8 @@ try {
   await input.fill(atlas);
   await input.press("Enter");
   await page.getByRole("heading", { name: "atlas" }).waitFor();
+  const upstream = page.locator(".upstream-status");
+  assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "0", "0"]);
   await page.getByLabel("Request draft").fill("Explain the sample parser.");
   const recentCommits = page.locator(".recent-commits");
   await recentCommits.getByText("Recent commits", { exact: true }).press("Enter");
@@ -105,6 +109,7 @@ try {
   ]);
   await page.getByRole("button", { name: "Refresh" }).click();
   await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
+  assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await settings.click();
   await page.getByRole("button", { name: "Check for Codex CLI" }).press("Enter");
@@ -117,6 +122,7 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  await upstream.waitFor({ state: "hidden" });
   await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
   await page.getByText("Changed paths", { exact: true }).press("Enter");
@@ -162,6 +168,9 @@ try {
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas/ }).click();
   await compact.getByRole("heading", { name: "atlas" }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Explain the sample parser.");
+  await compact.getByRole("button", { name: "새로 고침" }).click();
+  await compact.getByText("업스트림 브랜치", { exact: true }).waitFor();
+  assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
   await compact.getByText("설정", { exact: true }).click();
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
@@ -296,6 +305,7 @@ try {
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("codex_launcher_path"));
+  assert.ok(!savedProfile.includes("active_upstream"));
   console.log("Pass: worktree evidence and recent commits, draft isolation, rename, confirmed deletion and restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
