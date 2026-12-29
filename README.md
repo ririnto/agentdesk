@@ -1,5 +1,7 @@
 # AgentDesk
 
+AgentDesk is an experimental project.
+
 AgentDesk is a desktop workspace for coding-agent sessions and Git worktrees.
 This foundation opens local Git worktrees, shows their branch and change count,
 and keeps a default request draft and optional named session drafts for each
