@@ -96,6 +96,7 @@ button:disabled { cursor: default; opacity: 0.65; }
 .primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .worktree { text-align: start; overflow-wrap: anywhere; }
 .worktree span { display: block; color: var(--muted); font-size: 0.875rem; }
+.worktree .worktree-observation[data-changed="true"] { font-weight: 600; color: var(--text); }
 .worktree[aria-pressed="true"] { background: var(--selected); }
 .workspace-title h2 { font-size: 1.35rem; }
 .path { font: 0.85rem/1.6 ui-monospace, "SFMono-Regular", Consolas, monospace; overflow-wrap: anywhere; color: var(--muted); }

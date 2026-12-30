@@ -99,6 +99,10 @@ try {
   await input.fill(atlas);
   await input.press("Enter");
   await page.getByRole("heading", { name: "atlas" }).waitFor();
+  const worktreeRail = page.getByRole("navigation", { name: "Worktrees" });
+  const atlasRailButton = worktreeRail.getByRole("button", { name: "atlas main" });
+  await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
+  assert.equal(await atlasRailButton.evaluate(button => document.getElementById(button.getAttribute("aria-describedby"))?.textContent.trim()), "Last checked: clean");
   const upstream = page.locator(".upstream-status");
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "0", "0"]);
   await page.getByLabel("Request draft").fill("Explain the sample parser.");
@@ -129,6 +133,9 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  const orbitRailButton = worktreeRail.getByRole("button", { name: "orbit docs" });
+  await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
+  await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await upstream.waitFor({ state: "hidden" });
   await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
@@ -139,7 +146,11 @@ try {
   await writeFile(join(orbit, "[guide].txt"), "Literal path evidence\n");
   await writeFile(join(orbit, "g.txt"), "Unrelated path evidence\n");
   execFileSync("git", ["-C", orbit, "--literal-pathspecs", "add", "--", "guide notes.txt", "[guide].txt", "g.txt"]);
+  // The rail exposes the last successful observation, not a fabricated live count.
+  await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh" }).click();
+  await orbitRailButton.getByText("Last checked: 4 changed entries", { exact: true }).waitFor();
+  await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await page.getByText("guide notes.txt", { exact: true }).waitFor();
   await page.getByText("Staged · Added", { exact: true }).first().waitFor();
   const patchPanel = page.locator(".staged-diff");
@@ -204,6 +215,8 @@ try {
   host = startHost("ko-KR");
   const compact = await newPage(host, { width: 360, height: 640 }, true);
   await compact.getByRole("heading", { name: "orbit" }).waitFor();
+  await compact.getByRole("navigation", { name: "워크트리" })
+    .getByRole("button", { name: "orbit docs" }).getByText("마지막 확인: 변경 4개", { exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
   await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
