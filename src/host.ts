@@ -38,9 +38,27 @@ export type SkillInventory = {
   preview: { row: number; body: { state: "ready"; text: string; truncated: boolean } | { state: "changed" | "unavailable" } } | null;
 };
 
+export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
+export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate";
+export type PluginEntry = {
+  id: string;
+  name: string;
+  marketplace: string;
+  version: string | null;
+  installed: boolean;
+  enabled: boolean;
+  source: PluginSource;
+  install_policy: "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
+  auth_policy: "ON_INSTALL" | "ON_USE";
+};
+export type PluginInventory =
+  | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
+  | { state: "invalid"; problem: PluginImportProblem };
+
 export type Snapshot = {
   launchers: LauncherEvidence[];
   skills: SkillInventory | null;
+  plugins: PluginInventory | null;
   workspaces: Workspace[];
   closed_worktrees: Pick<Workspace, "root" | "name">[];
   active: string | null;
@@ -60,7 +78,8 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_launchers" }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" }
+  | { kind: "import_plugin_inventory"; document: string }
   | { kind: "scan_skills"; root: string }
   | { kind: "read_skill"; root: string; row: number }
   | { kind: "open"; path: string }

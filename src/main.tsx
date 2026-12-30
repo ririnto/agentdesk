@@ -10,6 +10,7 @@ import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
 
 const SkillCatalog = lazy(() => import("./skill-catalog"));
+const PluginCatalog = lazy(() => import("./plugin-catalog"));
 
 function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
   active: Workspace;
@@ -67,7 +68,7 @@ function savedDraft(workspace: Workspace | undefined): string {
 
 function App() {
   const [view, setView] = useState<Snapshot>();
-  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills">("workspace");
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins">("workspace");
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -326,21 +327,27 @@ function App() {
         </details>}
       </aside>
       <main className="workspace">
-        {active && view ? <>
-          <div className="workspace-title">
-            <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
-            <div className="actions">
-              <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
-              <button type="button" disabled={busy || composing}
-                onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
-            </div>
+        {active && workspaceView !== "plugins" && <div className="workspace-title">
+          <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+            <button type="button" disabled={busy || composing}
+              onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
           </div>
-          <nav className="workspace-views actions" aria-label={text.workspaceViews}>
-            <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
-              onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
-            <button type="button" aria-pressed={workspaceView === "skills"} disabled={busy || composing}
-              onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
-          </nav>
+        </div>}
+        <nav className="workspace-views actions" aria-label={text.workspaceViews}>
+          <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
+            onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+          <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
+            onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
+          <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
+            onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
+        </nav>
+        {view && workspaceView === "plugins" ? <Suspense fallback={null}>
+          <PluginCatalog inventory={view.plugins} text={text} language={language}
+            unavailable={busy || composing} importDocument={document => update({ kind: "import_plugin_inventory", document })}
+            clear={() => update({ kind: "clear_plugin_inventory" })} />
+        </Suspense> : active && view ? <>
           {workspaceView === "skills" ? <Suspense fallback={null}>
             <SkillCatalog key={active.root} inventory={view.skills} text={text}
               unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}
