@@ -98,12 +98,18 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Native build (${{ matrix.os }})
+    name: Native package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        include:
+          - os: ubuntu-24.04
+            package: target/debug/bundle/deb/*.deb
+          - os: macos-15
+            package: target/debug/bundle/dmg/*.dmg
+          - os: windows-2025
+            package: target/debug/bundle/nsis/*.exe
     steps:
       - uses: actions/checkout@v7
         with:
@@ -119,4 +125,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-remove libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
       - run: pnpm --filter agentdesk install --frozen-lockfile
-      - run: pnpm build:desktop --debug --no-bundle -- --locked
+      - run: pnpm build:desktop --debug -- --locked
+      - name: Inspect Debian package
+        if: runner.os == 'Linux'
+        run: |
+          for package in target/debug/bundle/deb/*.deb; do
+            dpkg-deb --info "$package"
+            dpkg-deb --contents "$package"
+          done
+      - name: Verify macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          for package in target/debug/bundle/dmg/*.dmg; do
+            hdiutil verify "$package"
+          done
+      - name: Inspect Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem target/debug/bundle/nsis/*.exe | ForEach-Object {
+            & 7z l $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agentdesk-package-${{ matrix.os }}
+          path: ${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 7
