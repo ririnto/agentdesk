@@ -207,12 +207,18 @@ try {
   assert.equal(await inspectAtlas.evaluate(button => button === document.activeElement), true);
   assert.equal(await page.getByRole("heading", { name: "orbit", exact: true }).count(), 1);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
-  await page.getByRole("region", { name: "Worktree overview" }).screenshot({ path: join(evidence, "topology-inspector-en.png") });
   const switchFromInspector = inspector.getByRole("button", { name: "Switch to worktree" });
+  assert.ok(await switchFromInspector.evaluate(button => {
+    const style = getComputedStyle(button);
+    return parseFloat(style.borderTopWidth) > 0 && Number(style.opacity) === 1 &&
+      style.backgroundColor !== getComputedStyle(button.closest("section")).backgroundColor;
+  }));
+  await page.getByRole("region", { name: "Worktree overview" }).screenshot({ path: join(evidence, "topology-inspector-en.png") });
   await switchFromInspector.press("Enter");
   await page.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   await inspector.getByText("Current editor", { exact: true }).waitFor();
   assert.equal(await switchFromInspector.getAttribute("aria-disabled"), "true");
+  assert.ok(await switchFromInspector.evaluate(button => Number(getComputedStyle(button).opacity) < 1));
   assert.equal(await switchFromInspector.evaluate(button => button === document.activeElement), true);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await inspectToggle.press("Enter");
