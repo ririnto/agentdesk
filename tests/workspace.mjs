@@ -561,13 +561,15 @@ try {
   await afterClose.getByLabel("요청 초안").fill("Preserve this separate draft while reopening.");
   await closedMenu.getByRole("button", { name: /^atlas / }).press("Enter");
   await afterClose.getByRole("heading", { name: "atlas", exact: true }).waitFor();
-  await afterClose.getByRole("button", { name: "저장소", exact: true }).press("Enter");
+  await afterClose.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas");
+  const reopenedOverview = afterClose.getByRole("button", { name: "저장소", exact: true });
+  await reopenedOverview.press("Enter");
   const reopenedGroups = afterClose.getByRole("group", { name: "관계도 저장소" });
   await reopenedGroups.getByRole("button", { name: "atlas 열린 워크트리 1개" }).getByText("마지막 확인: 변경 없음 1개 · 변경 0개", { exact: true }).waitFor();
-  await afterClose.getByRole("button", { name: "저장소", exact: true }).press("Enter");
+  await reopenedOverview.press("Enter");
+  assert.equal(await reopenedOverview.evaluate(button => button === document.activeElement), true);
   const afterCloseRail = afterClose.getByRole("navigation", { name: "워크트리" });
   assert.equal(await afterCloseRail.getByRole("button").count(), 2);
-  await afterClose.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas");
   assert.equal(await closedMenu.getByRole("button", { name: /^atlas / }).count(), 0);
   await afterClose.locator(".session-drafts summary").click();
   const reopenedDraft = afterClose.getByRole("combobox", { name: "편집할 초안" });
