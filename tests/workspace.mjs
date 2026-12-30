@@ -93,6 +93,13 @@ async function newPage(host, viewport, withoutWebGL = false) {
   return page;
 }
 
+async function documentBounds(locator) {
+  return locator.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+  });
+}
+
 async function selectInventory(page, button, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.press("Enter")]);
   await chooser.setFiles(file);
@@ -102,11 +109,11 @@ let host = startHost("fr-FR");
 try {
   const page = await newPage(host, { width: 1280, height: 800 });
   const settings = page.getByRole("button", { name: "Settings", exact: true });
-  const initialHeader = await page.locator(".bar").boundingBox();
+  const initialHeader = await documentBounds(page.locator(".bar"));
   await settings.press("Enter");
   const settingsDialog = page.getByRole("dialog", { name: "Settings" });
   await settingsDialog.waitFor();
-  assert.deepEqual(await page.locator(".bar").boundingBox(), initialHeader);
+  assert.deepEqual(await documentBounds(page.locator(".bar")), initialHeader);
   assert.ok(await settingsDialog.evaluate(dialog => dialog.contains(document.activeElement)));
   const checkLaunchers = page.getByRole("button", { name: "Check agent launchers" }).and(page.locator('[aria-disabled="false"]'));
   const launcherEvidence = page.getByRole("list", { name: "Launcher evidence" });
@@ -280,13 +287,13 @@ try {
   assert.equal(await recentCommits.locator(".row-patch").count(), 0);
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
-  const beforeSettingsWorkspace = await page.locator(".layout").boundingBox();
+  const beforeSettingsWorkspace = await documentBounds(page.locator(".layout"));
   await settings.click();
   await page.keyboard.press("Control+k");
   assert.equal(await page.getByRole("dialog", { name: "Switch worktree" }).count(), 0);
   await page.getByRole("button", { name: "Check agent launchers" }).press("Enter");
   await settingsDialog.getByRole("button", { name: "Done" }).click();
-  assert.deepEqual(await page.locator(".layout").boundingBox(), beforeSettingsWorkspace);
+  assert.deepEqual(await documentBounds(page.locator(".layout")), beforeSettingsWorkspace);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("status").getByText("Draft saved locally").waitFor();
@@ -458,11 +465,11 @@ try {
     groups => groups.map(group => group.getBoundingClientRect().top)
   );
   assert.ok(upstreamRow < aheadRow && aheadRow === behindRow);
-  const compactHeader = await compact.locator(".bar").boundingBox();
+  const compactHeader = await documentBounds(compact.locator(".bar"));
   await compact.getByRole("button", { name: "설정", exact: true }).click();
   const compactSettings = compact.getByRole("dialog", { name: "설정" });
   await compactSettings.waitFor();
-  assert.deepEqual(await compact.locator(".bar").boundingBox(), compactHeader);
+  assert.deepEqual(await documentBounds(compact.locator(".bar")), compactHeader);
   assert.ok(await compactSettings.evaluate(dialog => { const box = dialog.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight; }));
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
