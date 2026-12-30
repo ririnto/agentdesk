@@ -20,16 +20,17 @@ function linked(left: Workspace, right: Workspace) {
   return leftListsRight && rightListsLeft;
 }
 
-export function WorktreeTopology({ active, workspaces, choose, unavailable, text }: {
+export function WorktreeTopology({ active, workspaces, choose, unavailable, text, selectionRevision }: {
   active: Workspace;
   workspaces: Workspace[];
   choose: (root: string) => void;
   unavailable: boolean;
   text: Copy;
+  selectionRevision: number;
 }) {
   const [repositoryOnly, setRepositoryOnly] = useState(false);
   const [navigation, setNavigation] = useState<{ root: string; page: number }>();
-  useEffect(() => setNavigation(undefined), [active.root]);
+  useEffect(() => setNavigation(undefined), [active.root, selectionRevision]);
   const { nodes, connections, page, total, first, last } = useMemo(() => {
     const related = workspaces.filter(item => item.root === active.root || linked(item, active));
     const candidates = repositoryOnly ? related : workspaces;

@@ -551,6 +551,7 @@ try {
   await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
   assert.equal(await currentGraph.getByRole("button").count(), 1);
   assert.equal(await nextPage.getAttribute("aria-disabled"), "true");
+  assert.ok(await nextPage.evaluate(button => Number(getComputedStyle(button).opacity) < 1));
   await nextPage.press("Enter");
   assert.equal(await currentGraph.getByRole("button").count(), 1);
   await previousPage.press("Enter");
@@ -562,6 +563,12 @@ try {
   await nextPage.press("Enter");
   await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
   await afterDuplicate.getByRole("heading", { name: "atlas-page-7", exact: true }).waitFor();
+  assert.equal(await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).getAttribute("aria-pressed"), "true");
+  await previousPage.press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
+  // Selecting the already-active worktree must return to its page without changing workspace.
+  await currentRail.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
   assert.equal(await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).getAttribute("aria-pressed"), "true");
   await previousPage.press("Enter");
   await currentRail.getByRole("button", { name: "atlas main" }).press("Enter");

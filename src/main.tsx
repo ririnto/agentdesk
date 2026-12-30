@@ -9,13 +9,14 @@ import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
 
-function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable }: {
+function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
   active: Workspace;
   workspaces: Workspace[];
   upstream: Snapshot["active_upstream"];
   text: Copy;
   choose: (root: string) => void;
   unavailable: boolean;
+  selectionRevision: number;
 }) {
   const document = parseStageDocument({
     version: 1, id: "worktree-overview", events: [],
@@ -40,7 +41,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   const slots = {
     documentId: document.id,
     content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces}
-      choose={choose} unavailable={unavailable} text={text} />]]),
+      choose={choose} unavailable={unavailable} text={text} selectionRevision={selectionRevision} />]]),
   };
   return <section className="panel overview" aria-label={text.topology}>
     <h2>{text.topology}</h2>
@@ -64,6 +65,7 @@ function savedDraft(workspace: Workspace | undefined): string {
 
 function App() {
   const [view, setView] = useState<Snapshot>();
+  const [selectionRevision, setSelectionRevision] = useState(0);
   const [folder, setFolder] = useState("");
   const [draft, setDraft] = useState("");
   const [draftName, setDraftName] = useState("");
@@ -185,7 +187,8 @@ function App() {
   }
 
   function choose(root: string) {
-    if (root !== view?.active) void update({ kind: "select", root });
+    if (root === view?.active) setSelectionRevision(value => value + 1);
+    else void update({ kind: "select", root });
   }
 
   const errorLabel = error && Object.hasOwn(text, error) ? text[error as keyof Copy] : undefined;
@@ -308,7 +311,7 @@ function App() {
             </div>
           </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
-            text={text} choose={choose} unavailable={busy || composing} />
+            text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
             stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
