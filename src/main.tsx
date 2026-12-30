@@ -95,8 +95,18 @@ function App() {
   const launcherCheckDisabled = !view || busy || composing;
   const destinations = [
     ...(view?.workspaces ?? []).filter(item => item.root !== view?.active)
-      .map(item => ({ ...item, kind: "select" as const, label: item.branch ?? text.detached })),
-    ...closedWorktrees.map(item => ({ ...item, kind: "reopen" as const, label: text.closedWorktree })),
+      .map(item => ({
+        root: item.root, name: item.name, label: item.branch ?? text.detached,
+        request: { kind: "select" as const, root: item.root }, action: text.switchToWorktree,
+      })),
+    ...closedWorktrees.map(item => ({
+      root: item.root, name: item.name, label: text.closedWorktree,
+      request: { kind: "reopen" as const, root: item.root }, action: text.reopenClosedWorktree,
+    })),
+    ...linkedWorktrees.map(item => ({
+      root: item.root, name: item.branch ?? text.detached, label: text.linkedWorktree,
+      request: { kind: "open" as const, path: item.root }, action: text.openLinkedWorktree,
+    })),
   ];
   const query = worktreeSearch.trim().toLowerCase();
   const matches = destinations.filter(item =>
@@ -249,7 +259,7 @@ function App() {
           const [match, next] = matches;
           if (match && !next) {
             event.preventDefault();
-            void update({ kind: match.kind, root: match.root }, true);
+            void update(match.request, true);
           }
         }} />
       {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
@@ -257,9 +267,9 @@ function App() {
         <ul>
           {matches.map(item => <li key={item.root}>
             <button type="button" className="worktree" aria-disabled={busy}
-              onClick={() => void update({ kind: item.kind, root: item.root }, true)}>
+              onClick={() => void update(item.request, true)}>
               <strong><bdi>{item.name}</bdi></strong>
-              <span><bdi>{item.label}</bdi></span>
+              <span><bdi>{item.label}</bdi> · {item.action}</span>
               <span className="path"><bdi>{item.root}</bdi></span>
             </button>
           </li>)}
