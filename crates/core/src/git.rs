@@ -349,7 +349,7 @@ fn recent_commits(root: &Path, head: &str) -> Option<Vec<CommitSummary>> {
             "--abbrev=12",
             RECENT_COMMIT_LIMIT,
             "-z",
-            "--format=%h%x00%H%x00%cs%x00%s",
+            "--format=%h%x00%H%x00%cI%x00%s",
             head,
             "--",
         ],
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(linked_history.len(), 2);
         assert_eq!(linked_history[0].subject, "검토 준비");
         assert_eq!(linked_history[0].id.len(), 12);
-        assert_eq!(linked_history[0].committed_at.len(), 10);
+        assert!(linked_history[0].committed_at.contains('T'));
         assert_eq!(linked_history[1], root_history[0]);
         setup_git(&repo, &["switch", "--detach", "-q"]);
         let detached = Worktree::inspect(&repo).unwrap();

@@ -22,8 +22,9 @@ paths stay in memory and can be refreshed after restart. The list shows up to
 100 entries, while the overview shows the full count. Filter the shown entries
 by current or previous path. Staged diff previews the index against HEAD. Use Read file patch in Changed paths
 to inspect one staged file.
-Recent commits lists up to eight commits for the active worktree. Select a
-commit to preview its patch. Merge patches use the first parent. Patch previews
+The activity timeline combines up to eight Git commits with recent local worktree and
+draft events. Filter by source and select a commit to preview its patch. Local
+activity retains the latest 40 events per worktree without recording draft text. Merge patches use the first parent. Patch previews
 use at most the first 32 KiB of raw Git output and stay in memory.
 Settings let you follow
 the system language and appearance or choose a preference. The available

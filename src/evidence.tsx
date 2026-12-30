@@ -1,13 +1,15 @@
 import { useState } from "react";
 import type { Copy } from "./copy";
-import type { DiffPreview, Snapshot } from "./host";
+import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
+  activity: WorktreeActivity[];
+  locale: string;
   recentCommits: Snapshot["recent_commits"];
   stagedDiff: DiffPreview | null;
   stagedPathDiff: Snapshot["staged_path_diff"];
@@ -36,28 +38,97 @@ export function WorktreeEvidence({
         empty={text.stagedDiffEmpty} truncated={text.diffTruncated} />
     </details>
     <details className="recent-commits">
-      <summary>{text.recentCommits}</summary>
-      {activeChanges === null ? <p>{text.readCommits}</p>
-        : recentCommits === null ? <p>{text.commitsUnavailable}</p>
-        : recentCommits.length === 0 ? <p>{text.noCommits}</p>
-        : <ol role="list">
-          {recentCommits.map(commit => <li key={commit.id}>
-            <div className="commit-details">
-              <bdi>{commit.subject || text.emptySubject}</bdi>
-              <span><time dateTime={commit.committed_at}>{commit.committed_at}</time> · <code>{commit.id}</code></span>
-            </div>
-            <button type="button" aria-disabled={!canReadDiff} aria-pressed={commitDiff?.id === commit.id}
-              aria-label={`${text.readCommitDiff} ${commit.id}`} onClick={() => {
-                if (canReadDiff) readCommitDiff(commit.id);
-              }}>{text.readCommitDiff}</button>
-            {commitDiff?.id === commit.id && <div className="row-patch">
-              <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${commit.id}`}
-                unavailable={text.commitDiffUnavailable} empty={text.commitDiffEmpty} truncated={text.diffTruncated} />
-            </div>}
-          </li>)}
-        </ol>}
+      <summary>{text.activity}</summary>
+      <ActivityTimeline key={root} activity={activity} commits={recentCommits} gitLoaded={activeChanges !== null}
+        locale={locale} text={text} commitDiff={commitDiff} canReadDiff={canReadDiff} readCommitDiff={readCommitDiff} />
     </details>
   </section>;
+}
+
+type ActivitySource = keyof Copy["activitySources"];
+type Commit = NonNullable<Snapshot["recent_commits"]>[number];
+type TimelineEntry =
+  | { source: "workspace"; timestamp: number; key: string; event: WorktreeActivity }
+  | { source: "git"; timestamp: number; key: string; commit: Commit };
+
+function ActivityTimeline({ activity, commits, gitLoaded, locale, text, commitDiff, canReadDiff, readCommitDiff }: {
+  activity: WorktreeActivity[];
+  commits: Snapshot["recent_commits"];
+  gitLoaded: boolean;
+  locale: string;
+  text: Copy;
+  commitDiff: Snapshot["commit_diff"];
+  canReadDiff: boolean;
+  readCommitDiff: (id: string) => void;
+}) {
+  const [filter, setFilter] = useState<ActivitySource>("all");
+  const showGit = filter !== "workspace";
+  const showWorkspace = filter !== "git";
+  const entries: TimelineEntry[] = [];
+  if (showWorkspace) {
+    for (let index = activity.length - 1; index >= 0; index--) {
+      const event = activity[index];
+      entries.push({ source: "workspace", key: `workspace-${index}`, timestamp: event.at * 1000, event });
+    }
+  }
+  if (showGit) {
+    for (const commit of commits ?? []) {
+      entries.push({ source: "git", key: `git-${commit.id}`, timestamp: Date.parse(commit.committed_at), commit });
+    }
+  }
+  const day = new Intl.DateTimeFormat(locale, { dateStyle: "long" });
+  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
+  const groups = new Map<string, TimelineEntry[]>();
+  entries.sort((left, right) =>
+    (Number.isFinite(right.timestamp) ? right.timestamp : -Infinity) -
+    (Number.isFinite(left.timestamp) ? left.timestamp : -Infinity));
+  for (const entry of entries) {
+    const date = new Date(entry.timestamp);
+    const label = Number.isFinite(date.getTime()) ? day.format(date) : text.unknownActivityDate;
+    const group = groups.get(label);
+    if (group) group.push(entry);
+    else groups.set(label, [entry]);
+  }
+
+  return <>
+    <div className="activity-filters" role="group" aria-label={text.activityFilter}>
+      {(["all", "git", "workspace"] as const).map(source =>
+        <button type="button" key={source} aria-pressed={filter === source}
+          onClick={() => setFilter(source)}>{text.activitySources[source]}</button>)}
+    </div>
+    {showGit && (gitLoaded
+      ? commits === null ? <p>{text.commitsUnavailable}</p> : commits.length === 0 && <p>{text.noCommits}</p>
+      : <p>{text.readCommits}</p>)}
+    {filter === "workspace" && activity.length === 0 && <p>{text.noWorkspaceActivity}</p>}
+    {[...groups].map(([label, items]) => <section className="activity-day" key={label}>
+      <h3>{label}</h3>
+      <ol role="list">
+        {items.map(entry => {
+          const date = new Date(entry.timestamp);
+          const timestamp = Number.isFinite(date.getTime())
+            ? <time dateTime={date.toISOString()}>{time.format(date)}</time>
+            : null;
+          return <li key={entry.key} data-activity={entry.source}>
+            <div className="commit-details">
+              <bdi>{entry.source === "git" ? entry.commit.subject || text.emptySubject : text.activityKinds[entry.event.kind]}</bdi>
+              <span>{text.activitySources[entry.source]}{timestamp && <> · {timestamp}</>}
+                {entry.source === "git" && <> · <code>{entry.commit.id}</code></>}</span>
+            </div>
+            {entry.source === "git" && <>
+              <button type="button" aria-disabled={!canReadDiff} aria-pressed={commitDiff?.id === entry.commit.id}
+                aria-label={`${text.readCommitDiff} ${entry.commit.id}`} onClick={() => {
+                  if (canReadDiff) readCommitDiff(entry.commit.id);
+                }}>{text.readCommitDiff}</button>
+              {commitDiff?.id === entry.commit.id && <div className="row-patch">
+                <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${entry.commit.id}`}
+                  unavailable={text.commitDiffUnavailable} empty={text.commitDiffEmpty} truncated={text.diffTruncated} />
+              </div>}
+            </>}
+          </li>;
+        })}
+      </ol>
+    </section>)}
+  </>;
 }
 
 function DiffOutput({ preview, label, unavailable, empty, truncated }: {

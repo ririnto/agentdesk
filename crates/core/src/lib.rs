@@ -10,9 +10,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_DRAFT_CHARS: usize = 16_384;
 const MAX_DRAFT_NAME_CHARS: usize = 80;
+const MAX_ACTIVITY: usize = 40;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,11 +74,32 @@ pub struct Workspace {
     #[serde(default)]
     pub session_drafts: Vec<SessionDraft>,
     #[serde(default)]
+    pub activity: Vec<WorktreeActivity>,
+    #[serde(default)]
     pub selected_session_draft: Option<String>,
     #[serde(default)]
     pub linked_worktrees: Vec<LinkedWorktree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository_observation: Option<RepositoryObservation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct WorktreeActivity {
+    pub at: u64,
+    pub kind: ActivityKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    WorktreeOpened,
+    WorktreeReopened,
+    WorktreeClosed,
+    DraftSaved,
+    DraftCreated,
+    DraftDuplicated,
+    DraftRenamed,
+    DraftDeleted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -273,13 +296,14 @@ impl Desk {
                 let observation =
                     next.repository_observation(inspected.common_directory.as_deref());
                 if let Some(existing) = next.workspaces.iter_mut().find(|item| item.root == root) {
+                    existing.update_activity_repository(observation.as_ref(), existing.closed);
                     existing.closed = false;
                     existing.branch = inspected.branch;
                     existing.changed = inspected.changed;
                     existing.linked_worktrees = inspected.linked_worktrees;
                     existing.repository_observation = observation;
                 } else {
-                    next.workspaces.push(Workspace {
+                    let mut workspace = Workspace {
                         name: inspected.name().to_owned(),
                         root: inspected.root,
                         branch: inspected.branch,
@@ -287,10 +311,13 @@ impl Desk {
                         draft: String::new(),
                         closed: false,
                         session_drafts: Vec::new(),
+                        activity: Vec::new(),
                         selected_session_draft: None,
                         linked_worktrees: inspected.linked_worktrees,
                         repository_observation: observation,
-                    });
+                    };
+                    workspace.record_activity(ActivityKind::WorktreeOpened);
+                    next.workspaces.push(workspace);
                 }
                 evidence = Some((root.clone(), inspected.evidence));
                 next.active = Some(root);
@@ -300,7 +327,9 @@ impl Desk {
                 next.active = Some(root);
             }
             Request::Close { root } => {
-                next.workspace_mut(&root)?.closed = true;
+                let workspace = next.workspace_mut(&root)?;
+                workspace.closed = true;
+                workspace.record_activity(ActivityKind::WorktreeClosed);
                 if next.active.as_ref() == Some(&root) {
                     next.active = next
                         .workspaces
@@ -318,6 +347,7 @@ impl Desk {
                 let observation =
                     next.repository_observation(inspected.common_directory.as_deref());
                 let existing = next.workspace_mut(&root)?;
+                existing.update_activity_repository(observation.as_ref(), false);
                 existing.branch = inspected.branch;
                 existing.changed = inspected.changed;
                 existing.linked_worktrees = inspected.linked_worktrees;
@@ -325,7 +355,10 @@ impl Desk {
                 evidence = Some((root, inspected.evidence));
             }
             Request::SaveDraft { root, text } => {
-                next.workspace_mut(&root)?.set_current_draft(text)?;
+                let workspace = next.workspace_mut(&root)?;
+                if workspace.set_current_draft(text)? {
+                    workspace.record_activity(ActivityKind::DraftSaved);
+                }
             }
             Request::CreateSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -335,6 +368,7 @@ impl Desk {
                     text: String::new(),
                 });
                 workspace.selected_session_draft = Some(name);
+                workspace.record_activity(ActivityKind::DraftCreated);
             }
             Request::DuplicateSessionDraft { root, mut draft } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -343,6 +377,7 @@ impl Desk {
                 draft.name = name.clone();
                 workspace.session_drafts.push(draft);
                 workspace.selected_session_draft = Some(name);
+                workspace.record_activity(ActivityKind::DraftDuplicated);
             }
             Request::RenameSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -356,8 +391,11 @@ impl Desk {
                     .iter_mut()
                     .find(|draft| draft.name == selected)
                     .ok_or(Error::UnknownSessionDraft)?;
-                draft.name = name.clone();
-                workspace.selected_session_draft = Some(name);
+                if draft.name != name {
+                    draft.name = name.clone();
+                    workspace.selected_session_draft = Some(name);
+                    workspace.record_activity(ActivityKind::DraftRenamed);
+                }
             }
             Request::DeleteSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -371,6 +409,7 @@ impl Desk {
                     .ok_or(Error::UnknownSessionDraft)?;
                 workspace.session_drafts.remove(index);
                 workspace.selected_session_draft = None;
+                workspace.record_activity(ActivityKind::DraftDeleted);
             }
             Request::SelectSessionDraft { root, name } => {
                 let workspace = next.workspace_mut(&root)?;
@@ -449,21 +488,49 @@ impl Desk {
 }
 
 impl Workspace {
-    fn set_current_draft(&mut self, text: String) -> Result<(), Error> {
+    fn update_activity_repository(
+        &mut self,
+        observed: Option<&RepositoryObservation>,
+        reopened: bool,
+    ) {
+        if let Some((previous, current)) = self.repository_observation.as_ref().zip(observed)
+            && previous.common_directory != current.common_directory
+        {
+            self.activity.clear();
+            self.record_activity(ActivityKind::WorktreeOpened);
+        } else if reopened {
+            self.record_activity(ActivityKind::WorktreeReopened);
+        }
+    }
+
+    fn record_activity(&mut self, kind: ActivityKind) {
+        if let Ok(at) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            self.activity.push(WorktreeActivity {
+                at: at.as_secs(),
+                kind,
+            });
+            let excess = self.activity.len().saturating_sub(MAX_ACTIVITY);
+            self.activity.drain(..excess);
+        }
+    }
+
+    fn set_current_draft(&mut self, text: String) -> Result<bool, Error> {
         if text.chars().take(MAX_DRAFT_CHARS + 1).count() > MAX_DRAFT_CHARS {
             return Err(Error::DraftTooLong);
         }
-        if let Some(name) = &self.selected_session_draft {
-            let draft = self
+        let current = if let Some(name) = &self.selected_session_draft {
+            &mut self
                 .session_drafts
                 .iter_mut()
                 .find(|draft| &draft.name == name)
-                .ok_or(Error::UnknownSessionDraft)?;
-            draft.text = text;
+                .ok_or(Error::UnknownSessionDraft)?
+                .text
         } else {
-            self.draft = text;
-        }
-        Ok(())
+            &mut self.draft
+        };
+        let changed = *current != text;
+        *current = text;
+        Ok(changed)
     }
 
     fn validated_draft_name(&self, name: &str, replacing: Option<&str>) -> Result<String, Error> {
@@ -533,6 +600,95 @@ mod tests {
             .unwrap();
         assert!(status.success());
         path
+    }
+
+    #[test]
+    fn retains_recent_activity_for_the_correct_worktree_after_restart() {
+        let fixture = tempfile::tempdir().unwrap();
+        let state = fixture.path().join("state");
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let atlas = worktree(fixture.path(), "atlas");
+        let orbit = worktree(fixture.path(), "orbit");
+        let atlas = desk
+            .dispatch(Request::Open {
+                path: atlas.to_str().unwrap().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        let orbit = desk
+            .dispatch(Request::Open {
+                path: orbit.to_str().unwrap().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        let request = Request::SaveDraft {
+            root: atlas.clone(),
+            text: String::new(),
+        };
+        let unchanged = desk.dispatch(request).unwrap();
+        assert_eq!(
+            unchanged
+                .workspaces
+                .iter()
+                .find(|item| item.root == atlas)
+                .unwrap()
+                .activity
+                .len(),
+            1
+        );
+        for i in 0..MAX_ACTIVITY {
+            let request = Request::SaveDraft {
+                root: atlas.clone(),
+                text: format!("Draft content {i}"),
+            };
+            desk.dispatch(request).unwrap();
+        }
+        desk.dispatch(Request::SaveDraft {
+            root: atlas.clone(),
+            text: format!("Draft content {}", MAX_ACTIVITY - 1),
+        })
+        .unwrap();
+        desk.dispatch(Request::Close {
+            root: atlas.clone(),
+        })
+        .unwrap();
+        drop(desk);
+
+        let mut restored = Desk::load(&state, "en").unwrap();
+        let snapshot = restored
+            .dispatch(Request::Reopen {
+                root: atlas.clone(),
+            })
+            .unwrap();
+        let history = &snapshot
+            .workspaces
+            .iter()
+            .find(|item| item.root == atlas)
+            .unwrap()
+            .activity;
+        assert_eq!(history.len(), MAX_ACTIVITY);
+        assert!(
+            history[..MAX_ACTIVITY - 2]
+                .iter()
+                .all(|event| event.kind == ActivityKind::DraftSaved)
+        );
+        assert_eq!(history[MAX_ACTIVITY - 2].kind, ActivityKind::WorktreeClosed);
+        assert_eq!(
+            history[MAX_ACTIVITY - 1].kind,
+            ActivityKind::WorktreeReopened
+        );
+        let events = serde_json::to_string(history).unwrap();
+        assert!(!events.contains("Draft content"));
+        let other = &snapshot
+            .workspaces
+            .iter()
+            .find(|item| item.root == orbit)
+            .unwrap()
+            .activity;
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].kind, ActivityKind::WorktreeOpened);
     }
 
     #[test]
