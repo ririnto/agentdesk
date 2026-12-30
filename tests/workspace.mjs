@@ -89,6 +89,11 @@ async function newPage(host, viewport, withoutWebGL = false) {
   return page;
 }
 
+async function selectInventory(page, button, file) {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.press("Enter")]);
+  await chooser.setFiles(file);
+}
+
 let host = startHost("fr-FR");
 try {
   const page = await newPage(host, { width: 1280, height: 800 });
@@ -111,6 +116,68 @@ try {
   assert.ok(await checkLaunchers.evaluate(button => button === document.activeElement));
   await page.locator(".settings").screenshot({ path: join(evidence, "launcher-discovery-en.png") });
   await settings.click();
+  const inventoryFile = join(fixture, "codex-inventory.json");
+  const missingFile = join(fixture, "invalid-inventory.json");
+  const duplicateFile = join(fixture, "duplicate-inventory.json");
+  const oversizedFile = join(fixture, "large-inventory.json");
+  const invalidEncoding = join(fixture, "invalid-encoding.json");
+  const pluginEntry = (name, installed, enabled, source) => ({
+    pluginId: `${name}@fixture-market`, name, marketplaceName: "fixture-market",
+    version: "1.2.3", installed, enabled, source, installPolicy: "AVAILABLE", authPolicy: "ON_USE",
+  });
+  const localPlugin = pluginEntry("review", true, false, { source: "local", path: launchers + "/codex" });
+  const remotePlugin = pluginEntry("notes", true, true, { source: "git", url: "https://user:fixture-secret@example.test/plugin?token=fixture-secret" });
+  const availablePlugins = Array.from({ length: 21 }, (_, index) =>
+    pluginEntry(`catalog-${index}`, false, false, { source: "remote", id: "fixture-private-id" }));
+  await writeFile(inventoryFile, JSON.stringify({ installed: [localPlugin, remotePlugin], available: availablePlugins }));
+  await writeFile(missingFile, "{");
+  await writeFile(duplicateFile, JSON.stringify({ installed: [localPlugin, localPlugin], available: [] }));
+  await writeFile(oversizedFile, " ".repeat(1024 * 1024 + 1));
+  await writeFile(invalidEncoding, Buffer.from([0xff]));
+  await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
+  const plugins = page.getByRole("region", { name: "Codex plugin inventory" });
+  const chooseInventory = plugins.getByRole("button", { name: "Choose Codex inventory JSON" });
+  await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
+  await selectInventory(page, chooseInventory, inventoryFile);
+  await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
+  await plugins.getByText("Source time unknown", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Choose Codex inventory JSON");
+  assert.equal(await plugins.getByRole("listitem").count(), 20);
+  const reviewPlugin = plugins.getByRole("listitem").filter({ has: page.getByText("review", { exact: true }) });
+  await reviewPlugin.getByText("Reported installed", { exact: true }).waitFor();
+  await reviewPlugin.getByText("Reported disabled", { exact: true }).waitFor();
+  await reviewPlugin.getByText("Local", { exact: true }).waitFor();
+  const notesPlugin = plugins.getByRole("listitem").filter({ has: page.getByText("notes", { exact: true }) });
+  await notesPlugin.getByText("Reported enabled", { exact: true }).waitFor();
+  await notesPlugin.getByText("Git", { exact: true }).waitFor();
+  assert.ok(!(await plugins.textContent()).includes("fixture-secret"));
+  assert.ok(!(await plugins.textContent()).includes("fixture-private-id"));
+  assert.ok(!(await plugins.textContent()).includes(launchers));
+  for (const launcher of launcherFiles) await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
+  await plugins.getByRole("button", { name: "Next plugins" }).press("Enter");
+  await plugins.getByText("21–23 of 23 plugins", { exact: true }).waitFor();
+  assert.equal(await plugins.getByRole("listitem").count(), 3);
+  await plugins.getByRole("button", { name: "Reported installed · 2" }).press("Enter");
+  assert.equal(await plugins.getByRole("listitem").count(), 2);
+  await plugins.screenshot({ path: join(evidence, "plugin-inventory-en.png") });
+  const pluginSearch = plugins.getByRole("searchbox", { name: "Search plugins" });
+  await pluginSearch.fill("missing");
+  await plugins.getByText("No shown plugins match.", { exact: true }).waitFor();
+  await selectInventory(page, chooseInventory, duplicateFile);
+  await plugins.getByRole("alert").filter({ hasText: "Inventory contains duplicate plugin IDs." }).waitFor();
+  assert.equal(await plugins.getByRole("listitem").count(), 0);
+  await selectInventory(page, chooseInventory, missingFile);
+  await plugins.getByRole("alert").filter({ hasText: "This file is not a supported Codex inventory export." }).waitFor();
+  await selectInventory(page, chooseInventory, inventoryFile);
+  await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
+  await selectInventory(page, chooseInventory, oversizedFile);
+  await plugins.getByRole("alert").filter({ hasText: "Inventory exceeds the 1 MiB file limit." }).waitFor();
+  assert.equal(await plugins.getByRole("listitem").count(), 0);
+  await selectInventory(page, chooseInventory, invalidEncoding);
+  await plugins.getByRole("alert").filter({ hasText: "Could not read this file as UTF-8 text." }).waitFor();
+  await plugins.getByRole("button", { name: "Clear imported inventory" }).press("Enter");
+  await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   const input = page.getByLabel("Git worktree folder");
   const open = page.getByRole("button", { name: "Open worktree" });
   await input.fill(atlas);
@@ -936,7 +1003,70 @@ try {
   await englishCatalog.getByText("Scan the active worktree to find project skills.", { exact: true }).waitFor();
   const profileAfterSkills = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!profileAfterSkills.includes("Updated metadata") && !profileAfterSkills.includes("New instructions."));
-  console.log("Pass: scoped project skills, contextual topology inspection, last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  await afterDuplicate.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
+  await afterDuplicate.getByLabel("Request draft").fill("Keep draft while inspecting imported catalog.");
+  await afterDuplicate.getByText("Settings", { exact: true }).click();
+  await afterDuplicate.getByLabel("Language").selectOption("korean");
+  await afterDuplicate.getByLabel("화면 모드").selectOption("dark");
+  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await afterDuplicate.setViewportSize({ width: 360, height: 640 });
+  await afterDuplicate.getByRole("button", { name: "플러그인", exact: true }).press("Enter");
+  const compactPlugins = afterDuplicate.getByRole("region", { name: "Codex 플러그인 목록" });
+  const compactChoose = compactPlugins.getByRole("button", { name: "Codex 목록 JSON 선택" });
+  await selectInventory(afterDuplicate, compactChoose, inventoryFile);
+  await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).waitFor();
+  await afterDuplicate.waitForFunction(() => document.activeElement?.textContent?.trim() === "Codex 목록 JSON 선택");
+  assert.equal(await compactPlugins.locator('input[type="file"]:visible').count(), 0);
+  await compactPlugins.getByRole("button", { name: "설치됨으로 기록 · 2" }).press("Enter");
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 2);
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPlugins.screenshot({ path: join(evidence, "plugin-inventory-ko.png") });
+  const delayedInventory = join(fixture, "delayed-inventory.json");
+  await writeFile(delayedInventory, JSON.stringify({ installed: [localPlugin], available: [] }));
+  await afterDuplicate.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== "delayed-inventory.json") return original.call(this);
+      return new Promise((_, reject) => {
+        window.rejectDelayedInventory = () => {
+          File.prototype.arrayBuffer = original;
+          reject(new Error("Synthetic file read failure"));
+        };
+      });
+    };
+  });
+  await selectInventory(afterDuplicate, compactChoose, delayedInventory);
+  await afterDuplicate.waitForFunction(() => typeof window.rejectDelayedInventory === "function");
+  await compactPlugins.getByText("선택한 파일을 읽는 중…", { exact: true }).waitFor();
+  const workspaceButton = afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true });
+  const pluginRail = afterDuplicate.getByRole("navigation", { name: "워크트리" });
+  const selectedWorktree = pluginRail.getByRole("button", { name: "atlas-page-7 page-7" });
+  const otherWorktree = pluginRail.getByRole("button", { name: "repo-extra-6 main" });
+  assert.ok(await workspaceButton.isDisabled());
+  assert.ok(await otherWorktree.isDisabled());
+  await workspaceButton.evaluate(button => button.click());
+  await otherWorktree.evaluate(button => button.click());
+  assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
+  await afterDuplicate.keyboard.press("Control+k");
+  assert.equal(await afterDuplicate.locator(".switch-dialog").evaluate(dialog => dialog.open), false);
+  await afterDuplicate.getByText("설정", { exact: true }).click();
+  assert.ok(await afterDuplicate.getByLabel("언어").isDisabled());
+  assert.ok(await afterDuplicate.getByLabel("화면 모드").isDisabled());
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
+  await afterDuplicate.evaluate(() => window.rejectDelayedInventory());
+  await compactPlugins.getByRole("alert").filter({ hasText: "이 파일을 UTF-8 텍스트로 읽을 수 없습니다." }).waitFor();
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
+  assert.equal(await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).count(), 0);
+  assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
+  assert.equal(await afterDuplicate.getByLabel("언어").inputValue(), "korean");
+  assert.equal(await afterDuplicate.getByLabel("화면 모드").inputValue(), "dark");
+  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await workspaceButton.press("Enter");
+  assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
+  const profileAfterPlugins = await readFile(join(state, "workspace-v1.json"), "utf8");
+  assert.ok(!profileAfterPlugins.includes("fixture-market") && !profileAfterPlugins.includes("fixture-secret"));
+  for (const launcher of launcherFiles) await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
+  console.log("Pass: explicit offline plugin inventory, scoped project skills, contextual topology inspection, last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

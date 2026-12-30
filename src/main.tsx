@@ -7,9 +7,10 @@ import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
-import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
+import { send, type Appearance, type Language, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const SkillCatalog = lazy(() => import("./skill-catalog"));
+const PluginCatalog = lazy(() => import("./plugin-catalog"));
 
 function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
   active: Workspace;
@@ -65,9 +66,18 @@ function savedDraft(workspace: Workspace | undefined): string {
   return workspace.session_drafts.find(item => item.name === workspace.selected_session_draft)?.text ?? workspace.draft;
 }
 
+async function readPluginFile(file: File): Promise<PluginImportInput> {
+  if (file.size > 1024 * 1024) return { state: "too_large" };
+  try {
+    return { state: "ready", document: new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()) };
+  } catch {
+    return { state: "read_failed" };
+  }
+}
+
 function App() {
   const [view, setView] = useState<Snapshot>();
-  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills">("workspace");
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins">("workspace");
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -75,7 +85,8 @@ function App() {
   const [draftName, setDraftName] = useState("");
   const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"workspace" | "plugin_import" | null>(null);
+  const busy = pending !== null;
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
   const restoreWorkspaceFocus = useRef(false);
@@ -157,12 +168,15 @@ function App() {
     (selected ?? folderInput.current)?.focus();
   }, [busy, view?.active]);
 
-  async function update(request: Request, focusOpened = false) {
+  async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setBusy(true);
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : "workspace");
     setError(undefined);
     try {
+      const request: Request = operation.kind === "read_plugin_file"
+        ? { kind: "import_plugin_inventory", input: await readPluginFile(operation.file) }
+        : operation;
       const duplicatingDraft = request.kind === "duplicate_session_draft";
       const namingDraft = duplicatingDraft || request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
@@ -191,7 +205,7 @@ function App() {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -326,21 +340,28 @@ function App() {
         </details>}
       </aside>
       <main className="workspace">
-        {active && view ? <>
-          <div className="workspace-title">
-            <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
-            <div className="actions">
-              <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
-              <button type="button" disabled={busy || composing}
-                onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
-            </div>
+        {active && workspaceView !== "plugins" && <div className="workspace-title">
+          <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+            <button type="button" disabled={busy || composing}
+              onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
           </div>
-          <nav className="workspace-views actions" aria-label={text.workspaceViews}>
-            <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
-              onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
-            <button type="button" aria-pressed={workspaceView === "skills"} disabled={busy || composing}
-              onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
-          </nav>
+        </div>}
+        <nav className="workspace-views actions" aria-label={text.workspaceViews}>
+          <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
+            onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+          <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
+            onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
+          <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
+            onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
+        </nav>
+        {view && workspaceView === "plugins" ? <Suspense fallback={null}>
+          <PluginCatalog inventory={view.plugins} text={text} language={language}
+            unavailable={busy || composing} reading={pending === "plugin_import"}
+            importFile={file => void update({ kind: "read_plugin_file", file })}
+            clear={() => void update({ kind: "clear_plugin_inventory" })} />
+        </Suspense> : active && view ? <>
           {workspaceView === "skills" ? <Suspense fallback={null}>
             <SkillCatalog key={active.root} inventory={view.skills} text={text}
               unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}

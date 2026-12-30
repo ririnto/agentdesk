@@ -1,5 +1,6 @@
 mod git;
 mod launchers;
+mod plugins;
 mod skills;
 
 pub use git::{
@@ -7,6 +8,10 @@ pub use git::{
 };
 use git::{InspectError, Worktree, WorktreeEvidence};
 pub use launchers::{Discovery, Launcher, LauncherEvidence};
+pub use plugins::{
+    AuthPolicy, ImportProblem, InstallPolicy, PluginEntry, PluginImportInput, PluginInventory,
+    SourceKind,
+};
 use serde::{Deserialize, Serialize};
 pub use skills::{
     SkillBody, SkillEntry, SkillEvidence, SkillInventory, SkillMetadata, SkillPreview,
@@ -49,6 +54,8 @@ pub struct Preferences {
 pub enum Request {
     Snapshot,
     CheckLaunchers,
+    ImportPluginInventory { input: PluginImportInput },
+    ClearPluginInventory,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -111,6 +118,7 @@ struct SavedState {
 pub struct Snapshot {
     pub launchers: Vec<LauncherEvidence>,
     pub skills: Option<SkillInventory>,
+    pub plugins: Option<PluginInventory>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -174,6 +182,7 @@ impl From<InspectError> for Error {
 pub struct Desk {
     launchers: Vec<LauncherEvidence>,
     skills: Option<skills::ScannedSkills>,
+    plugins: Option<PluginInventory>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -198,6 +207,7 @@ impl Desk {
         Ok(Self {
             launchers: launchers::unchecked(),
             skills: None,
+            plugins: None,
             path,
             system_language,
             state,
@@ -214,6 +224,14 @@ impl Desk {
         }
         if matches!(request, Request::CheckLaunchers) {
             self.launchers = launchers::discover(std::env::var_os("PATH").as_deref());
+            return Ok(self.snapshot());
+        }
+        if let Request::ImportPluginInventory { input } = &request {
+            self.plugins = Some(plugins::import_input(input));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearPluginInventory) {
+            self.plugins = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -295,6 +313,8 @@ impl Desk {
         match request {
             Request::Snapshot
             | Request::CheckLaunchers
+            | Request::ImportPluginInventory { .. }
+            | Request::ClearPluginInventory
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -461,6 +481,7 @@ impl Desk {
                 .skills
                 .as_ref()
                 .map(|scanned| scanned.inventory.clone()),
+            plugins: self.plugins.clone(),
             workspaces: self
                 .state
                 .workspaces
@@ -594,6 +615,62 @@ mod tests {
         assert_eq!(snapshot.workspaces[0].draft, "Keep this draft.");
         assert!(snapshot.workspaces[0].linked_worktrees.is_empty());
         assert!(snapshot.workspaces[0].repository_observation.is_none());
+    }
+
+    #[test]
+    fn imports_and_clears_unverified_plugin_inventory_without_persisting_it() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let document = r#"{"installed":[{"pluginId":"fixture@market","name":"fixture","marketplaceName":"market","version":null,"installed":true,"enabled":false,"source":{"source":"local","path":"/private/not-read"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"}],"available":[]}"#;
+        let imported = desk
+            .dispatch(Request::ImportPluginInventory {
+                input: PluginImportInput::Ready {
+                    document: document.into(),
+                },
+            })
+            .unwrap();
+        assert!(
+            matches!(imported.plugins, Some(PluginInventory::Ready { entries, .. }) if entries.len() == 1 && entries[0].name == "fixture")
+        );
+        assert!(!state.join("workspace-v1.json").exists());
+        assert!(
+            Desk::load(&state, "en")
+                .unwrap()
+                .dispatch(Request::Snapshot)
+                .unwrap()
+                .plugins
+                .is_none()
+        );
+        for (input, problem) in [
+            (
+                PluginImportInput::Ready {
+                    document: "{".into(),
+                },
+                ImportProblem::Invalid,
+            ),
+            (PluginImportInput::TooLarge, ImportProblem::TooLarge),
+            (PluginImportInput::ReadFailed, ImportProblem::ReadFailed),
+        ] {
+            let ready = desk
+                .dispatch(Request::ImportPluginInventory {
+                    input: PluginImportInput::Ready {
+                        document: document.into(),
+                    },
+                })
+                .unwrap();
+            assert!(matches!(ready.plugins, Some(PluginInventory::Ready { .. })));
+            let replaced = desk
+                .dispatch(Request::ImportPluginInventory { input })
+                .unwrap();
+            assert_eq!(replaced.plugins, Some(PluginInventory::Invalid { problem }));
+        }
+        assert!(
+            desk.dispatch(Request::ClearPluginInventory)
+                .unwrap()
+                .plugins
+                .is_none()
+        );
     }
 
     #[test]

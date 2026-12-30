@@ -47,6 +47,17 @@ The inventory and preview stay in memory and clear on worktree switch.
 Declared compatibility is not proof of compatibility with a running agent.
 See the [Agent Skills specification].
 
+## Imported plugin inventory
+
+Open **Plugins** to inspect an existing [Codex plugin list JSON export].
+AgentDesk reads only the selected file and does not invoke Codex.
+Reported installation, enablement, source, version, and policies are not live
+runtime or authorization evidence.
+Raw source paths and URLs are not displayed.
+The source timestamp is unknown; the import time records when you opened it.
+Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
+Native provider transport, marketplace operations, and MCP are separate work.
+
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.
 
@@ -107,3 +118,4 @@ The frontend requires no Wasm.
 [Freehand]: https://github.com/microsoft/FreeHand
 [Agent Skills specification]: https://agentskills.io/specification
 [Tauri guide]: https://v2.tauri.app/start/prerequisites/
+[Codex plugin list JSON export]: https://github.com/openai/codex/blob/main/codex-rs/cli/src/plugin_cmd.rs
