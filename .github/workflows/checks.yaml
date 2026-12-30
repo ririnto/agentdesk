@@ -29,6 +29,22 @@ jobs:
       - run: cargo clippy --locked -p agentdesk-core --all-targets -- -D warnings
       - run: cargo test --locked -p agentdesk-core
 
+  formal:
+    name: Formal model and proof
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: pnpm --filter @agentdesk/formal-verification install --frozen-lockfile
+      - run: pnpm --filter @agentdesk/formal-verification check:models
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-24.04
@@ -41,7 +57,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build
 
   browser:
@@ -56,7 +72,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: cargo build --locked -p agentdesk-core --example fixture_host
       - name: Run the synthetic worktree smoke test
@@ -95,5 +111,5 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-remove libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build:desktop --debug --no-bundle -- --locked
