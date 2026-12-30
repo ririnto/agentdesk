@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { Workspace } from "./host";
 import type { Connection } from "./topology";
@@ -6,38 +6,123 @@ import type { Connection } from "./topology";
 const Topology = lazy(() => import("./topology"));
 const MAX_VISIBLE = 8;
 
-function linked(left: Workspace, right: Workspace) {
-  const leftObserved = left.repository_observation;
-  const rightObserved = right.repository_observation;
-  const leftListsRight = left.linked_worktrees.some(item => item.root === right.root);
-  const rightListsLeft = right.linked_worktrees.some(item => item.root === left.root);
-  if (!leftObserved || !rightObserved) return leftListsRight && rightListsLeft;
-  if (leftObserved.common_directory !== rightObserved.common_directory) return false;
+type Scope = { kind: "all" | "current" | "repositories" } | { kind: "repository"; root: string };
 
-  // The newer Git listing takes precedence over an older cached relationship.
-  if (leftObserved.sequence > rightObserved.sequence) return leftListsRight;
-  if (rightObserved.sequence > leftObserved.sequence) return rightListsLeft;
-  return leftListsRight && rightListsLeft;
+function observedLinks(workspaces: Workspace[]) {
+  const listings = new Map(workspaces.map(item => [
+    item.root, new Set(item.linked_worktrees.map(link => link.root)),
+  ]));
+  return (left: Workspace, right: Workspace) => {
+    const leftObserved = left.repository_observation;
+    const rightObserved = right.repository_observation;
+    const leftListsRight = listings.get(left.root)?.has(right.root);
+    const rightListsLeft = listings.get(right.root)?.has(left.root);
+    if (!leftObserved || !rightObserved) return leftListsRight === true && rightListsLeft === true;
+    if (leftObserved.common_directory !== rightObserved.common_directory) return false;
+
+    // The newer Git listing takes precedence over an older cached relationship.
+    if (leftObserved.sequence > rightObserved.sequence) return leftListsRight === true;
+    if (rightObserved.sequence > leftObserved.sequence) return rightListsLeft === true;
+    return leftListsRight === true && rightListsLeft === true;
+  };
 }
 
-export function WorktreeTopology({ active, workspaces, choose, unavailable, text }: {
+export function WorktreeTopology({ active, workspaces, choose, unavailable, text, selectionRevision }: {
   active: Workspace;
   workspaces: Workspace[];
   choose: (root: string) => void;
   unavailable: boolean;
   text: Copy;
+  selectionRevision: number;
 }) {
-  const [repositoryOnly, setRepositoryOnly] = useState(false);
-  const { nodes, connections, hidden } = useMemo(() => {
-    const related = workspaces.filter(item => item.root === active.root || linked(item, active));
-    const candidates = repositoryOnly ? related : workspaces;
-    const visible = candidates.length > MAX_VISIBLE
-      ? [
-        active,
-        ...related.filter(item => item.root !== active.root),
-        ...candidates.filter(item => !related.includes(item)),
-      ].slice(0, MAX_VISIBLE)
-      : candidates;
+  const [scope, setScope] = useState<Scope>({ kind: "all" });
+  const [navigation, setNavigation] = useState<{ root: string; page: number }>();
+  const [inspection, setInspection] = useState<string>();
+  const inspected = workspaces.find(item => item.root === inspection);
+  const overviewControl = useRef<HTMLButtonElement>(null);
+  const focusOverviewControl = useRef(false);
+  const linked = useMemo(() => observedLinks(workspaces), [workspaces]);
+  const repositories = useMemo(() => {
+    const groups: Workspace[][] = [];
+    for (const item of workspaces) {
+      // Do not join groups through one stale relationship that contradicts another.
+      const group = groups.find(members => members.every(member => linked(member, item)));
+      if (group) group.push(item);
+      else groups.push([item]);
+    }
+    return groups;
+  }, [workspaces, linked]);
+  const overview = scope.kind === "repositories";
+  const repository = scope.kind === "repository"
+    ? repositories.find(group => group.some(member => member.root === scope.root))
+    : undefined;
+
+  useEffect(() => {
+    setNavigation(undefined);
+    // A drill-down does not select an editor. An explicit editor selection outside it clears that scope.
+    setScope(current => {
+      if (current.kind !== "repository") return current;
+      const group = repositories.find(members => members.some(member => member.root === current.root));
+      return group?.some(member => member.root === active.root) ? current : { kind: "all" };
+    });
+  }, [active.root, selectionRevision]);
+
+  useEffect(() => {
+    if (!inspected) setInspection(undefined);
+  }, [inspected]);
+
+  useEffect(() => {
+    if (focusOverviewControl.current) {
+      focusOverviewControl.current = false;
+      overviewControl.current?.focus();
+    }
+  }, [scope]);
+
+  function changeScope(next: Scope) {
+    setScope(next);
+    setNavigation(undefined);
+    setInspection(undefined);
+  }
+
+  function drill(root: string) {
+    focusOverviewControl.current = true;
+    changeScope({ kind: "repository", root });
+  }
+
+  const { nodes, connections, activeNode, page, total, first, last } = useMemo(() => {
+    const candidates = scope.kind === "current"
+      ? workspaces.filter(item => item.root === active.root || linked(item, active))
+      : repository ?? workspaces;
+    const repositoryActive = repositories.find(group => group.some(item => item.root === active.root));
+    const activeNode = overview ? repositoryActive?.[0].root ?? "" : active.root;
+    const total = overview ? repositories.length : candidates.length;
+    const activeIndex = overview
+      ? repositories.findIndex(group => group[0].root === activeNode)
+      : candidates.findIndex(item => item.root === active.root);
+    const currentPage = Math.floor(activeIndex / MAX_VISIBLE);
+    const page = Math.max(0, Math.min(
+      navigation?.root === active.root ? navigation.page : currentPage,
+      Math.ceil(total / MAX_VISIBLE) - 1,
+    ));
+    const first = page * MAX_VISIBLE;
+    const last = Math.min(total, first + MAX_VISIBLE);
+    if (overview) {
+      return {
+        nodes: repositories.slice(first, last).map(group => {
+          const clean = group.filter(item => item.changed === 0).length;
+          return {
+            id: group[0].root,
+            label: group[0].name,
+            detail: text.graphOpenWorktrees(group.length),
+            description: text.graphWorktreeObservation(clean, group.length - clean),
+            title: group[0].repository_observation?.common_directory ?? group[0].root,
+          };
+        }),
+        connections: [] as Connection[],
+        activeNode, page, total, first: first + 1, last,
+      };
+    }
+    const visible = candidates.slice(first, last);
     const groups: Workspace[][] = [];
     for (const item of visible) {
       const group = groups.find(members => members.some(member => linked(member, item)));
@@ -54,21 +139,73 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
         if (linked(item, other)) connections.push([from, from + index + 1]);
       });
     });
-    return { nodes, connections, hidden: candidates.length > visible.length };
-  }, [active, repositoryOnly, text.detached, workspaces]);
+    return { nodes, connections, activeNode, page, total, first: first + 1, last };
+  }, [active, scope.kind, repository, repositories, overview, navigation, text, workspaces, linked]);
 
   return <div className="topology-view">
     <div className="topology-toolbar">
-      <button type="button" aria-pressed={repositoryOnly}
-        onClick={() => setRepositoryOnly(value => !value)}>
-        {text.graphRepositoryOnly}
+      <button type="button" ref={overviewControl} aria-pressed={overview}
+        onClick={() => changeScope({ kind: overview ? "all" : "repositories" })}>
+        {text.graphRepositories}
       </button>
+      {!overview && <button type="button" aria-pressed={scope.kind === "current"}
+        onClick={() => changeScope({ kind: scope.kind === "current" ? "all" : "current" })}>
+        {text.graphRepositoryOnly}
+      </button>}
+      {!overview && <button type="button" aria-pressed={inspected !== undefined}
+        aria-disabled={unavailable || nodes.length === 0}
+        onClick={() => {
+          if (unavailable || nodes.length === 0) return;
+          setInspection(inspected ? undefined : nodes.find(node => node.id === active.root)?.id ?? nodes[0].id);
+        }}>{text.graphInspect}</button>}
+      {repository && <div className="topology-toolbar">
+        <span className="topology-note" role="status">{text.graphScopedRepository(repository[0].name)}</span>
+        <button type="button" onClick={() => {
+          focusOverviewControl.current = true;
+          changeScope({ kind: "all" });
+        }}>{text.graphClearScope}</button>
+      </div>}
       {connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
-    <Suspense fallback={null}>
-      <Topology nodes={nodes} connections={connections} active={active.root} choose={choose}
-        unavailable={unavailable} label={text.graphWorktrees} fallback={text.graphUnavailable} />
-    </Suspense>
-    {hidden && <p className="topology-note">{text.graphHidden}</p>}
+    {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
+    {!overview && inspected && <p className="topology-note">{text.graphInspectHelp}</p>}
+    <div className="topology-content">
+      <div className="topology-graph">
+        <Suspense fallback={null}>
+          <Topology nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
+            choose={overview ? drill : inspected ? setInspection : choose}
+            unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
+            fallback={text.graphUnavailable} drawConnections={!overview} />
+        </Suspense>
+        {total > MAX_VISIBLE && <div className="topology-toolbar">
+          <button type="button" aria-disabled={page === 0}
+            onClick={() => { if (page > 0) setNavigation({ root: active.root, page: page - 1 }); }}>
+            {overview ? text.graphPreviousRepositories : text.graphPrevious}
+          </button>
+          <span className="topology-note" role="status">
+            {overview ? text.graphRepositoryRange(first, last, total) : text.graphRange(first, last, total)}
+          </span>
+          <button type="button" aria-disabled={last >= total}
+            onClick={() => { if (last < total) setNavigation({ root: active.root, page: page + 1 }); }}>
+            {overview ? text.graphNextRepositories : text.graphNext}
+          </button>
+        </div>}
+      </div>
+      {!overview && inspected && <section className="topology-inspector" aria-label={text.graphInspector}>
+        <h3>{text.graphInspector}</h3>
+        <p className="topology-inspector-name" role="status"><bdi>{inspected.name}</bdi></p>
+        <p className="topology-note">{inspected.root === active.root ? text.graphCurrentEditor : text.graphPreviewOnly}</p>
+        <dl>
+          <div><dt>{text.branch}</dt><dd><bdi>{inspected.branch ?? text.detached}</bdi></dd></div>
+          <div><dt>{text.graphWorktreePath}</dt><dd><bdi>{inspected.root}</bdi></dd></div>
+          <div><dt>{text.graphGitStatus}</dt><dd>{text.observedWorktreeState(inspected.changed)}</dd></div>
+          <div><dt>{text.graphNamedDrafts}</dt><dd>{inspected.session_drafts.length}</dd></div>
+        </dl>
+        <button type="button" aria-disabled={unavailable || inspected.root === active.root}
+          onClick={() => { if (!unavailable && inspected.root !== active.root) choose(inspected.root); }}>
+          {text.graphSwitchEditor}
+        </button>
+      </section>}
+    </div>
   </div>;
 }

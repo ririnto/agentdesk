@@ -1,0 +1,839 @@
+use crate::plugins::{AuthPolicy, InstallPolicy, SourceKind, safe_identifier, safe_version};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    io::{self, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tungstenite::{
+    Error as WsError, HandshakeError, Message, WebSocket, client::client_with_config,
+    protocol::WebSocketConfig,
+};
+
+const REQUEST_BUDGET: Duration = Duration::from_secs(8);
+const CONNECT_BUDGET: Duration = Duration::from_secs(2);
+const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+const MAX_MESSAGES: usize = 32;
+const MAX_ENTRIES: usize = 512;
+const MAX_MARKETPLACES: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexCatalogStage {
+    Connection,
+    Initialize,
+    Catalog,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CodexCatalogProblem {
+    ConsentRequired,
+    InvalidPort,
+    ConnectionUnavailable,
+    AuthenticationRequired,
+    TimedOut,
+    InvalidProtocol,
+    UnsupportedMethod,
+    Rejected { code: i64 },
+    InteractiveRequest,
+    TooLarge,
+    Duplicate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodexCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub marketplace: String,
+    pub advertised_version: Option<String>,
+    pub local_version: Option<String>,
+    pub installed: bool,
+    pub enabled: bool,
+    pub source: SourceKind,
+    pub install_policy: InstallPolicy,
+    pub auth_policy: AuthPolicy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CodexCatalogEvidence<T = CodexCatalogEntry> {
+    Ready {
+        port: u16,
+        observed_at: Option<u64>,
+        entries: Vec<T>,
+        partial: bool,
+    },
+    Unavailable {
+        stage: CodexCatalogStage,
+        problem: CodexCatalogProblem,
+    },
+}
+
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or_else(|| io::ErrorKind::TimedOut.into())
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.flush()
+    }
+}
+
+fn io_problem(error: &io::Error) -> CodexCatalogProblem {
+    match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => CodexCatalogProblem::TimedOut,
+        _ => CodexCatalogProblem::ConnectionUnavailable,
+    }
+}
+
+fn ws_problem(error: WsError) -> CodexCatalogProblem {
+    match error {
+        WsError::Io(error) => io_problem(&error),
+        WsError::Capacity(_) => CodexCatalogProblem::TooLarge,
+        WsError::Http(response) if matches!(response.status().as_u16(), 401 | 403) => {
+            CodexCatalogProblem::AuthenticationRequired
+        }
+        WsError::ConnectionClosed | WsError::AlreadyClosed => {
+            CodexCatalogProblem::ConnectionUnavailable
+        }
+        _ => CodexCatalogProblem::InvalidProtocol,
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    #[serde(default, deserialize_with = "present_value")]
+    id: Option<Value>,
+    method: Option<String>,
+    result: Option<Value>,
+    error: Option<RpcError>,
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+struct RpcError {
+    code: i64,
+}
+
+fn response(
+    socket: &mut WebSocket<DeadlineStream>,
+    expected_id: u64,
+) -> Result<Value, CodexCatalogProblem> {
+    for _ in 0..MAX_MESSAGES {
+        match socket.read().map_err(ws_problem)? {
+            Message::Text(message) => {
+                let envelope: Envelope = serde_json::from_str(&message)
+                    .map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+                if envelope.method.is_some() {
+                    if envelope.id.is_some() {
+                        return Err(CodexCatalogProblem::InteractiveRequest);
+                    }
+                    if envelope.result.is_some() || envelope.error.is_some() {
+                        return Err(CodexCatalogProblem::InvalidProtocol);
+                    }
+                    continue;
+                }
+                if envelope.id.as_ref().and_then(Value::as_u64) != Some(expected_id) {
+                    return Err(CodexCatalogProblem::InvalidProtocol);
+                }
+                return match (envelope.result, envelope.error) {
+                    (Some(result), None) => Ok(result),
+                    (None, Some(error)) if error.code == -32601 => {
+                        Err(CodexCatalogProblem::UnsupportedMethod)
+                    }
+                    (None, Some(error)) => Err(CodexCatalogProblem::Rejected { code: error.code }),
+                    _ => Err(CodexCatalogProblem::InvalidProtocol),
+                };
+            }
+            Message::Ping(_) | Message::Pong(_) => {}
+            Message::Close(_) => return Err(CodexCatalogProblem::ConnectionUnavailable),
+            _ => return Err(CodexCatalogProblem::InvalidProtocol),
+        }
+    }
+    Err(CodexCatalogProblem::TooLarge)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Initialization {
+    user_agent: String,
+    platform_family: String,
+    platform_os: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogResponse {
+    marketplaces: Vec<Marketplace>,
+    #[serde(default)]
+    marketplace_load_errors: Vec<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Marketplace {
+    name: String,
+    plugins: Vec<ProviderPlugin>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderPlugin {
+    id: String,
+    name: String,
+    version: Option<String>,
+    local_version: Option<String>,
+    installed: bool,
+    enabled: bool,
+    source: ProviderSource,
+    install_policy: InstallPolicy,
+    auth_policy: AuthPolicy,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum ProviderSource {
+    Local { path: String },
+    Git { url: String, path: Option<String> },
+    Npm { package: String },
+    Remote,
+}
+
+impl ProviderSource {
+    fn kind(self) -> Result<SourceKind, CodexCatalogProblem> {
+        let valid = |value: &str| {
+            !value.trim().is_empty() && value.len() <= 8192 && !value.chars().any(char::is_control)
+        };
+        Ok(match self {
+            Self::Local { path } if valid(&path) => SourceKind::Local,
+            Self::Git { url, path } if valid(&url) && path.as_deref().is_none_or(valid) => {
+                if path.is_some() {
+                    SourceKind::GitSubdir
+                } else {
+                    SourceKind::Git
+                }
+            }
+            Self::Npm { package } if valid(&package) => SourceKind::Npm,
+            Self::Remote => SourceKind::Remote,
+            _ => return Err(CodexCatalogProblem::InvalidProtocol),
+        })
+    }
+}
+
+fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexCatalogProblem> {
+    let catalog: CatalogResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if catalog.marketplaces.len() > MAX_MARKETPLACES {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    let partial = !catalog.marketplace_load_errors.is_empty();
+    let mut entries = Vec::new();
+    let mut ids = HashSet::new();
+    for market in catalog.marketplaces {
+        if !safe_identifier(&market.name) {
+            return Err(CodexCatalogProblem::InvalidProtocol);
+        }
+        if entries.len().saturating_add(market.plugins.len()) > MAX_ENTRIES {
+            return Err(CodexCatalogProblem::TooLarge);
+        }
+        for plugin in market.plugins {
+            if !safe_identifier(&plugin.name)
+                || plugin.id != format!("{}@{}", plugin.name, market.name)
+                || plugin
+                    .version
+                    .as_deref()
+                    .is_some_and(|version| !safe_version(version))
+                || plugin
+                    .local_version
+                    .as_deref()
+                    .is_some_and(|version| !safe_version(version))
+            {
+                return Err(CodexCatalogProblem::InvalidProtocol);
+            }
+            if !ids.insert(plugin.id.clone()) {
+                return Err(CodexCatalogProblem::Duplicate);
+            }
+            entries.push(CodexCatalogEntry {
+                id: plugin.id,
+                name: plugin.name,
+                marketplace: market.name.clone(),
+                advertised_version: plugin.version,
+                local_version: plugin.local_version,
+                installed: plugin.installed,
+                enabled: plugin.enabled,
+                source: plugin.source.kind()?,
+                install_policy: plugin.install_policy,
+                auth_policy: plugin.auth_policy,
+            });
+        }
+    }
+    Ok((entries, partial))
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexSkillScope {
+    User,
+    Repo,
+    System,
+    Admin,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+pub struct CodexSkillEntry {
+    pub name: String,
+    pub scope: CodexSkillScope,
+    pub enabled: bool,
+    pub plugin_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SkillsResponse {
+    data: Vec<SkillsGroup>,
+}
+
+#[derive(Deserialize)]
+struct SkillsGroup {
+    skills: Vec<CodexSkillEntry>,
+    errors: Vec<serde::de::IgnoredAny>,
+}
+
+fn decode_skills(value: Value) -> Result<(Vec<CodexSkillEntry>, bool), CodexCatalogProblem> {
+    let response: SkillsResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if response.data.len() != 1 {
+        return Err(CodexCatalogProblem::InvalidProtocol);
+    }
+    let group = response
+        .data
+        .into_iter()
+        .next()
+        .ok_or(CodexCatalogProblem::InvalidProtocol)?;
+    if group.skills.len() > MAX_ENTRIES {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    for skill in &group.skills {
+        if !safe_identifier(&skill.name)
+            || skill.plugin_id.as_deref().is_some_and(|id| {
+                !id.split_once('@').is_some_and(|(name, marketplace)| {
+                    safe_identifier(name) && safe_identifier(marketplace)
+                })
+            })
+        {
+            return Err(CodexCatalogProblem::InvalidProtocol);
+        }
+    }
+    Ok((group.skills, !group.errors.is_empty()))
+}
+
+type CatalogEntries<T> = Result<(Vec<T>, bool), CodexCatalogProblem>;
+type CatalogRead<T> = Result<(Vec<T>, bool), (CodexCatalogStage, CodexCatalogProblem)>;
+
+fn read_provider<T>(
+    port: u16,
+    budget: Duration,
+    method: &str,
+    params: Value,
+    decode: impl FnOnce(Value) -> CatalogEntries<T>,
+) -> CatalogRead<T> {
+    let deadline = Instant::now() + budget;
+    let stream = TcpStream::connect_timeout(
+        &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        CONNECT_BUDGET.min(budget),
+    )
+    .map_err(|error| (CodexCatalogStage::Connection, io_problem(&error)))?;
+    let config = WebSocketConfig::default()
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024)
+        .max_write_buffer_size(64 * 1024)
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let (mut socket, _) = client_with_config(
+        format!("ws://127.0.0.1:{port}/"),
+        DeadlineStream { stream, deadline },
+        Some(config),
+    )
+    .map_err(|error| {
+        let problem = match error {
+            HandshakeError::Failure(error) => ws_problem(error),
+            HandshakeError::Interrupted(_) => CodexCatalogProblem::TimedOut,
+        };
+        (CodexCatalogStage::Connection, problem)
+    })?;
+    let result = (|| {
+        socket.send(Message::Text(json!({
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": "agentdesk", "title": "AgentDesk", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "experimentalApi": false }
+            }
+        }).to_string().into())).map_err(|error| (CodexCatalogStage::Initialize, ws_problem(error)))?;
+        let initialized: Initialization = serde_json::from_value(
+            response(&mut socket, 1).map_err(|problem| (CodexCatalogStage::Initialize, problem))?,
+        )
+        .map_err(|_| {
+            (
+                CodexCatalogStage::Initialize,
+                CodexCatalogProblem::InvalidProtocol,
+            )
+        })?;
+        if initialized.user_agent.trim().is_empty()
+            || initialized.platform_family.trim().is_empty()
+            || initialized.platform_os.trim().is_empty()
+        {
+            return Err((
+                CodexCatalogStage::Initialize,
+                CodexCatalogProblem::InvalidProtocol,
+            ));
+        }
+        socket
+            .send(Message::Text(
+                json!({"method": "initialized"}).to_string().into(),
+            ))
+            .map_err(|error| (CodexCatalogStage::Initialize, ws_problem(error)))?;
+        socket
+            .send(Message::Text(
+                json!({
+                    "id": 2,
+                    "method": method,
+                    "params": params
+                })
+                .to_string()
+                .into(),
+            ))
+            .map_err(|error| (CodexCatalogStage::Catalog, ws_problem(error)))?;
+        let value =
+            response(&mut socket, 2).map_err(|problem| (CodexCatalogStage::Catalog, problem))?;
+        decode(value).map_err(|problem| (CodexCatalogStage::Catalog, problem))
+    })();
+    let _ = socket.close(None);
+    result
+}
+
+fn read_catalog(port: u16, budget: Duration) -> CatalogRead<CodexCatalogEntry> {
+    read_provider(
+        port,
+        budget,
+        "plugin/list",
+        json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        decode_catalog,
+    )
+}
+
+pub(crate) fn observe(port: u16, consent: bool) -> CodexCatalogEvidence {
+    observe_read(port, consent, read_catalog)
+}
+
+pub(crate) fn observe_skills(port: u16, consent: bool) -> CodexCatalogEvidence<CodexSkillEntry> {
+    observe_read(port, consent, |port, budget| {
+        read_provider(
+            port,
+            budget,
+            "skills/list",
+            json!({"cwds":[],"forceReload":false}),
+            decode_skills,
+        )
+    })
+}
+
+fn observe_read<T>(
+    port: u16,
+    consent: bool,
+    read: impl FnOnce(u16, Duration) -> CatalogRead<T>,
+) -> CodexCatalogEvidence<T> {
+    if !consent {
+        return CodexCatalogEvidence::Unavailable {
+            stage: CodexCatalogStage::Connection,
+            problem: CodexCatalogProblem::ConsentRequired,
+        };
+    }
+    if port == 0 {
+        return CodexCatalogEvidence::Unavailable {
+            stage: CodexCatalogStage::Connection,
+            problem: CodexCatalogProblem::InvalidPort,
+        };
+    }
+    match read(port, REQUEST_BUDGET) {
+        Ok((entries, partial)) => CodexCatalogEvidence::Ready {
+            port,
+            observed_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .map(|duration| duration.as_secs()),
+            entries,
+            partial,
+        },
+        Err((stage, problem)) => CodexCatalogEvidence::Unavailable { stage, problem },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::TcpListener, thread};
+
+    fn server(
+        handler: impl FnOnce(WebSocket<TcpStream>) + Send + 'static,
+    ) -> (u16, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(CONNECT_BUDGET)).unwrap();
+            stream.set_write_timeout(Some(CONNECT_BUDGET)).unwrap();
+            handler(tungstenite::accept(stream).unwrap());
+        });
+        (port, worker)
+    }
+
+    fn read_request(socket: &mut WebSocket<TcpStream>) -> Value {
+        let Message::Text(message) = socket.read().unwrap() else {
+            panic!("expected text request");
+        };
+        serde_json::from_str(&message).unwrap()
+    }
+
+    fn send(socket: &mut WebSocket<TcpStream>, value: Value) {
+        socket
+            .send(Message::Text(value.to_string().into()))
+            .unwrap();
+    }
+
+    fn initialize(socket: &mut WebSocket<TcpStream>) {
+        initialize_for(
+            socket,
+            "plugin/list",
+            json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        );
+    }
+
+    fn initialize_for(socket: &mut WebSocket<TcpStream>, method: &str, params: Value) {
+        assert_eq!(
+            read_request(socket),
+            json!({
+                "id": 1, "method": "initialize",
+                "params": {
+                    "clientInfo": {"name":"agentdesk","title":"AgentDesk","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":false}
+                }
+            })
+        );
+        send(
+            socket,
+            json!({"method":"synthetic/notice","params":{"secret":"private-marker"}}),
+        );
+        send(
+            socket,
+            json!({"id":1,"result":{
+                "userAgent":"fixture","platformFamily":"unix","platformOs":"linux","codexHome":"/private-marker"
+            }}),
+        );
+        assert_eq!(read_request(socket), json!({"method":"initialized"}));
+        assert_eq!(
+            read_request(socket),
+            json!({"id":2,"method":method,"params":params})
+        );
+    }
+
+    fn entry() -> Value {
+        json!({
+            "id":"example@local","name":"example","version":"2.0.0","localVersion":"1.0.0",
+            "installed":true,"enabled":false,
+            "source":{"type":"git","url":"https://private-marker.invalid","path":"private-marker"},
+            "installPolicy":"AVAILABLE","authPolicy":"ON_USE"
+        })
+    }
+
+    #[test]
+    fn performs_only_fixed_reads_and_discards_private_metadata() {
+        let (port, worker) = server(|mut socket| {
+            initialize(&mut socket);
+            send(
+                &mut socket,
+                json!({"id":2,"result":{
+                    "marketplaces":[{"name":"local","path":"/private-marker","plugins":[entry()]}],
+                    "marketplaceLoadErrors":[{"message":"private-marker","path":"/private-marker"}]
+                }}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let observed = observe(port, true);
+        let CodexCatalogEvidence::Ready {
+            entries,
+            partial,
+            observed_at,
+            ..
+        } = &observed
+        else {
+            panic!("{observed:?}");
+        };
+        assert!(*partial && observed_at.is_some());
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.advertised_version.as_deref(), Some("2.0.0"));
+        assert_eq!(entry.local_version.as_deref(), Some("1.0.0"));
+        assert!(entry.installed && !entry.enabled);
+        assert_eq!(entry.source, SourceKind::GitSubdir);
+        assert!(
+            !serde_json::to_string(&observed)
+                .unwrap()
+                .contains("private-marker")
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn reads_default_scope_skills_without_disclosing_paths_or_descriptions() {
+        let (port, worker) = server(|mut socket| {
+            initialize_for(
+                &mut socket,
+                "skills/list",
+                json!({"cwds":[],"forceReload":false}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"data":[{"cwd":"/private-marker","skills":[
+                {"name":"review","description":"private-marker","path":"/private-marker","scope":"repo","enabled":false,"pluginId":"example@local"},
+                {"name":"format","description":"private-marker","path":"/private-marker","scope":"user","enabled":true,"pluginId":null}
+            ],"errors":[{"path":"/private-marker","message":"private-marker"}]}]}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let observed = observe_skills(port, true);
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = &observed
+        else {
+            panic!("{observed:?}");
+        };
+        assert!(*partial);
+        assert_eq!(
+            entries,
+            &vec![
+                CodexSkillEntry {
+                    name: "review".into(),
+                    scope: CodexSkillScope::Repo,
+                    enabled: false,
+                    plugin_id: Some("example@local".into())
+                },
+                CodexSkillEntry {
+                    name: "format".into(),
+                    scope: CodexSkillScope::User,
+                    enabled: true,
+                    plugin_id: None
+                }
+            ]
+        );
+        assert!(
+            !serde_json::to_string(&observed)
+                .unwrap()
+                .contains("private-marker")
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn skill_read_refuses_unknown_scope_and_multiple_working_directories() {
+        for data in [
+            json!([{"skills":[{"name":"review","scope":"unknown","enabled":true,"pluginId":null}],"errors":[]}]),
+            json!([{"skills":[],"errors":[]},{"skills":[],"errors":[]}]),
+        ] {
+            let (port, worker) = server(move |mut socket| {
+                initialize_for(
+                    &mut socket,
+                    "skills/list",
+                    json!({"cwds":[],"forceReload":false}),
+                );
+                send(&mut socket, json!({"id":2,"result":{"data":data}}));
+            });
+            assert_eq!(
+                observe_skills(port, true),
+                CodexCatalogEvidence::Unavailable {
+                    stage: CodexCatalogStage::Catalog,
+                    problem: CodexCatalogProblem::InvalidProtocol
+                }
+            );
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn declines_without_opening_connection() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            observe(listener.local_addr().unwrap().port(), false),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Connection,
+                problem: CodexCatalogProblem::ConsentRequired
+            }
+        );
+        assert_eq!(
+            observe_skills(listener.local_addr().unwrap().port(), false),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Connection,
+                problem: CodexCatalogProblem::ConsentRequired
+            }
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(
+            observe(0, true),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Connection,
+                problem: CodexCatalogProblem::InvalidPort
+            }
+        );
+    }
+
+    #[test]
+    fn declines_interactive_requests_without_reply() {
+        let (port, worker) = server(|mut socket| {
+            initialize(&mut socket);
+            send(
+                &mut socket,
+                json!({"id":99,"method":"account/login","params":{"secret":"private-marker"}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        assert_eq!(
+            observe(port, true),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Catalog,
+                problem: CodexCatalogProblem::InteractiveRequest
+            }
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn refuses_http_authentication_and_redirects() {
+        for (status, expected) in [
+            (401, CodexCatalogProblem::AuthenticationRequired),
+            (403, CodexCatalogProblem::AuthenticationRequired),
+            (302, CodexCatalogProblem::InvalidProtocol),
+        ] {
+            let redirected = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            redirected.set_nonblocking(true).unwrap();
+            let address = redirected.local_addr().unwrap();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let worker = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(CONNECT_BUDGET)).unwrap();
+                stream.set_write_timeout(Some(CONNECT_BUDGET)).unwrap();
+                let accepted = tungstenite::accept_hdr(
+                    stream,
+                    |_: &tungstenite::handshake::server::Request,
+                     _: tungstenite::handshake::server::Response| {
+                        Err(tungstenite::http::Response::builder()
+                            .status(status)
+                            .header("Location", format!("ws://{address}/"))
+                            .body(Some("fixture-private-marker".to_owned()))
+                            .unwrap())
+                    },
+                );
+                assert!(accepted.is_err());
+            });
+            assert_eq!(
+                observe(port, true),
+                CodexCatalogEvidence::Unavailable {
+                    stage: CodexCatalogStage::Connection,
+                    problem: expected
+                }
+            );
+            worker.join().unwrap();
+            assert_eq!(
+                redirected.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+    }
+
+    #[test]
+    fn reports_unavailable_method_without_raw_error() {
+        let (port, worker) = server(|mut socket| {
+            initialize(&mut socket);
+            send(
+                &mut socket,
+                json!({"id":2,"error":{"code":-32601,"message":"private-marker"}}),
+            );
+        });
+        assert_eq!(
+            observe(port, true),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Catalog,
+                problem: CodexCatalogProblem::UnsupportedMethod
+            }
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_duplicate_provider_entries() {
+        let (port, worker) = server(|mut socket| {
+            initialize(&mut socket);
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"marketplaces":[{"name":"local","plugins":[entry(),entry()]}]}}),
+            );
+        });
+        assert_eq!(
+            observe(port, true),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Catalog,
+                problem: CodexCatalogProblem::Duplicate
+            }
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn stalls_are_bounded_by_request_deadline() {
+        let (port, worker) = server(|mut socket| {
+            let _ = read_request(&mut socket);
+            thread::sleep(Duration::from_millis(350));
+        });
+        let started = Instant::now();
+        assert_eq!(
+            read_catalog(port, Duration::from_millis(150)),
+            Err((CodexCatalogStage::Initialize, CodexCatalogProblem::TimedOut))
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        worker.join().unwrap();
+    }
+}

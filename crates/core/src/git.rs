@@ -520,7 +520,8 @@ mod tests {
             &repo,
             &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
         );
-        setup_git(
+        let reviewed_at = "2026-12-01T13:22:33+09:00";
+        let commit = git_command(
             &linked,
             &[
                 "-c",
@@ -533,7 +534,11 @@ mod tests {
                 "-qm",
                 "검토 준비",
             ],
-        );
+        )
+        .env("GIT_COMMITTER_DATE", reviewed_at)
+        .output()
+        .unwrap();
+        assert!(commit.status.success());
         setup_git(&linked, &["mv", "note.txt", "renamed.txt"]);
         fs::write(linked.join("renamed.txt"), "unstaged edit").unwrap();
         fs::write(linked.join("draft notes.txt"), "untracked").unwrap();
@@ -546,7 +551,7 @@ mod tests {
         assert_eq!(linked_history.len(), 2);
         assert_eq!(linked_history[0].subject, "검토 준비");
         assert_eq!(linked_history[0].id.len(), 12);
-        assert!(linked_history[0].committed_at.contains('T'));
+        assert_eq!(linked_history[0].committed_at, reviewed_at);
         assert_eq!(linked_history[1], root_history[0]);
         setup_git(&repo, &["switch", "--detach", "-q"]);
         let detached = Worktree::inspect(&repo).unwrap();
@@ -747,17 +752,33 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn previews_paths_that_cannot_be_decoded_as_utf8() {
-        use std::os::unix::ffi::OsStrExt;
+        use std::io::Write;
 
         let repo = tempfile::tempdir().unwrap();
         let path = repo.path();
         setup_git(path, &["init", "-q", "-b", "main"]);
-        fs::write(
-            path.join(OsStr::from_bytes(b"fixture-\xff.txt")),
-            "raw path contents\n",
-        )
-        .unwrap();
-        setup_git(path, &["add", "--", "."]);
+        let mut blob = git_command(path, &["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        blob.stdin
+            .take()
+            .unwrap()
+            .write_all(b"raw path contents\n")
+            .unwrap();
+        let blob = blob.wait_with_output().unwrap();
+        assert!(blob.status.success());
+        let oid = std::str::from_utf8(&blob.stdout).unwrap().trim();
+        let mut index = git_command(path, &["update-index", "-z", "--index-info"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = index.stdin.take().unwrap();
+        write!(stdin, "100644 {oid}\t").unwrap();
+        stdin.write_all(b"fixture-\xff.txt\0").unwrap();
+        drop(stdin);
+        assert!(index.wait().unwrap().success());
         let worktree = Worktree::inspect(path).unwrap();
         let DiffPreview::Ready { text, truncated } =
             staged_path_diff(&worktree.root, &worktree.evidence.changes[0])

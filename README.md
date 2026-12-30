@@ -1,98 +1,136 @@
 # AgentDesk
 
-AgentDesk is an experimental project.
+AgentDesk is an experimental desktop workspace for coding agents and Git
+worktrees.
+Agent execution and remote automation are future milestones.
 
-AgentDesk is a desktop workspace for coding-agent sessions and Git worktrees.
-This foundation opens local Git worktrees, shows their branch and change count,
-and keeps a default request draft and optional named session drafts for each
-worktree. To try a variation, name and duplicate the current draft. The copy
-and its source can be edited separately. Rename or delete the active named
-draft in the composer. Deletion
-requires confirmation and returns to the default draft. The sidebar lists
-available linked worktrees for the active repository. Select one to open it.
-Close a worktree to move it out of the active list. Reopen it from **Closed worktrees**
-to resume the selected draft, including after an app restart. Use **Switch worktree**
-or press Ctrl+K or Command+K to find another saved worktree by name, branch, or
-path. Press Enter to open the only matching result, or Tab to choose among several.
-The worktree overview shows configured upstream branches and their local ahead
-and behind counts. Refresh compares against the locally available upstream ref.
-Expand Changed paths to inspect staged, unstaged, untracked and conflicted
-entries. Refresh updates the evidence and the linked worktree list. Changed
-paths stay in memory and can be refreshed after restart. The list shows up to
-100 entries, while the overview shows the full count. Filter the shown entries
-by current or previous path. Staged diff previews the index against HEAD. Use Read file patch in Changed paths
-to inspect one staged file.
-The activity timeline combines up to eight Git commits with recent local worktree and
-draft events. Filter by source and select a commit to preview its patch. Local
-activity retains the latest 40 events per worktree without recording draft text. Merge patches use the first parent. Patch previews
-use at most the first 32 KiB of raw Git output and stay in memory.
-Settings let you follow
-the system language and appearance or choose a preference. The available
-languages are English and Korean, with English as the fallback.
+## Work with repositories
 
-Use **Check for Codex CLI** in Settings to see the launcher found on the desktop
-process's PATH, including its resolved path. The check reads file metadata and
-leaves authentication and execution for the provider integration.
+Open a local Git worktree and switch between its linked worktrees in the sidebar.
+Use **Switch worktree** (Ctrl+K or Command+K) to find worktrees by name, branch,
+or path.
+Closing a worktree preserves its drafts, including after a restart.
+Duplicate named request drafts to edit variations independently.
+Deleting a named draft requires confirmation and returns to the default.
+
+The topology connects worktrees that share a Git repository.
+Drill into a repository or inspect a node without switching the editor.
+Use **Switch to worktree** in the inspector to change the active editor.
+Keyboard selection also works without WebGL2.
+
+## Read local evidence
+
+The overview and topology report the last Git observation, not live activity.
+Refresh uses the local upstream ref without fetching it.
+Changed paths shows up to 100 entries, while the overview keeps the full count.
+Staged patches compare the index against HEAD.
+Merge commit previews use the first parent.
+The activity timeline combines recent Git commits and local worktree and draft events.
+Filter by source and select a commit to preview its patch.
+Local history keeps the latest 40 events without storing draft text.
+Git patch previews are bounded to 32 KiB of raw output and stay in memory.
+
+**Check agent launchers** in Settings inspects the desktop process PATH for
+Codex, [OpenCode], and [Freehand].
+A found path is file metadata evidence, not proof of execution readiness.
+The check does not establish authentication, version, or model compatibility.
+AgentDesk does not start an agent during this check.
+
+## Project skills
+
+Open **Skills** to scan the active worktree's immediate `.agents/skills` and
+`.claude/skills` directories.
+Search the metadata and choose a valid entry to read its instructions as text.
+The scan excludes personal and plugin directories, symlinks, and hardlinks.
+If the root is replaced, the previous inventory cannot read the replacement.
+Each source scan considers up to 128 entries and each YAML header up to 16 KiB.
+A selected instruction preview is bounded to 32 KiB.
+The inventory and preview stay in memory and clear on worktree switch.
+Declared compatibility is not proof of compatibility with a running agent.
+See the [Agent Skills specification].
+
+## Imported plugin inventory
+
+Open **Plugins** to inspect an existing [Codex plugin list JSON export].
+AgentDesk reads only the selected file and does not invoke Codex.
+Reported installation, enablement, source, version, and policies are not live
+runtime or authorization evidence.
+Raw source paths and URLs are not displayed.
+The source timestamp is unknown; the import time records when you opened it.
+Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
+Use **Provider catalog** for a one-time read from a trusted, already running
+local Codex app-server.
+Provider skills are scoped to the server’s default working directory, not the
+selected AgentDesk worktree.
+Only skill names, scopes, reported enablement and owning plugin IDs are shown.
+Marketplace installation, updates, and MCP remain separate work.
+
+Settings follow the system language and appearance by default.
+English is the fallback for unsupported languages; Korean is supported.
 
 ## Develop
 
-Use Node.js 24.24.0 or newer within the 24 series, the pnpm version pinned in
-`package.json`, stable Rust, Git, and the platform prerequisites in the
-[Tauri guide](https://v2.tauri.app/start/prerequisites/).
+Use the Node.js and pnpm versions declared in `package.json`.
+Install stable Rust, Git, and platform prerequisites from the [Tauri guide].
 
 ```sh
 pnpm install --frozen-lockfile
 cargo test --locked -p agentdesk-core
-pnpm check
 pnpm build
-pnpm desktop
-pnpm build:desktop
 ```
 
-The desktop build produces an executable. Installer bundling is disabled for
-this foundation. Agent execution and remote automation are future milestones.
+Run the desktop app in development with `pnpm desktop`.
+Run `pnpm build:desktop` on the target OS to create a desktop package.
+Use `pnpm build:desktop --no-bundle` for an executable without an installer.
 
-The browser smoke test uses two generated Git worktrees and a fresh profile.
-Install the browser with `pnpm exec playwright install chromium`, and run the
-following with `pnpm dev` running in a separate terminal.
+The browser smoke test uses synthetic Git repositories and a fresh profile.
+Install Chromium with `pnpm exec playwright install chromium`.
+Start `pnpm dev` in a separate terminal, then run:
 
 ```sh
 cargo build --locked -p agentdesk-core --example fixture_host
 pnpm test:browser
 ```
 
-The smoke test runs the real frontend and Rust core through a development
-transport. Run the installed app separately to validate its Tauri invocation,
-OS WebView, IME, keyboard, screen reader and display scaling behavior.
+The test runs the real frontend and Rust core through a development transport.
+It does not validate the native Tauri invocation or OS WebView.
 
 ## Desktop verification
 
-CI builds the desktop executable on Linux, macOS and Windows. The Chromium
-smoke test exercises the frontend and Rust fixture transport in a separate
-job. Check desktop interactions on each operating system with a synthetic
-profile and two local Git worktrees.
+CI runs Rust core behavior tests on Linux, macOS, and Windows.
+The native build job produces a Debian/Ubuntu package, a macOS disk image,
+or a Windows NSIS installer as an experimental CI artifact.
+These artifacts are not intended as distribution-signed or notarized releases.
+Git must be available to the app on macOS and Windows; the Debian package
+declares it as a dependency.
+Native interaction evidence remains separate from browser or compile results:
 
-| Platform | Native interaction evidence |
-| --- | --- |
-| Linux WebKitGTK | The Debian 13 desktop executable was exercised with a software-rendered X11 display. Verified keyboard and graph selection, draft isolation and restart, Korean labels, and compact and 2× layouts. |
-| macOS WKWebView | Native app launch and interaction verification are pending. |
-| Windows WebView2 | Native app launch and interaction verification are pending. |
+- Linux WebKitGTK: Debian 13, software-rendered X11.
+  Verified keyboard and graph selection, draft isolation and restart, Korean
+  labels, and compact and 2× layouts.
+- macOS WKWebView: Apple silicon, packaged debug application launched from
+  its disk image.
+  Verified pointer and keyboard worktree selection, named draft isolation
+  and restoration after restart, Korean/system dark and English/light layouts.
+- Windows WebView2: native app launch and interaction verification pending.
 
-Native physical IME composition, assistive technology, hardware rendering,
-and installer behavior are still unverified. Test draft entry and switching
-by keyboard and pointer, then restart to check persistence. Include compact
-and scaled windows, Korean text, and worktree selection with WebGL2 unavailable.
+Native physical IME composition, assistive technology, hardware rendering, and
+installer behavior remain unverified.
+Use a synthetic profile with local Git worktrees when testing interactions.
+Include keyboard and pointer navigation, Korean text, compact and scaled
+windows, restart persistence, and worktree selection without WebGL2.
 
 ## Architecture
 
-`crates/core` owns worktree inspection, workspace state and persistence.
-`src-tauri` exposes one typed workspace command to the local main window.
-The renderer calls it through `src/host.ts`. A new native renderer can use the
-same core directly. Agent and remote-task lifecycle rules belong in the core
-when those capabilities are implemented.
+`crates/core` owns local Git inspection, workspace state, and persistence.
+`src-tauri` exposes one typed workspace command to the main window.
+React calls it through `src/host.ts`.
+Schema Stage renders the worktree overview.
+Three.js provides lazy topology rendering with an accessible fallback.
+The frontend requires no Wasm.
 
-The React shell provides navigation and the draft controls. Schema Stage renders
-the worktree overview and hosts a lazy Three.js WebGL2 topology. The topology shows open worktrees and connects those that share a Git
-repository. Use **Current repository only** to focus on related worktrees.
-The buttons support keyboard selection with or without WebGL2.
-Native Rust handles local Git and persistence. The frontend requires no Wasm.
+[OpenCode]: https://opencode.ai/docs/
+[Freehand]: https://github.com/microsoft/FreeHand
+[Agent Skills specification]: https://agentskills.io/specification
+[Tauri guide]: https://v2.tauri.app/start/prerequisites/
+[Codex plugin list JSON export]: https://github.com/openai/codex/blob/main/codex-rs/cli/src/plugin_cmd.rs
