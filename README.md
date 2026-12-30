@@ -96,6 +96,9 @@ when those capabilities are implemented.
 
 The React shell provides navigation and the draft controls. Schema Stage renders
 the worktree overview and hosts a lazy Three.js WebGL2 topology. The topology shows open worktrees and connects those that share a Git
-repository. Use **Current repository only** to focus on related worktrees.
+repository. Use **Repositories** for grouped counts of open worktrees recorded
+as clean or changed at their individual last Git check, not live activity.
+Select a repository to drill into its worktrees without switching the editor.
+Use **Current repository only** to focus on related worktrees.
 The buttons support keyboard selection with or without WebGL2.
 Native Rust handles local Git and persistence. The frontend requires no Wasm.
