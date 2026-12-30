@@ -1,12 +1,29 @@
-mod codex;
+mod codex_catalog;
 pub mod execution;
 mod git;
+pub mod integration;
+mod launchers;
+mod plugins;
+mod skills;
 
+pub use codex_catalog::{
+    CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage,
+    CodexSkillEntry, CodexSkillScope,
+};
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
 };
 use git::{InspectError, Worktree, WorktreeEvidence};
+pub use launchers::{Discovery, Launcher, LauncherEvidence};
+pub use plugins::{
+    AuthPolicy, ImportProblem, InstallPolicy, PluginEntry, PluginImportInput, PluginInventory,
+    SourceKind,
+};
 use serde::{Deserialize, Serialize};
+pub use skills::{
+    SkillBody, SkillEntry, SkillEvidence, SkillInventory, SkillMetadata, SkillPreview,
+    SkillProblem, SkillSource, SourceScan, SourceState,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -43,7 +60,15 @@ pub struct Preferences {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
-    CheckCodex,
+    CheckLaunchers,
+    ImportPluginInventory { input: PluginImportInput },
+    ClearPluginInventory,
+    ObserveCodexCatalog { port: u16, consent: bool },
+    ClearCodexCatalog,
+    ObserveCodexSkills { port: u16, consent: bool },
+    ClearCodexSkills,
+    ScanSkills { root: String },
+    ReadSkill { root: String, row: usize },
     Open { path: String },
     Reopen { root: String },
     Select { root: String },
@@ -102,8 +127,11 @@ struct SavedState {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
-    pub codex_on_path: Option<bool>,
-    pub codex_launcher_path: Option<String>,
+    pub launchers: Vec<LauncherEvidence>,
+    pub skills: Option<SkillInventory>,
+    pub plugins: Option<PluginInventory>,
+    pub codex_catalog: Option<CodexCatalogEvidence>,
+    pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -145,6 +173,7 @@ pub enum Error {
     UnknownWorkspace,
     UnknownCommit,
     UnknownStagedPath,
+    UnknownSkill,
     DraftTooLong,
     InvalidSessionDraftName,
     DuplicateSessionDraft,
@@ -164,7 +193,11 @@ impl From<InspectError> for Error {
 }
 
 pub struct Desk {
-    codex_discovery: codex::Discovery,
+    launchers: Vec<LauncherEvidence>,
+    skills: Option<skills::ScannedSkills>,
+    plugins: Option<PluginInventory>,
+    codex_catalog: Option<CodexCatalogEvidence>,
+    codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -187,7 +220,11 @@ impl Desk {
             _ => Language::English,
         };
         Ok(Self {
-            codex_discovery: codex::Discovery::Unchecked,
+            launchers: launchers::unchecked(),
+            skills: None,
+            plugins: None,
+            codex_catalog: None,
+            codex_skills: None,
             path,
             system_language,
             state,
@@ -202,8 +239,63 @@ impl Desk {
         if matches!(request, Request::Snapshot) {
             return Ok(self.snapshot());
         }
-        if matches!(request, Request::CheckCodex) {
-            self.codex_discovery = codex::discover(std::env::var_os("PATH").as_deref());
+        if matches!(request, Request::CheckLaunchers) {
+            self.launchers = launchers::discover(std::env::var_os("PATH").as_deref());
+            return Ok(self.snapshot());
+        }
+        if let Request::ImportPluginInventory { input } = &request {
+            self.plugins = Some(plugins::import_input(input));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearPluginInventory) {
+            self.plugins = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexCatalog { port, consent } = &request {
+            self.codex_catalog = Some(codex_catalog::observe(*port, *consent));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexCatalog) {
+            self.codex_catalog = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexSkills { port, consent } = &request {
+            self.codex_skills = Some(codex_catalog::observe_skills(*port, *consent));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexSkills) {
+            self.codex_skills = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ScanSkills { root } = &request {
+            if self.state.active.as_ref() != Some(root)
+                || !self
+                    .state
+                    .workspaces
+                    .iter()
+                    .any(|item| &item.root == root && !item.closed)
+            {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.skills = Some(skills::scan(root));
+            return Ok(self.snapshot());
+        }
+        if let Request::ReadSkill { root, row } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            let inventory = self
+                .skills
+                .as_mut()
+                .filter(|scanned| &scanned.inventory.root == root)
+                .ok_or(Error::UnknownSkill)?;
+            let entry = inventory
+                .inventory
+                .entries
+                .get(*row)
+                .ok_or(Error::UnknownSkill)?;
+            let body = inventory.read_body(entry);
+            inventory.inventory.preview = Some(SkillPreview { row: *row, body });
             return Ok(self.snapshot());
         }
         if let Request::ReadStagedDiff { root } = &request {
@@ -253,7 +345,15 @@ impl Desk {
         let mut evidence = None;
         match request {
             Request::Snapshot
-            | Request::CheckCodex
+            | Request::CheckLaunchers
+            | Request::ImportPluginInventory { .. }
+            | Request::ClearPluginInventory
+            | Request::ObserveCodexCatalog { .. }
+            | Request::ClearCodexCatalog
+            | Request::ObserveCodexSkills { .. }
+            | Request::ClearCodexSkills
+            | Request::ScanSkills { .. }
+            | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
             | Request::ReadStagedPathDiff { .. }
             | Request::ReadCommitDiff { .. } => {
@@ -392,6 +492,9 @@ impl Desk {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
             self.state = next;
         }
+        if switched_worktree {
+            self.skills = None;
+        }
         if refreshes_active || switched_worktree {
             self.staged_diff = None;
             self.staged_path_diff = None;
@@ -404,21 +507,20 @@ impl Desk {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let (codex_on_path, codex_launcher_path) = match &self.codex_discovery {
-            codex::Discovery::Unchecked => (None, None),
-            codex::Discovery::Missing => (Some(false), None),
-            codex::Discovery::Found(path) => {
-                (Some(true), Some(path.to_string_lossy().into_owned()))
-            }
-        };
         let evidence = self
             .state
             .active
             .as_ref()
             .and_then(|root| self.evidence.get(root));
         Snapshot {
-            codex_on_path,
-            codex_launcher_path,
+            launchers: self.launchers.clone(),
+            skills: self
+                .skills
+                .as_ref()
+                .map(|scanned| scanned.inventory.clone()),
+            plugins: self.plugins.clone(),
+            codex_catalog: self.codex_catalog.clone(),
+            codex_skills: self.codex_skills.clone(),
             workspaces: self
                 .state
                 .workspaces
@@ -552,6 +654,150 @@ mod tests {
         assert_eq!(snapshot.workspaces[0].draft, "Keep this draft.");
         assert!(snapshot.workspaces[0].linked_worktrees.is_empty());
         assert!(snapshot.workspaces[0].repository_observation.is_none());
+    }
+
+    #[test]
+    fn imports_and_clears_unverified_plugin_inventory_without_persisting_it() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let document = r#"{"installed":[{"pluginId":"fixture@market","name":"fixture","marketplaceName":"market","version":null,"installed":true,"enabled":false,"source":{"source":"local","path":"/private/not-read"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"}],"available":[]}"#;
+        let imported = desk
+            .dispatch(Request::ImportPluginInventory {
+                input: PluginImportInput::Ready {
+                    document: document.into(),
+                },
+            })
+            .unwrap();
+        assert!(
+            matches!(imported.plugins, Some(PluginInventory::Ready { entries, .. }) if entries.len() == 1 && entries[0].name == "fixture")
+        );
+        assert!(!state.join("workspace-v1.json").exists());
+        assert!(
+            Desk::load(&state, "en")
+                .unwrap()
+                .dispatch(Request::Snapshot)
+                .unwrap()
+                .plugins
+                .is_none()
+        );
+        for (input, problem) in [
+            (
+                PluginImportInput::Ready {
+                    document: "{".into(),
+                },
+                ImportProblem::Invalid,
+            ),
+            (PluginImportInput::TooLarge, ImportProblem::TooLarge),
+            (PluginImportInput::ReadFailed, ImportProblem::ReadFailed),
+        ] {
+            let ready = desk
+                .dispatch(Request::ImportPluginInventory {
+                    input: PluginImportInput::Ready {
+                        document: document.into(),
+                    },
+                })
+                .unwrap();
+            assert!(matches!(ready.plugins, Some(PluginInventory::Ready { .. })));
+            let replaced = desk
+                .dispatch(Request::ImportPluginInventory { input })
+                .unwrap();
+            assert_eq!(replaced.plugins, Some(PluginInventory::Invalid { problem }));
+        }
+        assert!(
+            desk.dispatch(Request::ClearPluginInventory)
+                .unwrap()
+                .plugins
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn isolates_project_skill_scans_and_previews_to_the_active_workspace() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let atlas = worktree(home.path(), "atlas");
+        let orbit = worktree(home.path(), "orbit");
+        let skill = atlas.join(".agents/skills/sample");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: sample\ndescription: Fictional skill\n---\nFictional body.",
+        )
+        .unwrap();
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let root = desk
+            .dispatch(Request::Open {
+                path: atlas.to_string_lossy().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        assert!(desk.dispatch(Request::Snapshot).unwrap().skills.is_none());
+        let inventory = desk
+            .dispatch(Request::ScanSkills { root: root.clone() })
+            .unwrap()
+            .skills
+            .unwrap();
+        assert_eq!(inventory.entries.len(), 1);
+        assert!(inventory.preview.is_none());
+        assert_eq!(
+            desk.dispatch(Request::ReadSkill {
+                root: root.clone(),
+                row: 1
+            })
+            .unwrap_err(),
+            Error::UnknownSkill
+        );
+        let preview = desk
+            .dispatch(Request::ReadSkill {
+                root: root.clone(),
+                row: 0,
+            })
+            .unwrap()
+            .skills
+            .unwrap()
+            .preview
+            .unwrap();
+        assert_eq!(
+            preview.body,
+            SkillBody::Ready {
+                text: "Fictional body.".into(),
+                truncated: false
+            }
+        );
+        assert!(
+            !fs::read_to_string(state.join("workspace-v1.json"))
+                .unwrap()
+                .contains("Fictional body.")
+        );
+        assert!(
+            desk.dispatch(Request::Open {
+                path: orbit.to_string_lossy().into()
+            })
+            .unwrap()
+            .skills
+            .is_none()
+        );
+        assert_eq!(
+            desk.dispatch(Request::ScanSkills { root: root.clone() })
+                .unwrap_err(),
+            Error::UnknownWorkspace
+        );
+        assert!(
+            desk.dispatch(Request::Select { root: root.clone() })
+                .unwrap()
+                .skills
+                .is_none()
+        );
+        assert!(
+            Desk::load(&state, "en")
+                .unwrap()
+                .dispatch(Request::Snapshot)
+                .unwrap()
+                .skills
+                .is_none()
+        );
     }
 
     #[test]

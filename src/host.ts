@@ -19,9 +19,59 @@ export type DiffPreview =
   | { state: "ready"; text: string; truncated: boolean }
   | { state: "unavailable" };
 
+export type LauncherEvidence = { launcher: "codex" | "open_code" | "freehand" } & (
+  | { state: "unchecked" | "missing" }
+  | { state: "found"; path: string }
+);
+
+export type SkillSource = "shared" | "claude_project";
+export type SkillSourceState = "absent" | "ready" | "partial" | "unavailable";
+export type SkillProblem = "missing_file" | "unavailable" | "invalid_metadata" | "too_large";
+export type SkillEntry = { source: SkillSource; directory: string } & (
+  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null } }
+  | { state: "invalid"; problem: SkillProblem }
+);
+export type SkillInventory = {
+  root: string;
+  sources: { source: SkillSource; state: SkillSourceState }[];
+  entries: SkillEntry[];
+  preview: { row: number; body: { state: "ready"; text: string; truncated: boolean } | { state: "changed" | "unavailable" } } | null;
+};
+
+export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
+export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
+export type PluginImportInput = { state: "ready"; document: string } | { state: "too_large" | "read_failed" };
+export type PluginEntry = {
+  id: string;
+  name: string;
+  marketplace: string;
+  version: string | null;
+  installed: boolean;
+  enabled: boolean;
+  source: PluginSource;
+  install_policy: "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
+  auth_policy: "ON_INSTALL" | "ON_USE";
+};
+export type PluginInventory =
+  | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
+  | { state: "invalid"; problem: PluginImportProblem };
+
+export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
+  advertised_version: string | null;
+  local_version: string | null;
+};
+export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
+export type CodexSkillEntry = { name: string; scope: "user" | "repo" | "system" | "admin"; enabled: boolean; plugin_id: string | null };
+export type CodexCatalogEvidence<T = CodexCatalogEntry> =
+  | { state: "ready"; port: number; observed_at: number | null; entries: T[]; partial: boolean }
+  | { state: "unavailable"; stage: "connection" | "initialize" | "catalog"; problem: CodexCatalogProblem };
+
 export type Snapshot = {
-  codex_on_path: boolean | null;
-  codex_launcher_path: string | null;
+  codex_catalog: CodexCatalogEvidence | null;
+  codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
+  launchers: LauncherEvidence[];
+  skills: SkillInventory | null;
+  plugins: PluginInventory | null;
   workspaces: Workspace[];
   closed_worktrees: Pick<Workspace, "root" | "name">[];
   active: string | null;
@@ -41,7 +91,11 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_codex" }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" }
+  | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "import_plugin_inventory"; input: PluginImportInput }
+  | { kind: "scan_skills"; root: string }
+  | { kind: "read_skill"; root: string; row: number }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh" | "close" | "reopen" | "read_staged_diff"; root: string }
   | { kind: "read_staged_path_diff"; root: string; row: number }

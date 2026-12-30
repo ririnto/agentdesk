@@ -747,17 +747,33 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn previews_paths_that_cannot_be_decoded_as_utf8() {
-        use std::os::unix::ffi::OsStrExt;
+        use std::io::Write;
 
         let repo = tempfile::tempdir().unwrap();
         let path = repo.path();
         setup_git(path, &["init", "-q", "-b", "main"]);
-        fs::write(
-            path.join(OsStr::from_bytes(b"fixture-\xff.txt")),
-            "raw path contents\n",
-        )
-        .unwrap();
-        setup_git(path, &["add", "--", "."]);
+        let mut blob = git_command(path, &["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        blob.stdin
+            .take()
+            .unwrap()
+            .write_all(b"raw path contents\n")
+            .unwrap();
+        let blob = blob.wait_with_output().unwrap();
+        assert!(blob.status.success());
+        let oid = std::str::from_utf8(&blob.stdout).unwrap().trim();
+        let mut index = git_command(path, &["update-index", "-z", "--index-info"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = index.stdin.take().unwrap();
+        write!(stdin, "100644 {oid}\t").unwrap();
+        stdin.write_all(b"fixture-\xff.txt\0").unwrap();
+        drop(stdin);
+        assert!(index.wait().unwrap().success());
         let worktree = Worktree::inspect(path).unwrap();
         let DiffPreview::Ready { text, truncated } =
             staged_path_diff(&worktree.root, &worktree.evidence.changes[0])
