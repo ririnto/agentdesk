@@ -1,0 +1,5 @@
+name = "AgentDeskSessionDrafts"
+defaultTargets = ["SessionDrafts"]
+
+[[lean_lib]]
+name = "SessionDrafts"

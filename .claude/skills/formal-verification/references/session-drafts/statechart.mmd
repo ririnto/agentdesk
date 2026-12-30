@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> Ready
+    state "Saving candidate" as Saving
+    state "Durable, not yet published" as Durable
+    Ready --> Saving: Accept a draft request
+    Saving --> Durable: Replace profile file
+    Saving --> Ready: Write failed
+    Saving --> Ready: Restart from durable profile
+    Durable --> Ready: Publish saved state
+    Durable --> Ready: Restart from durable profile

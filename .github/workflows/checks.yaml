@@ -18,16 +18,39 @@ env:
 
 jobs:
   rust:
-    name: Rust core
-    runs-on: ubuntu-24.04
+    name: Rust core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: rustup component add rustfmt clippy
-      - run: cargo fmt --all -- --check
+      - run: rustup component add clippy
+      - if: runner.os == 'Linux'
+        run: rustup component add rustfmt
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - run: cargo clippy --locked -p agentdesk-core --all-targets -- -D warnings
       - run: cargo test --locked -p agentdesk-core
+
+  formal:
+    name: Formal model and proof
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: pnpm --filter @agentdesk/formal-verification install --frozen-lockfile
+      - run: pnpm --filter @agentdesk/formal-verification check:models
 
   frontend:
     name: Frontend build
@@ -41,7 +64,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build
 
   browser:
@@ -56,7 +79,7 @@ jobs:
         with:
           node-version-file: package.json
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: cargo build --locked -p agentdesk-core --example fixture_host
       - name: Run the synthetic worktree smoke test
@@ -75,12 +98,18 @@ jobs:
           retention-days: 7
 
   desktop:
-    name: Native build (${{ matrix.os }})
+    name: Native package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        include:
+          - os: ubuntu-24.04
+            package: target/debug/bundle/deb/*.deb
+          - os: macos-15
+            package: target/debug/bundle/dmg/*.dmg
+          - os: windows-2025
+            package: target/debug/bundle/nsis/*.exe
     steps:
       - uses: actions/checkout@v7
         with:
@@ -95,5 +124,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-remove libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build:desktop --debug --no-bundle -- --locked
+      - run: pnpm --filter agentdesk install --frozen-lockfile
+      - run: pnpm build:desktop --debug -- --locked
+      - name: Inspect Debian package
+        if: runner.os == 'Linux'
+        run: |
+          for package in target/debug/bundle/deb/*.deb; do
+            dpkg-deb --info "$package"
+            dpkg-deb --contents "$package"
+          done
+      - name: Verify macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          for package in target/debug/bundle/dmg/*.dmg; do
+            hdiutil verify "$package"
+          done
+      - name: Inspect Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem target/debug/bundle/nsis/*.exe | ForEach-Object {
+            & 7z l $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agentdesk-package-${{ matrix.os }}
+          path: ${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 7
