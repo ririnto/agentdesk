@@ -58,6 +58,9 @@ The source timestamp is unknown; the import time records when you opened it.
 Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
 Use **Provider catalog** for a one-time read from a trusted, already running
 local Codex app-server.
+Provider skills are scoped to the server’s default working directory, not the
+selected AgentDesk worktree.
+Only skill names, scopes, reported enablement and owning plugin IDs are shown.
 Marketplace installation, updates, and MCP remain separate work.
 
 Settings follow the system language and appearance by default.

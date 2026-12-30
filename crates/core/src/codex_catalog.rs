@@ -59,11 +59,11 @@ pub struct CodexCatalogEntry {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum CodexCatalogEvidence {
+pub enum CodexCatalogEvidence<T = CodexCatalogEntry> {
     Ready {
         port: u16,
         observed_at: Option<u64>,
-        entries: Vec<CodexCatalogEntry>,
+        entries: Vec<T>,
         partial: bool,
     },
     Unavailable {
@@ -300,10 +300,73 @@ fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexC
     Ok((entries, partial))
 }
 
-fn read_catalog(
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexSkillScope {
+    User,
+    Repo,
+    System,
+    Admin,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all(deserialize = "camelCase"))]
+pub struct CodexSkillEntry {
+    pub name: String,
+    pub scope: CodexSkillScope,
+    pub enabled: bool,
+    pub plugin_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SkillsResponse {
+    data: Vec<SkillsGroup>,
+}
+
+#[derive(Deserialize)]
+struct SkillsGroup {
+    skills: Vec<CodexSkillEntry>,
+    errors: Vec<serde::de::IgnoredAny>,
+}
+
+fn decode_skills(value: Value) -> Result<(Vec<CodexSkillEntry>, bool), CodexCatalogProblem> {
+    let response: SkillsResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if response.data.len() != 1 {
+        return Err(CodexCatalogProblem::InvalidProtocol);
+    }
+    let group = response
+        .data
+        .into_iter()
+        .next()
+        .ok_or(CodexCatalogProblem::InvalidProtocol)?;
+    if group.skills.len() > MAX_ENTRIES {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    for skill in &group.skills {
+        if !safe_identifier(&skill.name)
+            || skill.plugin_id.as_deref().is_some_and(|id| {
+                !id.split_once('@').is_some_and(|(name, marketplace)| {
+                    safe_identifier(name) && safe_identifier(marketplace)
+                })
+            })
+        {
+            return Err(CodexCatalogProblem::InvalidProtocol);
+        }
+    }
+    Ok((group.skills, !group.errors.is_empty()))
+}
+
+type CatalogEntries<T> = Result<(Vec<T>, bool), CodexCatalogProblem>;
+type CatalogRead<T> = Result<(Vec<T>, bool), (CodexCatalogStage, CodexCatalogProblem)>;
+
+fn read_provider<T>(
     port: u16,
     budget: Duration,
-) -> Result<(Vec<CodexCatalogEntry>, bool), (CodexCatalogStage, CodexCatalogProblem)> {
+    method: &str,
+    params: Value,
+    decode: impl FnOnce(Value) -> CatalogEntries<T>,
+) -> CatalogRead<T> {
     let deadline = Instant::now() + budget;
     let stream = TcpStream::connect_timeout(
         &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
@@ -364,8 +427,8 @@ fn read_catalog(
             .send(Message::Text(
                 json!({
                     "id": 2,
-                    "method": "plugin/list",
-                    "params": { "cwds": [], "marketplaceKinds": ["local"], "forceRefetch": false }
+                    "method": method,
+                    "params": params
                 })
                 .to_string()
                 .into(),
@@ -373,13 +436,43 @@ fn read_catalog(
             .map_err(|error| (CodexCatalogStage::Catalog, ws_problem(error)))?;
         let value =
             response(&mut socket, 2).map_err(|problem| (CodexCatalogStage::Catalog, problem))?;
-        decode_catalog(value).map_err(|problem| (CodexCatalogStage::Catalog, problem))
+        decode(value).map_err(|problem| (CodexCatalogStage::Catalog, problem))
     })();
     let _ = socket.close(None);
     result
 }
 
+fn read_catalog(port: u16, budget: Duration) -> CatalogRead<CodexCatalogEntry> {
+    read_provider(
+        port,
+        budget,
+        "plugin/list",
+        json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        decode_catalog,
+    )
+}
+
 pub(crate) fn observe(port: u16, consent: bool) -> CodexCatalogEvidence {
+    observe_read(port, consent, read_catalog)
+}
+
+pub(crate) fn observe_skills(port: u16, consent: bool) -> CodexCatalogEvidence<CodexSkillEntry> {
+    observe_read(port, consent, |port, budget| {
+        read_provider(
+            port,
+            budget,
+            "skills/list",
+            json!({"cwds":[],"forceReload":false}),
+            decode_skills,
+        )
+    })
+}
+
+fn observe_read<T>(
+    port: u16,
+    consent: bool,
+    read: impl FnOnce(u16, Duration) -> CatalogRead<T>,
+) -> CodexCatalogEvidence<T> {
     if !consent {
         return CodexCatalogEvidence::Unavailable {
             stage: CodexCatalogStage::Connection,
@@ -392,7 +485,7 @@ pub(crate) fn observe(port: u16, consent: bool) -> CodexCatalogEvidence {
             problem: CodexCatalogProblem::InvalidPort,
         };
     }
-    match read_catalog(port, REQUEST_BUDGET) {
+    match read(port, REQUEST_BUDGET) {
         Ok((entries, partial)) => CodexCatalogEvidence::Ready {
             port,
             observed_at: SystemTime::now()
@@ -439,6 +532,14 @@ mod tests {
     }
 
     fn initialize(socket: &mut WebSocket<TcpStream>) {
+        initialize_for(
+            socket,
+            "plugin/list",
+            json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        );
+    }
+
+    fn initialize_for(socket: &mut WebSocket<TcpStream>, method: &str, params: Value) {
         assert_eq!(
             read_request(socket),
             json!({
@@ -462,9 +563,7 @@ mod tests {
         assert_eq!(read_request(socket), json!({"method":"initialized"}));
         assert_eq!(
             read_request(socket),
-            json!({"id":2,"method":"plugin/list","params":{
-                "cwds":[],"marketplaceKinds":["local"],"forceRefetch":false
-            }})
+            json!({"id":2,"method":method,"params":params})
         );
     }
 
@@ -516,11 +615,93 @@ mod tests {
     }
 
     #[test]
+    fn reads_default_scope_skills_without_disclosing_paths_or_descriptions() {
+        let (port, worker) = server(|mut socket| {
+            initialize_for(
+                &mut socket,
+                "skills/list",
+                json!({"cwds":[],"forceReload":false}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"data":[{"cwd":"/private-marker","skills":[
+                {"name":"review","description":"private-marker","path":"/private-marker","scope":"repo","enabled":false,"pluginId":"example@local"},
+                {"name":"format","description":"private-marker","path":"/private-marker","scope":"user","enabled":true,"pluginId":null}
+            ],"errors":[{"path":"/private-marker","message":"private-marker"}]}]}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let observed = observe_skills(port, true);
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = &observed
+        else {
+            panic!("{observed:?}");
+        };
+        assert!(*partial);
+        assert_eq!(
+            entries,
+            &vec![
+                CodexSkillEntry {
+                    name: "review".into(),
+                    scope: CodexSkillScope::Repo,
+                    enabled: false,
+                    plugin_id: Some("example@local".into())
+                },
+                CodexSkillEntry {
+                    name: "format".into(),
+                    scope: CodexSkillScope::User,
+                    enabled: true,
+                    plugin_id: None
+                }
+            ]
+        );
+        assert!(
+            !serde_json::to_string(&observed)
+                .unwrap()
+                .contains("private-marker")
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn skill_read_refuses_unknown_scope_and_multiple_working_directories() {
+        for data in [
+            json!([{"skills":[{"name":"review","scope":"unknown","enabled":true,"pluginId":null}],"errors":[]}]),
+            json!([{"skills":[],"errors":[]},{"skills":[],"errors":[]}]),
+        ] {
+            let (port, worker) = server(move |mut socket| {
+                initialize_for(
+                    &mut socket,
+                    "skills/list",
+                    json!({"cwds":[],"forceReload":false}),
+                );
+                send(&mut socket, json!({"id":2,"result":{"data":data}}));
+            });
+            assert_eq!(
+                observe_skills(port, true),
+                CodexCatalogEvidence::Unavailable {
+                    stage: CodexCatalogStage::Catalog,
+                    problem: CodexCatalogProblem::InvalidProtocol
+                }
+            );
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
     fn declines_without_opening_connection() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         assert_eq!(
             observe(listener.local_addr().unwrap().port(), false),
+            CodexCatalogEvidence::Unavailable {
+                stage: CodexCatalogStage::Connection,
+                problem: CodexCatalogProblem::ConsentRequired
+            }
+        );
+        assert_eq!(
+            observe_skills(listener.local_addr().unwrap().port(), false),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Connection,
                 problem: CodexCatalogProblem::ConsentRequired
