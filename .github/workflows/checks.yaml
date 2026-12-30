@@ -60,11 +60,19 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: cargo build --locked -p agentdesk-core --example fixture_host
       - name: Run the synthetic worktree smoke test
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/agentdesk-synthetic-evidence
         run: |
           pnpm dev &
           curl --fail --silent --show-error --output /dev/null \
             --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:1420/
           pnpm test:browser
+      - uses: actions/upload-artifact@v7
+        with:
+          name: synthetic-chromium-screenshots
+          path: ${{ runner.temp }}/agentdesk-synthetic-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7
 
   desktop:
     name: Native build (${{ matrix.os }})

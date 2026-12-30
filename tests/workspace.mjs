@@ -558,6 +558,8 @@ try {
   await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
   assert.equal(await previousPage.evaluate(button => button === document.activeElement), true);
   assert.equal(await previousPage.getAttribute("aria-disabled"), "true");
+  await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-paged-compact-ko-first.png") });
   await currentGraph.getByRole("button", { name: "atlas main" }).press("Enter");
   await afterDuplicate.getByRole("heading", { name: "atlas", exact: true }).waitFor();
   await nextPage.press("Enter");
