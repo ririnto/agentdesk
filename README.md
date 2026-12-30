@@ -127,6 +127,9 @@ Schema Stage renders the worktree overview.
 Three.js provides lazy topology rendering with an accessible fallback.
 The frontend requires no Wasm.
 
+The Rust core also models [checked pull-request integration](docs/checked-pull-request-queue.md),
+including independent review, platform gates and deterministic batch isolation.
+
 [OpenCode]: https://opencode.ai/docs/
 [Freehand]: https://github.com/microsoft/FreeHand
 [Agent Skills specification]: https://agentskills.io/specification

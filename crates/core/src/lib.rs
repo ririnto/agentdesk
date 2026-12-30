@@ -1,5 +1,6 @@
 mod codex_catalog;
 mod git;
+pub mod integration;
 mod launchers;
 mod plugins;
 mod skills;
