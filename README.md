@@ -56,7 +56,9 @@ runtime or authorization evidence.
 Raw source paths and URLs are not displayed.
 The source timestamp is unknown; the import time records when you opened it.
 Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
-Native provider transport, marketplace operations, and MCP are separate work.
+Use **Provider catalog** for a one-time read from a trusted, already running
+local Codex app-server.
+Marketplace installation, updates, and MCP remain separate work.
 
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.

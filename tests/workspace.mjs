@@ -55,9 +55,12 @@ function startHost(locale) {
   });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
+  let resolveProviderPort;
+  const providerPort = new Promise(resolve => { resolveProviderPort = resolve; });
   lines.on("line", line => {
-    const { resolve, reject } = pending.shift();
     const result = JSON.parse(line);
+    if ("catalogPort" in result) { resolveProviderPort(result.catalogPort); return; }
+    const { resolve, reject } = pending.shift();
     if ("Ok" in result) resolve(result.Ok);
     else reject(new Error(result.Err));
   });
@@ -65,6 +68,7 @@ function startHost(locale) {
     for (const item of pending) item.reject(new Error("Fixture host exited"));
   });
   return {
+    providerPort,
     send: request => new Promise((resolve, reject) => {
       pending.push({ resolve, reject });
       child.stdin.write(JSON.stringify(request) + "\n");
@@ -138,6 +142,37 @@ try {
   const plugins = page.getByRole("region", { name: "Codex plugin inventory" });
   const chooseInventory = plugins.getByRole("button", { name: "Choose Codex inventory JSON" });
   await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
+  const provider = page.getByRole("region", { name: "Local Codex catalog" });
+  const readCatalog = provider.getByRole("button", { name: "Read local catalog" });
+  const portInput = provider.getByLabel("Local server port");
+  const consent = provider.getByRole("checkbox");
+  await readCatalog.waitFor();
+  assert.ok(await readCatalog.isDisabled());
+  await portInput.fill(String(await host.providerPort));
+  assert.ok(await readCatalog.isDisabled());
+  await consent.check();
+  assert.ok(await readCatalog.isEnabled());
+  await portInput.fill("0");
+  assert.ok(await readCatalog.isDisabled());
+  await portInput.fill(String(await host.providerPort));
+  assert.ok(!(await consent.isChecked()));
+  await consent.check();
+  await readCatalog.press("Enter");
+  await provider.getByText("Provider-reported metadata · effective authorization and runtime unverified").waitFor();
+  await provider.getByText("Some local marketplaces could not be loaded.").waitFor();
+  const providerEntry = provider.getByRole("listitem");
+  await providerEntry.getByText("2.0.0", { exact: true }).waitFor();
+  await providerEntry.getByText("1.0.0", { exact: true }).waitFor();
+  await providerEntry.getByText("Reported installed", { exact: true }).waitFor();
+  await providerEntry.getByText("Reported disabled", { exact: true }).waitFor();
+  assert.ok(!(await provider.textContent()).includes("fixture-private-marker"));
+  assert.ok(await readCatalog.isDisabled());
+  await provider.screenshot({path: join(evidence, "provider-catalog-en.png")});
+  await provider.getByRole("button", {name:"Clear observed catalog"}).press("Enter");
+  await provider.getByText("No local catalog has been observed.").waitFor();
+  await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
+
   await selectInventory(page, chooseInventory, inventoryFile);
   await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
   await plugins.getByText("Source time unknown", { exact: true }).waitFor();
@@ -1010,6 +1045,17 @@ try {
   await afterDuplicate.getByLabel("화면 모드").selectOption("dark");
   await afterDuplicate.getByText("설정", { exact: true }).click();
   await afterDuplicate.setViewportSize({ width: 360, height: 640 });
+  await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
+  const compactProvider = afterDuplicate.getByRole("region", { name: "로컬 Codex 목록" });
+  await compactProvider.getByLabel("로컬 서버 포트").fill(String(await host.providerPort));
+  await compactProvider.getByRole("checkbox").check();
+  await compactProvider.getByRole("button", { name: "로컬 목록 읽기" }).press("Enter");
+  await compactProvider.getByText("공급자 보고 메타데이터 · 유효 권한 및 런타임 미확인").waitFor();
+  await compactProvider.getByText("일부 로컬 마켓플레이스를 불러오지 못했습니다.").waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactProvider.screenshot({ path: join(evidence, "provider-catalog-ko.png") });
+  await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
+  assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
   await afterDuplicate.getByRole("button", { name: "플러그인", exact: true }).press("Enter");
   const compactPlugins = afterDuplicate.getByRole("region", { name: "Codex 플러그인 목록" });
   const compactChoose = compactPlugins.getByRole("button", { name: "Codex 목록 JSON 선택" });

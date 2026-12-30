@@ -120,7 +120,7 @@ struct ExportInventory {
     available: Vec<ExportEntry>,
 }
 
-fn safe_identifier(value: &str) -> bool {
+pub(crate) fn safe_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().any(|byte| byte.is_ascii_alphanumeric())
@@ -129,7 +129,7 @@ fn safe_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
-fn safe_version(value: &str) -> bool {
+pub(crate) fn safe_version(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value

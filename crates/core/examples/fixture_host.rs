@@ -1,6 +1,58 @@
 use agentdesk_core::{Desk, Request};
+use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    thread,
+    time::Duration,
+};
+use tungstenite::{Message, accept};
+
+fn catalog_fixture() -> io::Result<u16> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = listener.local_addr()?.port();
+    thread::spawn(move || {
+        for incoming in listener.incoming() {
+            let Ok(stream) = incoming else {
+                break;
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut socket = accept(stream).unwrap();
+            for (expected, id) in [
+                ("initialize", Some(1)),
+                ("initialized", None),
+                ("plugin/list", Some(2)),
+            ] {
+                let Message::Text(message) = socket.read().unwrap() else {
+                    panic!("expected request");
+                };
+                let request: Value = serde_json::from_str(&message).unwrap();
+                assert_eq!(request["method"], expected);
+                assert_eq!(request.get("id").and_then(Value::as_i64), id);
+                if expected == "initialize" {
+                    socket.send(Message::Text(json!({"id":1,"result":{"userAgent":"fixture","platformFamily":"unix","platformOs":"linux","codexHome":"/fixture-private-marker"}}).to_string().into())).unwrap();
+                } else if expected == "plugin/list" {
+                    assert_eq!(
+                        request["params"],
+                        json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
+                    );
+                    socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","plugins":[{
+                        "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
+                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
+                    }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                }
+            }
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        }
+    });
+    Ok(port)
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -9,6 +61,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut desk = Desk::load(&directory, &locale.to_string_lossy())
         .map_err(|error| format!("fixture state: {error:?}"))?;
     let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &json!({"catalogPort":catalog_fixture()?}))?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()?;
     for line in io::stdin().lock().lines() {
         let request: Request = serde_json::from_str(&line?)?;
         serde_json::to_writer(&mut stdout, &desk.dispatch(request))?;
