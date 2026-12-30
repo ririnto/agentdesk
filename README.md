@@ -78,8 +78,8 @@ pnpm build
 ```
 
 Run the desktop app in development with `pnpm desktop`.
-Run `pnpm build:desktop` to produce an executable.
-Installer bundling is disabled.
+Run `pnpm build:desktop` on the target OS to create a desktop package.
+Use `pnpm build:desktop --no-bundle` for an executable without an installer.
 
 The browser smoke test uses synthetic Git repositories and a fresh profile.
 Install Chromium with `pnpm exec playwright install chromium`.
@@ -95,8 +95,12 @@ It does not validate the native Tauri invocation or OS WebView.
 
 ## Desktop verification
 
-CI runs Rust core behavior tests and builds desktop executables on Linux,
-macOS, and Windows.
+CI runs Rust core behavior tests on Linux, macOS, and Windows.
+The native build job produces a Debian/Ubuntu package, a macOS disk image,
+or a Windows NSIS installer as an experimental CI artifact.
+These artifacts are not intended as distribution-signed or notarized releases.
+Git must be available to the app on macOS and Windows; the Debian package
+declares it as a dependency.
 Native interaction evidence remains separate from browser or compile results:
 
 - Linux WebKitGTK: Debian 13, software-rendered X11.
