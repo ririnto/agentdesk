@@ -101,12 +101,16 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
     const last = Math.min(total, first + MAX_VISIBLE);
     if (overview) {
       return {
-        nodes: repositories.slice(first, last).map(group => ({
-          id: group[0].root,
-          label: group[0].name,
-          detail: text.graphOpenWorktrees(group.length),
-          title: group[0].repository_observation?.common_directory ?? group[0].root,
-        })),
+        nodes: repositories.slice(first, last).map(group => {
+          const clean = group.filter(item => item.changed === 0).length;
+          return {
+            id: group[0].root,
+            label: group[0].name,
+            detail: text.graphOpenWorktrees(group.length),
+            description: text.graphWorktreeObservation(clean, group.length - clean),
+            title: group[0].repository_observation?.common_directory ?? group[0].root,
+          };
+        }),
         connections: [] as Connection[],
         activeNode, page, total, first: first + 1, last,
       };
@@ -150,6 +154,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
       </div>}
       {connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
+    {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
     <Suspense fallback={null}>
       <Topology nodes={nodes} connections={connections} active={activeNode} choose={overview ? drill : choose}
         unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}

@@ -172,6 +172,11 @@ try {
   await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).waitFor();
   assert.equal(await repositoryGraph.getByRole("button", { name: "orbit 1 open worktree" }).getAttribute("aria-pressed"), "true");
   assert.equal(await repositoryGraph.getByRole("button").count(), 2);
+  await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).getByText("Last checked: 1 clean · 0 changed", { exact: true }).waitFor();
+  const orbitSummary = repositoryGraph.getByRole("button", { name: "orbit 1 open worktree" });
+  await orbitSummary.getByText("Last checked: 0 clean · 1 changed", { exact: true }).waitFor();
+  assert.equal(await orbitSummary.evaluate(button => document.getElementById(button.getAttribute("aria-describedby"))?.textContent), "Last checked: 0 clean · 1 changed");
+  await page.getByText("Counts reflect the last recorded Git status of each open worktree, not live activity.", { exact: true }).waitFor();
   assert.equal(await repositoryGraph.locator("canvas").count(), 0);
   await page.getByRole("region", { name: "Worktree overview" })
     .screenshot({ path: join(evidence, "repository-overview-en.png") });
@@ -331,6 +336,9 @@ try {
   await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).waitFor();
   assert.equal(await compactRepositoryGraph.getByRole("button", { name: "orbit 열린 워크트리 1개" }).count(), 1);
   assert.equal(await compactRepositoryGraph.getByRole("button").count(), 2);
+  await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).getByText("마지막 확인: 변경 없음 2개 · 변경 0개", { exact: true }).waitFor();
+  await compactRepositoryGraph.getByRole("button", { name: "orbit 열린 워크트리 1개" }).getByText("마지막 확인: 변경 없음 0개 · 변경 1개", { exact: true }).waitFor();
+  assert.ok(await compactRepositoryGraph.getByRole("button").evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)));
   await compact.getByRole("region", { name: "워크트리 개요" })
     .screenshot({ path: join(evidence, "repository-overview-ko.png") });
   await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
@@ -367,7 +375,15 @@ try {
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "recent-commits-ko.png"), fullPage: true });
   execFileSync("git", ["-C", linked, "mv", "previous guide.txt", "current guide.txt"]);
+  await compactRepositories.press("Enter");
+  const atlasSummary = compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" });
+  await atlasSummary.getByText("마지막 확인: 변경 없음 2개 · 변경 0개", { exact: true }).waitFor();
   await compact.getByRole("button", { name: "새로 고침" }).click();
+  await atlasSummary.getByText("마지막 확인: 변경 없음 1개 · 변경 1개", { exact: true }).waitFor();
+  assert.equal(await compact.getByRole("heading", { name: "atlas-review", exact: true }).count(), 1);
+  await compact.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "repository-observation-ko.png") });
+  await compactRepositories.press("Enter");
   const compactPaths = compact.locator(".changed-paths");
   const compactFilter = compactPaths.getByRole("searchbox", { name: "표시된 경로 검색" });
   await compactFilter.fill("previous guide");
@@ -545,9 +561,15 @@ try {
   await afterClose.getByLabel("요청 초안").fill("Preserve this separate draft while reopening.");
   await closedMenu.getByRole("button", { name: /^atlas / }).press("Enter");
   await afterClose.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  await afterClose.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas");
+  const reopenedOverview = afterClose.getByRole("button", { name: "저장소", exact: true });
+  await reopenedOverview.press("Enter");
+  const reopenedGroups = afterClose.getByRole("group", { name: "관계도 저장소" });
+  await reopenedGroups.getByRole("button", { name: "atlas 열린 워크트리 1개" }).getByText("마지막 확인: 변경 없음 1개 · 변경 0개", { exact: true }).waitFor();
+  await reopenedOverview.press("Enter");
+  assert.equal(await reopenedOverview.evaluate(button => button === document.activeElement), true);
   const afterCloseRail = afterClose.getByRole("navigation", { name: "워크트리" });
   assert.equal(await afterCloseRail.getByRole("button").count(), 2);
-  await afterClose.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas");
   assert.equal(await closedMenu.getByRole("button", { name: /^atlas / }).count(), 0);
   await afterClose.locator(".session-drafts summary").click();
   const reopenedDraft = afterClose.getByRole("combobox", { name: "편집할 초안" });
@@ -737,7 +759,7 @@ try {
   await afterDuplicate.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-sidebar");
   await currentRail.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
   await afterDuplicate.waitForFunction(() => document.querySelector("#request-draft")?.value === "Keep the page-seven draft while using the sidebar.");
-  console.log("Pass: linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

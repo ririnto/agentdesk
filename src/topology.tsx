@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 
 export type Connection = readonly [from: number, to: number];
 
 export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, drawConnections = true }: {
-  nodes: { id: string; label: string; detail: string; title: string }[];
+  nodes: { id: string; label: string; detail: string; title: string; description?: string }[];
   connections: Connection[];
   active: string;
   choose: (id: string) => void;
@@ -14,6 +14,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   drawConnections?: boolean;
 }) {
   const graph = useRef<HTMLDivElement>(null);
+  const descriptionId = useId();
   const surface = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [availableColumns, setAvailableColumns] = useState(4);
@@ -88,16 +89,21 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   }, [connections, drawConnections, failed, positions]);
 
   return <>
-    <div className="topology" ref={graph} style={{ minHeight: rows * 64 + 4 }} role="group" aria-label={label}>
+    <div className={drawConnections ? "topology" : "topology topology-summary"} ref={graph}
+      style={drawConnections ? { minHeight: rows * 64 + 4 } : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+      role="group" aria-label={label}>
       {drawConnections && !failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
       {nodes.map((node, index) => {
         const { x, y } = positions[index];
         return <button className="topology-node" type="button" key={node.id}
           title={node.title} aria-pressed={node.id === active} aria-disabled={unavailable}
-          style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `calc(${100 / columns}% - 12px)` }}
+          aria-label={node.description ? `${node.label} ${node.detail}` : undefined}
+          aria-describedby={node.description ? `${descriptionId}-${index}` : undefined}
+          style={drawConnections ? { left: `${x * 100}%`, top: `${y * 100}%`, width: `calc(${100 / columns}% - 12px)` } : undefined}
           onClick={() => { if (!unavailable) choose(node.id); }}>
           <strong><bdi>{node.label}</bdi></strong>
           <span><bdi>{node.detail}</bdi></span>
+          {node.description && <span id={`${descriptionId}-${index}`}>{node.description}</span>}
         </button>;
       })}
     </div>
