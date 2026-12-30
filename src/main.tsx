@@ -10,6 +10,7 @@ import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const SkillCatalog = lazy(() => import("./skill-catalog"));
+const CodexCatalog = lazy(() => import("./codex-catalog"));
 const PluginCatalog = lazy(() => import("./plugin-catalog"));
 
 function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
@@ -77,7 +78,7 @@ async function readPluginFile(file: File): Promise<PluginImportInput> {
 
 function App() {
   const [view, setView] = useState<Snapshot>();
-  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins">("workspace");
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins" | "provider">("workspace");
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -85,7 +86,7 @@ function App() {
   const [draftName, setDraftName] = useState("");
   const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
-  const [pending, setPending] = useState<"workspace" | "plugin_import" | null>(null);
+  const [pending, setPending] = useState<"workspace" | "plugin_import" | "provider_read" | null>(null);
   const busy = pending !== null;
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
@@ -171,7 +172,7 @@ function App() {
   async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : "workspace");
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : operation.kind === "observe_codex_catalog" ? "provider_read" : "workspace");
     setError(undefined);
     try {
       const request: Request = operation.kind === "read_plugin_file"
@@ -340,7 +341,7 @@ function App() {
         </details>}
       </aside>
       <main className="workspace">
-        {active && workspaceView !== "plugins" && <div className="workspace-title">
+        {active && (workspaceView === "workspace" || workspaceView === "skills") && <div className="workspace-title">
           <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
@@ -355,8 +356,14 @@ function App() {
             onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
           <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
             onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
+          <button type="button" aria-pressed={workspaceView === "provider"} disabled={!view || busy || composing}
+            onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
         </nav>
-        {view && workspaceView === "plugins" ? <Suspense fallback={null}>
+        {view && workspaceView === "provider" ? <Suspense fallback={null}>
+          <CodexCatalog evidence={view.codex_catalog} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+            read={port => void update({ kind: "observe_codex_catalog", port, consent: true })}
+            clear={() => void update({ kind: "clear_codex_catalog" })} />
+        </Suspense> : view && workspaceView === "plugins" ? <Suspense fallback={null}>
           <PluginCatalog inventory={view.plugins} text={text} language={language}
             unavailable={busy || composing} reading={pending === "plugin_import"}
             importFile={file => void update({ kind: "read_plugin_file", file })}

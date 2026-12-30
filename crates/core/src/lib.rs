@@ -1,8 +1,12 @@
+mod codex_catalog;
 mod git;
 mod launchers;
 mod plugins;
 mod skills;
 
+pub use codex_catalog::{
+    CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage,
+};
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
 };
@@ -56,6 +60,8 @@ pub enum Request {
     CheckLaunchers,
     ImportPluginInventory { input: PluginImportInput },
     ClearPluginInventory,
+    ObserveCodexCatalog { port: u16, consent: bool },
+    ClearCodexCatalog,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -119,6 +125,7 @@ pub struct Snapshot {
     pub launchers: Vec<LauncherEvidence>,
     pub skills: Option<SkillInventory>,
     pub plugins: Option<PluginInventory>,
+    pub codex_catalog: Option<CodexCatalogEvidence>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -183,6 +190,7 @@ pub struct Desk {
     launchers: Vec<LauncherEvidence>,
     skills: Option<skills::ScannedSkills>,
     plugins: Option<PluginInventory>,
+    codex_catalog: Option<CodexCatalogEvidence>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -208,6 +216,7 @@ impl Desk {
             launchers: launchers::unchecked(),
             skills: None,
             plugins: None,
+            codex_catalog: None,
             path,
             system_language,
             state,
@@ -232,6 +241,14 @@ impl Desk {
         }
         if matches!(request, Request::ClearPluginInventory) {
             self.plugins = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexCatalog { port, consent } = &request {
+            self.codex_catalog = Some(codex_catalog::observe(*port, *consent));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexCatalog) {
+            self.codex_catalog = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -315,6 +332,8 @@ impl Desk {
             | Request::CheckLaunchers
             | Request::ImportPluginInventory { .. }
             | Request::ClearPluginInventory
+            | Request::ObserveCodexCatalog { .. }
+            | Request::ClearCodexCatalog
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -482,6 +501,7 @@ impl Desk {
                 .as_ref()
                 .map(|scanned| scanned.inventory.clone()),
             plugins: self.plugins.clone(),
+            codex_catalog: self.codex_catalog.clone(),
             workspaces: self
                 .state
                 .workspaces
