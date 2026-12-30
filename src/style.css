@@ -119,6 +119,16 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .commit-details { display: grid; min-width: 0; gap: 4px; }
 .row-patch { flex-basis: 100%; min-width: 0; }
 .recent-commits button { justify-self: start; }
+.activity-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 10px; }
+.activity-day { margin-block-start: 12px; }
+.activity-day h3 { margin: 0; font-size: 0.875rem; }
+.activity-day ol { margin-block-start: 4px; margin-inline-start: 4px; border-inline-start: 1px solid var(--border); }
+.worktree-evidence .activity-day li { position: relative; padding-inline: 14px 0; border-block-start: 0; }
+.activity-day li::before {
+  content: ""; position: absolute; inset-block-start: 15px; inset-inline-start: -4px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+}
+.activity-day li[data-activity="git"]::before { background: var(--accent); }
 .worktree-evidence button[aria-pressed="true"] { background: var(--selected); }
 .worktree-evidence li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px;
   padding-block: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }

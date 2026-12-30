@@ -13,6 +13,8 @@ Otherwise a restart can silently lose edits or change the selected draft.
 `Workspace::validated_draft_name` trims names and excludes ASCII-case-insensitive duplicates, except the selected name when renaming.
 The model uses two canonical name identities, plus the default selection, and two payload values.
 Rejected requests do not publish a candidate.
+Worktree activity is appended to that same candidate before persistence.
+The draft model projects away activity history; the Rust replay also checks that a failed write cannot publish a new event and that a successful retry persists exactly one event.
 `persist` writes, synchronizes and atomically replaces `workspace-v1.json` using a temporary file in the same directory.
 `Persist`, `Fail` and `Publish` model the replacement and the subsequent in-memory assignment.
 `Restart` loads the durable state before any new request.

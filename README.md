@@ -25,7 +25,9 @@ Refresh uses the local upstream ref without fetching it.
 Changed paths shows up to 100 entries, while the overview keeps the full count.
 Staged patches compare the index against HEAD.
 Merge commit previews use the first parent.
-Recent commits shows up to eight commits.
+The activity timeline combines recent Git commits and local worktree and draft events.
+Filter by source and select a commit to preview its patch.
+Local history keeps the latest 40 events without storing draft text.
 Git patch previews are bounded to 32 KiB of raw output and stay in memory.
 
 **Check agent launchers** in Settings inspects the desktop process PATH for

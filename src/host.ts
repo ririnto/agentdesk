@@ -3,12 +3,17 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 export type Language = "system" | "english" | "korean";
 export type Appearance = "system" | "light" | "dark";
 export type Preferences = { language: Language; appearance: Appearance };
+export type ActivityKind =
+  | "worktree_opened" | "worktree_reopened" | "worktree_closed"
+  | "draft_saved" | "draft_created" | "draft_duplicated" | "draft_renamed" | "draft_deleted";
+export type WorktreeActivity = { at: number; kind: ActivityKind };
 export type Workspace = {
   root: string;
   name: string;
   branch: string | null;
   changed: number;
   draft: string;
+  activity: WorktreeActivity[];
   session_drafts: { name: string; text: string }[];
   selected_session_draft: string | null;
   linked_worktrees: { root: string; branch: string | null }[];

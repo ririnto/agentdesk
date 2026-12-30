@@ -387,6 +387,7 @@ function App() {
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
+            activity={active.activity} locale={language === "korean" ? "ko" : "en"}
             stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
             readStagedPathDiff={row => void update({ kind: "read_staged_path_diff", root: active.root, row })}

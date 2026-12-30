@@ -1,4 +1,4 @@
-use agentdesk_core::{Desk, Error, Request, SessionDraft, Snapshot, Workspace};
+use agentdesk_core::{ActivityKind, Desk, Error, Request, SessionDraft, Snapshot, Workspace};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -169,8 +169,22 @@ fn failed_persist_does_not_publish_a_draft_in_memory() {
             name: "a".into(),
         })
         .unwrap();
+    let committed = workspace(&retry, &root);
+    assert_eq!(committed.selected_session_draft.as_deref(), Some("a"));
+    let previous_activity = &workspace(&prior, &root).activity;
+    assert_eq!(committed.activity.len(), previous_activity.len() + 1);
     assert_eq!(
-        workspace(&retry, &root).selected_session_draft.as_deref(),
-        Some("a")
+        &committed.activity[..previous_activity.len()],
+        previous_activity.as_slice()
+    );
+    assert_eq!(
+        committed.activity.last().unwrap().kind,
+        ActivityKind::DraftCreated
+    );
+    drop(desk);
+    let mut desk = Desk::load(&profile, "en").unwrap();
+    assert_eq!(
+        workspace(&desk.dispatch(Request::Snapshot).unwrap(), &root),
+        committed
     );
 }
