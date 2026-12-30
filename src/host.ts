@@ -39,7 +39,8 @@ export type SkillInventory = {
 };
 
 export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
-export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate";
+export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
+export type PluginImportInput = { state: "ready"; document: string } | { state: "too_large" | "read_failed" };
 export type PluginEntry = {
   id: string;
   name: string;
@@ -79,7 +80,7 @@ export type Snapshot = {
 };
 export type Request =
   | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" }
-  | { kind: "import_plugin_inventory"; document: string }
+  | { kind: "import_plugin_inventory"; input: PluginImportInput }
   | { kind: "scan_skills"; root: string }
   | { kind: "read_skill"; root: string; row: number }
   | { kind: "open"; path: string }

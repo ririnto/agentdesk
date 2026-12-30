@@ -2,24 +2,22 @@ import { useId, useState, type ChangeEvent } from "react";
 import type { Copy } from "./copy";
 import type { PluginInventory } from "./host";
 
-const MAX_IMPORT_BYTES = 1024 * 1024;
 const PAGE_SIZE = 20;
 
-export default function PluginCatalog({ inventory, text, language, unavailable, importDocument, clear }: {
+export default function PluginCatalog({ inventory, text, language, unavailable, reading, importFile, clear }: {
   inventory: PluginInventory | null;
   text: Copy;
   language: "english" | "korean";
   unavailable: boolean;
-  importDocument: (document: string) => Promise<void>;
-  clear: () => Promise<void>;
+  reading: boolean;
+  importFile: (file: File) => void;
+  clear: () => void;
 }) {
   const fileId = useId();
   const searchId = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "installed" | "available">("all");
   const [page, setPage] = useState(0);
-  const [reading, setReading] = useState(false);
-  const [fileProblem, setFileProblem] = useState<"too_large" | "read_failed">();
   const entries = inventory?.state === "ready" ? inventory.entries : [];
   const installed = entries.filter(entry => entry.installed).length;
   const visible = entries.filter(entry =>
@@ -28,29 +26,14 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
 
-  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file || disabled) return;
-    setReading(true);
-    setFileProblem(undefined);
     setPage(0);
     setQuery("");
     setFilter("all");
-    try {
-      if (file.size > MAX_IMPORT_BYTES) {
-        await clear();
-        setFileProblem("too_large");
-      } else {
-        const document = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-        await importDocument(document);
-      }
-    } catch {
-      await clear();
-      setFileProblem("read_failed");
-    } finally {
-      setReading(false);
-    }
+    importFile(file);
   }
 
   const date = inventory?.state === "ready" && inventory.imported_at !== null
@@ -63,13 +46,9 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     <div className="plugin-import">
       <label htmlFor={fileId}>{text.pluginImport}</label>
       <input id={fileId} type="file" accept=".json,application/json" disabled={disabled} onChange={event => void chooseFile(event)} />
-      {(inventory || fileProblem) && <button type="button" disabled={disabled} onClick={() => {
-        setFileProblem(undefined);
-        void clear();
-      }}>{text.pluginClear}</button>}
+      {inventory && <button type="button" disabled={disabled} onClick={clear}>{text.pluginClear}</button>}
     </div>
     {reading ? <p role="status">{text.pluginReading}</p>
-      : fileProblem ? <p role="alert">{fileProblem === "too_large" ? text.pluginImportProblems.too_large : text.pluginReadFailed}</p>
       : !inventory ? <p role="status">{text.pluginNotImported}</p>
       : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : <>
         <div className="plugin-provenance">

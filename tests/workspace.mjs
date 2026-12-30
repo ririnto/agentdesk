@@ -1012,7 +1012,47 @@ try {
   assert.equal(await compactPlugins.getByRole("listitem").count(), 2);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactPlugins.screenshot({ path: join(evidence, "plugin-inventory-ko.png") });
-  await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
+  const delayedInventory = join(fixture, "delayed-inventory.json");
+  await writeFile(delayedInventory, JSON.stringify({ installed: [localPlugin], available: [] }));
+  await afterDuplicate.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name !== "delayed-inventory.json") return original.call(this);
+      return new Promise((_, reject) => {
+        window.rejectDelayedInventory = () => {
+          File.prototype.arrayBuffer = original;
+          reject(new Error("Synthetic file read failure"));
+        };
+      });
+    };
+  });
+  await compactPlugins.getByLabel("Codex 목록 JSON 선택").setInputFiles(delayedInventory);
+  await afterDuplicate.waitForFunction(() => typeof window.rejectDelayedInventory === "function");
+  await compactPlugins.getByText("선택한 파일을 읽는 중…", { exact: true }).waitFor();
+  const workspaceButton = afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true });
+  const pluginRail = afterDuplicate.getByRole("navigation", { name: "워크트리" });
+  const selectedWorktree = pluginRail.getByRole("button", { name: "atlas-page-7 page-7" });
+  const otherWorktree = pluginRail.getByRole("button", { name: "repo-extra-6 main" });
+  assert.ok(await workspaceButton.isDisabled());
+  assert.ok(await otherWorktree.isDisabled());
+  await workspaceButton.evaluate(button => button.click());
+  await otherWorktree.evaluate(button => button.click());
+  assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
+  await afterDuplicate.keyboard.press("Control+k");
+  assert.equal(await afterDuplicate.locator(".switch-dialog").evaluate(dialog => dialog.open), false);
+  await afterDuplicate.getByText("설정", { exact: true }).click();
+  assert.ok(await afterDuplicate.getByLabel("언어").isDisabled());
+  assert.ok(await afterDuplicate.getByLabel("화면 모드").isDisabled());
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
+  await afterDuplicate.evaluate(() => window.rejectDelayedInventory());
+  await compactPlugins.getByRole("alert").filter({ hasText: "이 파일을 UTF-8 텍스트로 읽을 수 없습니다." }).waitFor();
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
+  assert.equal(await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).count(), 0);
+  assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
+  assert.equal(await afterDuplicate.getByLabel("언어").inputValue(), "korean");
+  assert.equal(await afterDuplicate.getByLabel("화면 모드").inputValue(), "dark");
+  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await workspaceButton.press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
   const profileAfterPlugins = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!profileAfterPlugins.includes("fixture-market") && !profileAfterPlugins.includes("fixture-secret"));

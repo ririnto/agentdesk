@@ -48,8 +48,17 @@ pub struct PluginEntry {
 pub enum ImportProblem {
     Invalid,
     TooLarge,
+    ReadFailed,
     TooMany,
     Duplicate,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PluginImportInput {
+    Ready { document: String },
+    TooLarge,
+    ReadFailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -176,7 +185,19 @@ fn parse(document: &str) -> Result<Vec<PluginEntry>, ImportProblem> {
     Ok(entries)
 }
 
-pub(crate) fn import(document: &str) -> PluginInventory {
+pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
+    match input {
+        PluginImportInput::Ready { document } => import(document),
+        PluginImportInput::TooLarge => PluginInventory::Invalid {
+            problem: ImportProblem::TooLarge,
+        },
+        PluginImportInput::ReadFailed => PluginInventory::Invalid {
+            problem: ImportProblem::ReadFailed,
+        },
+    }
+}
+
+fn import(document: &str) -> PluginInventory {
     match parse(document) {
         Ok(entries) => PluginInventory::Ready {
             imported_at: SystemTime::now()

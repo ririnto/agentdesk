@@ -7,7 +7,7 @@ import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
-import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
+import { send, type Appearance, type Language, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const SkillCatalog = lazy(() => import("./skill-catalog"));
 const PluginCatalog = lazy(() => import("./plugin-catalog"));
@@ -66,6 +66,15 @@ function savedDraft(workspace: Workspace | undefined): string {
   return workspace.session_drafts.find(item => item.name === workspace.selected_session_draft)?.text ?? workspace.draft;
 }
 
+async function readPluginFile(file: File): Promise<PluginImportInput> {
+  if (file.size > 1024 * 1024) return { state: "too_large" };
+  try {
+    return { state: "ready", document: new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()) };
+  } catch {
+    return { state: "read_failed" };
+  }
+}
+
 function App() {
   const [view, setView] = useState<Snapshot>();
   const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins">("workspace");
@@ -76,7 +85,8 @@ function App() {
   const [draftName, setDraftName] = useState("");
   const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"workspace" | "plugin_import" | null>(null);
+  const busy = pending !== null;
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
   const restoreWorkspaceFocus = useRef(false);
@@ -158,12 +168,15 @@ function App() {
     (selected ?? folderInput.current)?.focus();
   }, [busy, view?.active]);
 
-  async function update(request: Request, focusOpened = false) {
+  async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setBusy(true);
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : "workspace");
     setError(undefined);
     try {
+      const request: Request = operation.kind === "read_plugin_file"
+        ? { kind: "import_plugin_inventory", input: await readPluginFile(operation.file) }
+        : operation;
       const duplicatingDraft = request.kind === "duplicate_session_draft";
       const namingDraft = duplicatingDraft || request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
@@ -192,7 +205,7 @@ function App() {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -345,8 +358,9 @@ function App() {
         </nav>
         {view && workspaceView === "plugins" ? <Suspense fallback={null}>
           <PluginCatalog inventory={view.plugins} text={text} language={language}
-            unavailable={busy || composing} importDocument={document => update({ kind: "import_plugin_inventory", document })}
-            clear={() => update({ kind: "clear_plugin_inventory" })} />
+            unavailable={busy || composing} reading={pending === "plugin_import"}
+            importFile={file => void update({ kind: "read_plugin_file", file })}
+            clear={() => void update({ kind: "clear_plugin_inventory" })} />
         </Suspense> : active && view ? <>
           {workspaceView === "skills" ? <Suspense fallback={null}>
             <SkillCatalog key={active.root} inventory={view.skills} text={text}

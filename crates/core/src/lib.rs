@@ -9,7 +9,8 @@ pub use git::{
 use git::{InspectError, Worktree, WorktreeEvidence};
 pub use launchers::{Discovery, Launcher, LauncherEvidence};
 pub use plugins::{
-    AuthPolicy, ImportProblem, InstallPolicy, PluginEntry, PluginInventory, SourceKind,
+    AuthPolicy, ImportProblem, InstallPolicy, PluginEntry, PluginImportInput, PluginInventory,
+    SourceKind,
 };
 use serde::{Deserialize, Serialize};
 pub use skills::{
@@ -53,7 +54,7 @@ pub struct Preferences {
 pub enum Request {
     Snapshot,
     CheckLaunchers,
-    ImportPluginInventory { document: String },
+    ImportPluginInventory { input: PluginImportInput },
     ClearPluginInventory,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
@@ -225,8 +226,8 @@ impl Desk {
             self.launchers = launchers::discover(std::env::var_os("PATH").as_deref());
             return Ok(self.snapshot());
         }
-        if let Request::ImportPluginInventory { document } = &request {
-            self.plugins = Some(plugins::import(document));
+        if let Request::ImportPluginInventory { input } = &request {
+            self.plugins = Some(plugins::import_input(input));
             return Ok(self.snapshot());
         }
         if matches!(request, Request::ClearPluginInventory) {
@@ -624,7 +625,9 @@ mod tests {
         let document = r#"{"installed":[{"pluginId":"fixture@market","name":"fixture","marketplaceName":"market","version":null,"installed":true,"enabled":false,"source":{"source":"local","path":"/private/not-read"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"}],"available":[]}"#;
         let imported = desk
             .dispatch(Request::ImportPluginInventory {
-                document: document.into(),
+                input: PluginImportInput::Ready {
+                    document: document.into(),
+                },
             })
             .unwrap();
         assert!(
@@ -639,17 +642,29 @@ mod tests {
                 .plugins
                 .is_none()
         );
-        let replaced = desk
-            .dispatch(Request::ImportPluginInventory {
-                document: "{".into(),
-            })
-            .unwrap();
-        assert!(matches!(
-            replaced.plugins,
-            Some(PluginInventory::Invalid {
-                problem: ImportProblem::Invalid
-            })
-        ));
+        for (input, problem) in [
+            (
+                PluginImportInput::Ready {
+                    document: "{".into(),
+                },
+                ImportProblem::Invalid,
+            ),
+            (PluginImportInput::TooLarge, ImportProblem::TooLarge),
+            (PluginImportInput::ReadFailed, ImportProblem::ReadFailed),
+        ] {
+            let ready = desk
+                .dispatch(Request::ImportPluginInventory {
+                    input: PluginImportInput::Ready {
+                        document: document.into(),
+                    },
+                })
+                .unwrap();
+            assert!(matches!(ready.plugins, Some(PluginInventory::Ready { .. })));
+            let replaced = desk
+                .dispatch(Request::ImportPluginInventory { input })
+                .unwrap();
+            assert_eq!(replaced.plugins, Some(PluginInventory::Invalid { problem }));
+        }
         assert!(
             desk.dispatch(Request::ClearPluginInventory)
                 .unwrap()
