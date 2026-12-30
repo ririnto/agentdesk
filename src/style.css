@@ -137,6 +137,24 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 }
 .schema-stage .topology-toolbar button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .topology-note { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.topology-view { display: grid; gap: 8px; }
+.topology-content { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; }
+.topology-graph { flex: 1 1 24rem; min-width: 0; }
+.topology-inspector {
+  flex: 1 1 14rem; min-width: 0; padding: 12px; border: 1px solid var(--border);
+  border-radius: 6px; display: grid; gap: 8px; overflow-wrap: anywhere;
+}
+.topology-inspector h3 { margin: 0; font-size: 0.875rem; color: var(--muted); }
+.topology-inspector-name { font-size: 1.125rem; font-weight: 600; }
+.topology-inspector dl { display: grid; gap: 8px; margin: 0; }
+.topology-inspector dt { color: var(--muted); font-size: 0.8rem; }
+.topology-inspector dd { margin: 0; }
+.schema-stage .topology-inspector button {
+  padding: 7px 10px; min-height: 38px;
+  border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--accent); color: var(--accent-text);
+}
+.schema-stage .topology-inspector button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .topology { position: relative; }
 .topology-lines { position: absolute; inset: 0; pointer-events: none; }
 .schema-stage .topology-node {
@@ -155,7 +173,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .topology-node span { color: var(--muted); font-size: 0.8rem; }
 .topology-summary { display: grid; gap: 8px; padding-block: 4px; justify-items: center; }
 .schema-stage .topology-summary .topology-node {
-  position: static; transform: none; width: 100%; max-width: 12rem; align-self: stretch;
+  position: static; transform: none; width: 100%; max-width: 16rem; align-self: stretch;
 }
 .topology-summary .topology-node strong, .topology-summary .topology-node span {
   white-space: normal; overflow-wrap: anywhere;

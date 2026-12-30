@@ -101,4 +101,8 @@ as clean or changed at their individual last Git check, not live activity.
 Select a repository to drill into its worktrees without switching the editor.
 Use **Current repository only** to focus on related worktrees.
 The buttons support keyboard selection with or without WebGL2.
+Turn on **Inspect worktrees** to view a node's branch, path, last recorded Git
+status and named draft count without switching the editor. Choose **Switch to
+worktree** in the inspector to switch explicitly; the previous draft is saved
+by the normal workspace switch. Turn inspection off for direct node switching.
 Native Rust handles local Git and persistence. The frontend requires no Wasm.
