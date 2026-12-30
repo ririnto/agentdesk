@@ -479,6 +479,66 @@ fn git_command(path: &Path, args: &[&str]) -> Command {
     command
 }
 
+pub(crate) fn commit_identity(
+    path: &Path,
+    commit: &crate::integration::GitId,
+) -> Option<(crate::integration::GitId, Vec<crate::integration::GitId>)> {
+    use crate::integration::GitId;
+    // Grafts can rewrite the displayed parents without changing a commit ID.
+    let empty = tempfile::tempdir().ok()?;
+    let output = git_command(
+        path,
+        &[
+            "show",
+            "-s",
+            "--no-notes",
+            "--no-show-signature",
+            "--format=%H %T %P",
+            commit.as_str(),
+            "--",
+        ],
+    )
+    .env("GIT_NO_REPLACE_OBJECTS", "1")
+    .env("GIT_GRAFT_FILE", empty.path().join("grafts"))
+    .output()
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut fields = std::str::from_utf8(&output.stdout).ok()?.split_whitespace();
+    let resolved = GitId::try_from(fields.next()?.to_owned()).ok()?;
+    if &resolved != commit {
+        return None;
+    }
+    let tree = GitId::try_from(fields.next()?.to_owned()).ok()?;
+    let parents = fields
+        .map(|field| GitId::try_from(field.to_owned()))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    Some((tree, parents))
+}
+
+pub(crate) fn is_ancestor(
+    path: &Path,
+    base: &crate::integration::GitId,
+    head: &crate::integration::GitId,
+) -> bool {
+    let Ok(empty) = tempfile::tempdir() else {
+        return false;
+    };
+    git_command(
+        path,
+        &["merge-base", "--is-ancestor", base.as_str(), head.as_str()],
+    )
+    .env("GIT_NO_REPLACE_OBJECTS", "1")
+    .env("GIT_GRAFT_FILE", empty.path().join("grafts"))
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

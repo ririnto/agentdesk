@@ -1,6 +1,7 @@
 mod codex_catalog;
 pub mod execution;
 mod git;
+pub mod github_evidence;
 pub mod integration;
 mod launchers;
 mod plugins;

@@ -79,3 +79,35 @@ The first, second, third and fifth controls are tested by
 The fourth and sixth use
 `formal_queue_simulated_schedule_never_exposes_a_live_permit`.
 Require a compiled test that fails an assertion, then rerun the intact suite.
+
+## External evidence boundary
+
+The read-only [GitHub evidence adapter](../../../../../crates/core/src/github_evidence.rs)
+reads an explicitly selected pull request, workflow ID and path, and run
+attempt using GitHub's [workflow runs] and [workflow jobs] REST interfaces.
+It treats the API run and job head SHA as metadata, not the tested checkout.
+A separate caller-supplied checkout claim names each job's reported
+commit; local Git verifies its tree and either the exact base/head parent
+pair of a synthetic merge or base ancestry of a direct head checkout.
+Replacement refs and local graft overrides cannot substitute these identities.
+Missing local Git objects, ambiguous required names, missing or nonpassing
+jobs, mismatched run attempts and changed PR or run metadata block evidence.
+The adapter reads at most 100 jobs from one workflow attempt; incomplete
+responses fail closed.
+Required jobs are explicit per attempt, not inferred from workflow names or
+the aggregate run result.
+A caller using multiple required workflows must observe each separately.
+
+The adapter does not authenticate the observer or obtain trusted checkout
+provenance.
+Matching claims establish consistency only, not that a runner tested the
+claimed object.
+It does not fetch Git objects, perform network writes, or grant merge
+authority.
+A successful read is a point-in-time observation, not an atomic guarantee
+that the base remains current.
+Durable review/worktree identity and a server-enforced exact-base merge
+operation remain separate requirements for live integration.
+
+[workflow runs]: https://docs.github.com/en/rest/actions/workflow-runs
+[workflow jobs]: https://docs.github.com/en/rest/actions/workflow-jobs

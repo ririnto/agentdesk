@@ -1,0 +1,822 @@
+//! Read-only observations of one explicitly selected GitHub Actions run.
+
+use crate::integration::{GitId, PullRequest};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    num::NonZeroU64,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+const MAX_JOBS: usize = 100;
+
+#[derive(Debug, Clone)]
+pub struct EvidenceTarget {
+    pub owner: String,
+    pub repository: String,
+    pub pull_request: PullRequest,
+    pub head: GitId,
+    pub base: GitId,
+    /// Expected integration tree, not the API's run-head identifier.
+    pub tree: GitId,
+    pub workflow: NonZeroU64,
+    pub workflow_path: String,
+    pub run: NonZeroU64,
+    pub required_jobs: BTreeSet<String>,
+}
+
+/// Caller-supplied assertion scoped to an individual job; not authenticated
+/// job provenance. The raw GitHub run/job response cannot supply this claim.
+#[derive(Debug, Clone)]
+pub struct CheckoutClaim {
+    pub run: NonZeroU64,
+    pub attempt: NonZeroU64,
+    pub job: NonZeroU64,
+    pub commit: GitId,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+/// A matching local commit establishes consistency, not runner provenance.
+pub enum Checkout {
+    Unknown,
+    Head { commit: GitId, tree: GitId },
+    SyntheticMerge { commit: GitId, tree: GitId },
+    Mismatch,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Missing,
+    Ambiguous,
+    Pending,
+    Failed,
+    Cancelled,
+    Skipped,
+    Other,
+    Passed,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Queued,
+    InProgress,
+    Waiting,
+    Requested,
+    Pending,
+    Completed,
+    Other,
+}
+
+impl JobStatus {
+    fn read(status: &str) -> Self {
+        match status {
+            "queued" => Self::Queued,
+            "in_progress" => Self::InProgress,
+            "waiting" => Self::Waiting,
+            "requested" => Self::Requested,
+            "pending" => Self::Pending,
+            "completed" => Self::Completed,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobConclusion {
+    Success,
+    Failure,
+    Cancelled,
+    Skipped,
+    Neutral,
+    TimedOut,
+    ActionRequired,
+    Stale,
+    Other,
+}
+
+impl JobConclusion {
+    fn read(conclusion: &str) -> Self {
+        match conclusion {
+            "success" => Self::Success,
+            "failure" => Self::Failure,
+            "cancelled" => Self::Cancelled,
+            "skipped" => Self::Skipped,
+            "neutral" => Self::Neutral,
+            "timed_out" => Self::TimedOut,
+            "action_required" => Self::ActionRequired,
+            "stale" => Self::Stale,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct JobEvidence {
+    pub name: String,
+    pub id: Option<NonZeroU64>,
+    pub state: JobState,
+    pub status: Option<JobStatus>,
+    pub conclusion: Option<JobConclusion>,
+    pub checkout_claim_match: Checkout,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RunEvidence {
+    pub pull_request: PullRequest,
+    pub pr_head: GitId,
+    pub base: GitId,
+    pub expected_tree: GitId,
+    pub run: NonZeroU64,
+    pub attempt: NonZeroU64,
+    pub workflow: NonZeroU64,
+    pub workflow_path: String,
+    pub api_head: GitId,
+    pub jobs: Vec<JobEvidence>,
+}
+
+impl RunEvidence {
+    /// Whether reported job outcomes and supplied checkout claims agree with
+    /// the local expected identities. This does not authenticate the claims
+    /// or grant merge authority.
+    pub fn all_required_job_claims_match(&self) -> bool {
+        !self.jobs.is_empty()
+            && self.jobs.iter().all(|job| {
+                job.state == JobState::Passed
+                    && matches!(
+                        job.checkout_claim_match,
+                        Checkout::Head { .. } | Checkout::SyntheticMerge { .. }
+                    )
+            })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EvidenceError {
+    InvalidTarget,
+    Unavailable,
+    InvalidResponse,
+    StalePullRequest,
+    IncompatibleRun,
+    ChangedDuringRead,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Revision {
+    sha: GitId,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Pull {
+    number: NonZeroU64,
+    head: Revision,
+    base: Revision,
+    state: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct RunPull {
+    number: NonZeroU64,
+    head: Revision,
+    base: Revision,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Run {
+    id: NonZeroU64,
+    run_attempt: NonZeroU64,
+    workflow_id: NonZeroU64,
+    path: String,
+    event: String,
+    head_sha: GitId,
+    status: String,
+    conclusion: Option<String>,
+    pull_requests: Vec<RunPull>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Job {
+    id: NonZeroU64,
+    run_id: NonZeroU64,
+    run_attempt: NonZeroU64,
+    head_sha: GitId,
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Jobs {
+    total_count: usize,
+    jobs: Vec<Job>,
+}
+
+/// Explicitly reads one GitHub-hosted PR run and checks caller-supplied
+/// checkout claims. The result is non-authoritative: the observer's identity
+/// and runner provenance are not authenticated. Never launches a workflow,
+/// fetches Git objects, or grants a merge permit.
+pub fn inspect(
+    repository: &Path,
+    target: &EvidenceTarget,
+    claims: &[CheckoutClaim],
+) -> Result<RunEvidence, EvidenceError> {
+    inspect_with(repository, target, claims, github_get)
+}
+
+fn github_get(endpoint: &str) -> Result<Vec<u8>, EvidenceError> {
+    let mut child = Command::new("gh")
+        .args([
+            "api",
+            "--hostname",
+            "github.com",
+            "--method",
+            "GET",
+            endpoint,
+        ])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_PAGER", "cat")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| EvidenceError::Unavailable)?;
+    let mut bytes = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(MAX_RESPONSE + 1)
+        .read_to_end(&mut bytes);
+    if result.is_err() || bytes.len() as u64 > MAX_RESPONSE {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(EvidenceError::Unavailable);
+    }
+    let status = child.wait().map_err(|_| EvidenceError::Unavailable)?;
+    if !status.success() {
+        return Err(EvidenceError::Unavailable);
+    }
+    Ok(bytes)
+}
+
+fn read<T: for<'a> Deserialize<'a>>(
+    get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+    endpoint: &str,
+) -> Result<T, EvidenceError> {
+    let bytes = get(endpoint)?;
+    if bytes.len() as u64 > MAX_RESPONSE {
+        return Err(EvidenceError::InvalidResponse);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| EvidenceError::InvalidResponse)
+}
+
+fn valid_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn inspect_with(
+    repository: &Path,
+    target: &EvidenceTarget,
+    claims: &[CheckoutClaim],
+    mut get: impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+) -> Result<RunEvidence, EvidenceError> {
+    if !valid_segment(&target.owner)
+        || !valid_segment(&target.repository)
+        || !target.workflow_path.starts_with(".github/workflows/")
+        || target.workflow_path.len() > 256
+        || target.required_jobs.is_empty()
+        || target.required_jobs.len() > MAX_JOBS
+        || target
+            .required_jobs
+            .iter()
+            .any(|name| name.is_empty() || name.len() > 256 || name.chars().any(char::is_control))
+        || claims.len() > MAX_JOBS
+    {
+        return Err(EvidenceError::InvalidTarget);
+    }
+    let prefix = format!("repos/{}/{}", target.owner, target.repository);
+    let pull_endpoint = format!("{prefix}/pulls/{}", target.pull_request.0);
+    let run_endpoint = format!("{prefix}/actions/runs/{}", target.run);
+    let pull: Pull = read(&mut get, &pull_endpoint)?;
+    if pull.number != target.pull_request.0
+        || pull.state != "open"
+        || pull.base.sha != target.base
+        || pull.head.sha != target.head
+    {
+        return Err(EvidenceError::StalePullRequest);
+    }
+    let run: Run = read(&mut get, &run_endpoint)?;
+    if run.id != target.run
+        || run.workflow_id != target.workflow
+        || run.path != target.workflow_path
+        || run.event != "pull_request"
+        || run.head_sha != target.head
+        || run.pull_requests.len() != 1
+        || run.pull_requests[0].number != target.pull_request.0
+        || run.pull_requests[0].base != pull.base
+        || run.pull_requests[0].head != pull.head
+    {
+        return Err(EvidenceError::IncompatibleRun);
+    }
+    let jobs_endpoint = format!(
+        "{run_endpoint}/attempts/{}/jobs?per_page={MAX_JOBS}",
+        run.run_attempt
+    );
+    let jobs: Jobs = read(&mut get, &jobs_endpoint)?;
+    if jobs.jobs.len() > MAX_JOBS || jobs.total_count != jobs.jobs.len() {
+        return Err(EvidenceError::InvalidResponse);
+    }
+    let mut ids = BTreeSet::new();
+    let mut by_name: BTreeMap<&str, Vec<&Job>> = BTreeMap::new();
+    for job in &jobs.jobs {
+        if !ids.insert(job.id)
+            || job.run_id != run.id
+            || job.run_attempt != run.run_attempt
+            || job.head_sha != run.head_sha
+        {
+            return Err(EvidenceError::InvalidResponse);
+        }
+        by_name.entry(&job.name).or_default().push(job);
+    }
+    let results = target
+        .required_jobs
+        .iter()
+        .map(|name| {
+            let (id, state, checkout, status, conclusion) =
+                match by_name.get(name.as_str()).map(Vec::as_slice) {
+                    None => (None, JobState::Missing, Checkout::Unknown, None, None),
+                    Some([job]) => {
+                        let state = match (job.status.as_str(), job.conclusion.as_deref()) {
+                            ("completed", Some("success")) => JobState::Passed,
+                            ("completed", Some("failure" | "timed_out" | "action_required")) => {
+                                JobState::Failed
+                            }
+                            ("completed", Some("cancelled")) => JobState::Cancelled,
+                            ("completed", Some("skipped")) => JobState::Skipped,
+                            ("completed", _) => JobState::Other,
+                            _ => JobState::Pending,
+                        };
+                        let mut matching = claims.iter().filter(|o| {
+                            o.job == job.id && o.run == run.id && o.attempt == run.run_attempt
+                        });
+                        let checkout = match (matching.next(), matching.next()) {
+                            (Some(observation), None) => {
+                                inspect_checkout(repository, target, &observation.commit)
+                            }
+                            (None, _) => Checkout::Unknown,
+                            _ => Checkout::Mismatch,
+                        };
+                        (
+                            Some(job.id),
+                            state,
+                            checkout,
+                            Some(JobStatus::read(&job.status)),
+                            job.conclusion.as_deref().map(JobConclusion::read),
+                        )
+                    }
+                    _ => (None, JobState::Ambiguous, Checkout::Unknown, None, None),
+                };
+            JobEvidence {
+                name: name.clone(),
+                id,
+                state,
+                checkout_claim_match: checkout,
+                status,
+                conclusion,
+            }
+        })
+        .collect();
+    // Do not present a snapshot as current if the PR or run changed while reading.
+    if read::<Pull>(&mut get, &pull_endpoint)? != pull
+        || read::<Run>(&mut get, &run_endpoint)? != run
+    {
+        return Err(EvidenceError::ChangedDuringRead);
+    }
+    Ok(RunEvidence {
+        pull_request: target.pull_request,
+        pr_head: target.head.clone(),
+        base: target.base.clone(),
+        expected_tree: target.tree.clone(),
+        run: run.id,
+        attempt: run.run_attempt,
+        workflow: run.workflow_id,
+        workflow_path: run.path,
+        api_head: run.head_sha,
+        jobs: results,
+    })
+}
+
+fn inspect_checkout(repository: &Path, target: &EvidenceTarget, commit: &GitId) -> Checkout {
+    let Some((tree, parents)) = crate::git::commit_identity(repository, commit) else {
+        return Checkout::Unknown;
+    };
+    if tree != target.tree {
+        return Checkout::Mismatch;
+    }
+    if commit == &target.head && crate::git::is_ancestor(repository, &target.base, commit) {
+        return Checkout::Head {
+            commit: commit.clone(),
+            tree,
+        };
+    }
+    if parents.len() == 2 && parents[0] == target.base && parents[1] == target.head {
+        return Checkout::SyntheticMerge {
+            commit: commit.clone(),
+            tree,
+        };
+    }
+    Checkout::Mismatch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::{fs, process::Command};
+
+    fn git(path: &Path, arguments: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn id(path: &Path, revision: &str) -> GitId {
+        GitId::try_from(git(path, &["rev-parse", revision])).unwrap()
+    }
+
+    struct Fixture {
+        directory: tempfile::TempDir,
+        target: EvidenceTarget,
+        merge: GitId,
+        wrong_tree: GitId,
+        wrong_parents: GitId,
+    }
+
+    fn fixture() -> Fixture {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        git(path, &["init", "-q", "-b", "main"]);
+        git(path, &["commit", "--allow-empty", "-qm", "initial"]);
+        git(path, &["switch", "-qc", "feature"]);
+        fs::write(path.join("feature.txt"), "feature").unwrap();
+        git(path, &["add", "feature.txt"]);
+        git(path, &["commit", "-qm", "feature"]);
+        let head = id(path, "HEAD");
+        git(path, &["switch", "-q", "main"]);
+        fs::write(path.join("base.txt"), "base").unwrap();
+        git(path, &["add", "base.txt"]);
+        git(path, &["commit", "-qm", "base"]);
+        let base = id(path, "HEAD");
+        git(path, &["merge", "--no-ff", "--no-edit", "feature"]);
+        let merge = id(path, "HEAD");
+        let tree = id(path, "HEAD^{tree}");
+        let wrong_tree = GitId::try_from(git(
+            path,
+            &[
+                "commit-tree",
+                id(path, "feature^{tree}").as_str(),
+                "-p",
+                base.as_str(),
+                "-p",
+                head.as_str(),
+                "-m",
+                "wrong tree",
+            ],
+        ))
+        .unwrap();
+        let wrong_parents = GitId::try_from(git(
+            path,
+            &[
+                "commit-tree",
+                tree.as_str(),
+                "-p",
+                head.as_str(),
+                "-p",
+                base.as_str(),
+                "-m",
+                "wrong parents",
+            ],
+        ))
+        .unwrap();
+        Fixture {
+            directory,
+            merge,
+            wrong_tree,
+            wrong_parents,
+            target: EvidenceTarget {
+                owner: "example".into(),
+                repository: "sample".into(),
+                pull_request: PullRequest(NonZeroU64::new(97).unwrap()),
+                head,
+                base,
+                tree,
+                workflow: NonZeroU64::new(42).unwrap(),
+                workflow_path: ".github/workflows/checks.yaml".into(),
+                run: NonZeroU64::new(100).unwrap(),
+                required_jobs: ["Linux".to_owned(), "Windows".to_owned()].into(),
+            },
+        }
+    }
+
+    fn responses(target: &EvidenceTarget) -> (Value, Value, Value) {
+        let pull = json!({"number":97, "state":"open", "head":{"sha":target.head}, "base":{"sha":target.base}});
+        let run = json!({
+            "id":100, "run_attempt":2, "workflow_id":42, "path":".github/workflows/checks.yaml",
+            "event":"pull_request", "head_sha":target.head, "status":"completed", "conclusion":"success",
+            "pull_requests":[{"number":97,"head":{"sha":target.head},"base":{"sha":target.base}}]
+        });
+        let job = |name, id| {
+            json!({
+                "id":id,"run_id":100,"run_attempt":2,"head_sha":target.head,
+                "name":name,"status":"completed","conclusion":"success"
+            })
+        };
+        let jobs = json!({"total_count":2,"jobs":[job("Linux",200),job("Windows",201)]});
+        (pull, run, jobs)
+    }
+
+    fn observe(commit: &GitId, job: u64) -> CheckoutClaim {
+        CheckoutClaim {
+            run: NonZeroU64::new(100).unwrap(),
+            attempt: NonZeroU64::new(2).unwrap(),
+            job: NonZeroU64::new(job).unwrap(),
+            commit: commit.clone(),
+        }
+    }
+
+    fn inspect_fixture(
+        fixture: &Fixture,
+        claims: &[CheckoutClaim],
+        pull: Value,
+        run: Value,
+        jobs: Value,
+    ) -> Result<RunEvidence, EvidenceError> {
+        let ref_before = git(fixture.directory.path(), &["rev-parse", "HEAD"]);
+        let result = inspect_with(
+            fixture.directory.path(),
+            &fixture.target,
+            claims,
+            |endpoint| {
+                let value = match endpoint {
+                    "repos/example/sample/pulls/97" => &pull,
+                    "repos/example/sample/actions/runs/100" => &run,
+                    "repos/example/sample/actions/runs/100/attempts/2/jobs?per_page=100" => &jobs,
+                    _ => panic!("unexpected endpoint {endpoint}"),
+                };
+                Ok(serde_json::to_vec(value).unwrap())
+            },
+        );
+        assert_eq!(
+            git(fixture.directory.path(), &["rev-parse", "HEAD"]),
+            ref_before
+        );
+        assert_eq!(
+            git(fixture.directory.path(), &["status", "--porcelain"]),
+            ""
+        );
+        result
+    }
+
+    #[test]
+    fn run_head_is_not_checkout_and_synthetic_merge_needs_exact_tree_and_parents() {
+        let fixture = fixture();
+        let (pull, run, jobs) = responses(&fixture.target);
+        let read = |claims: &[CheckoutClaim]| {
+            inspect_fixture(&fixture, claims, pull.clone(), run.clone(), jobs.clone()).unwrap()
+        };
+        let none = read(&[]);
+        assert!(!none.all_required_job_claims_match());
+        assert_eq!(none.jobs[0].checkout_claim_match, Checkout::Unknown);
+        let missing_commit = GitId::try_from("f".repeat(40)).unwrap();
+        let missing = read(&[observe(&missing_commit, 200), observe(&fixture.merge, 201)]);
+        assert_eq!(missing.jobs[0].checkout_claim_match, Checkout::Unknown);
+        assert!(!missing.all_required_job_claims_match());
+        let observed = read(&[observe(&fixture.merge, 200), observe(&fixture.merge, 201)]);
+        assert!(observed.all_required_job_claims_match());
+        assert_eq!(
+            observed.jobs[0].checkout_claim_match,
+            Checkout::SyntheticMerge {
+                commit: fixture.merge.clone(),
+                tree: fixture.target.tree.clone(),
+            }
+        );
+        for wrong in [
+            &fixture.target.head,
+            &fixture.wrong_tree,
+            &fixture.wrong_parents,
+        ] {
+            let result = read(&[observe(wrong, 200), observe(&fixture.merge, 201)]);
+            assert_eq!(result.jobs[0].checkout_claim_match, Checkout::Mismatch);
+            assert!(!result.all_required_job_claims_match());
+        }
+        let mut stale = observe(&fixture.merge, 200);
+        stale.attempt = NonZeroU64::new(1).unwrap();
+        assert_eq!(
+            read(&[stale, observe(&fixture.merge, 201)]).jobs[0].checkout_claim_match,
+            Checkout::Unknown
+        );
+        let duplicate = read(&[
+            observe(&fixture.merge, 200),
+            observe(&fixture.merge, 200),
+            observe(&fixture.merge, 201),
+        ]);
+        assert_eq!(duplicate.jobs[0].checkout_claim_match, Checkout::Mismatch);
+    }
+
+    #[test]
+    fn missing_duplicate_skipped_pending_and_stale_job_are_never_success_evidence() {
+        let fixture = fixture();
+        let (pull, run, jobs) = responses(&fixture.target);
+        let observations = [observe(&fixture.merge, 200), observe(&fixture.merge, 201)];
+        let read = |jobs| inspect_fixture(&fixture, &observations, pull.clone(), run.clone(), jobs);
+        let mut changed = jobs.clone();
+        changed["jobs"][0]["status"] = json!("queued");
+        changed["jobs"][0]["conclusion"] = Value::Null;
+        assert_eq!(read(changed).unwrap().jobs[0].state, JobState::Pending);
+        for (conclusion, state) in [
+            ("skipped", JobState::Skipped),
+            ("failure", JobState::Failed),
+            ("cancelled", JobState::Cancelled),
+            ("neutral", JobState::Other),
+        ] {
+            let mut changed = jobs.clone();
+            changed["jobs"][0]["conclusion"] = json!(conclusion);
+            let evidence = read(changed).unwrap();
+            assert_eq!(evidence.jobs[0].state, state);
+            assert!(!evidence.all_required_job_claims_match());
+        }
+        let mut changed = jobs.clone();
+        changed["jobs"][0]["name"] = json!("Windows");
+        let evidence = read(changed).unwrap();
+        assert_eq!(evidence.jobs[0].state, JobState::Missing);
+        assert_eq!(evidence.jobs[1].state, JobState::Ambiguous);
+        let mut changed = jobs.clone();
+        changed["jobs"][0]["run_attempt"] = json!(1);
+        assert_eq!(read(changed), Err(EvidenceError::InvalidResponse));
+        let mut changed = jobs.clone();
+        changed["jobs"][0]["run_id"] = json!(99);
+        assert_eq!(read(changed), Err(EvidenceError::InvalidResponse));
+        let mut changed = jobs.clone();
+        changed["total_count"] = json!(101);
+        assert_eq!(read(changed), Err(EvidenceError::InvalidResponse));
+        let mut changed = jobs;
+        changed["jobs"][0]["id"] = json!(201);
+        assert_eq!(read(changed), Err(EvidenceError::InvalidResponse));
+    }
+
+    #[test]
+    fn stale_pr_and_incompatible_workflow_and_changed_attempt_are_rejected() {
+        let fixture = fixture();
+        let (pull, run, jobs) = responses(&fixture.target);
+        let observations = [observe(&fixture.merge, 200), observe(&fixture.merge, 201)];
+        let mut stale = pull.clone();
+        stale["base"]["sha"] = json!(fixture.target.head);
+        assert_eq!(
+            inspect_fixture(&fixture, &observations, stale, run.clone(), jobs.clone()),
+            Err(EvidenceError::StalePullRequest)
+        );
+
+        for (field, replacement) in [
+            ("path", json!(".github/workflows/untrusted.yaml")),
+            ("workflow_id", json!(43)),
+            ("event", json!("push")),
+            ("head_sha", json!(fixture.target.base)),
+            ("pull_requests", json!([])),
+        ] {
+            let mut changed = run.clone();
+            changed[field] = replacement;
+            assert_eq!(
+                inspect_fixture(&fixture, &observations, pull.clone(), changed, jobs.clone()),
+                Err(EvidenceError::IncompatibleRun)
+            );
+        }
+        let mut second_run = false;
+        let result = inspect_with(
+            fixture.directory.path(),
+            &fixture.target,
+            &observations,
+            |endpoint| {
+                let value = match endpoint {
+                    "repos/example/sample/pulls/97" => pull.clone(),
+                    "repos/example/sample/actions/runs/100" => {
+                        let mut current = run.clone();
+                        if second_run {
+                            current["run_attempt"] = json!(3);
+                        }
+                        second_run = true;
+                        current
+                    }
+                    "repos/example/sample/actions/runs/100/attempts/2/jobs?per_page=100" => {
+                        jobs.clone()
+                    }
+                    _ => panic!("unexpected endpoint {endpoint}"),
+                };
+                Ok(serde_json::to_vec(&value).unwrap())
+            },
+        );
+        assert_eq!(result, Err(EvidenceError::ChangedDuringRead));
+    }
+
+    #[test]
+    fn local_grafts_cannot_forge_checkout_parents_or_base_ancestry() {
+        let mut fixture = fixture();
+        let graft_file = fixture.directory.path().join(".git/info/grafts");
+        fs::write(
+            &graft_file,
+            format!(
+                "{} {} {}\n",
+                fixture.wrong_parents.as_str(),
+                fixture.target.base.as_str(),
+                fixture.target.head.as_str()
+            ),
+        )
+        .unwrap();
+        let (pull, run, jobs) = responses(&fixture.target);
+        let observations = [
+            observe(&fixture.wrong_parents, 200),
+            observe(&fixture.merge, 201),
+        ];
+        let result = inspect_fixture(&fixture, &observations, pull, run, jobs).unwrap();
+        assert_eq!(result.jobs[0].checkout_claim_match, Checkout::Mismatch);
+        assert_eq!(
+            result.jobs[1].checkout_claim_match,
+            Checkout::SyntheticMerge {
+                commit: fixture.merge.clone(),
+                tree: fixture.target.tree.clone()
+            }
+        );
+
+        fixture.target.tree = id(fixture.directory.path(), "feature^{tree}");
+        fs::write(
+            &graft_file,
+            format!(
+                "{} {}\n",
+                fixture.target.head.as_str(),
+                fixture.target.base.as_str()
+            ),
+        )
+        .unwrap();
+        let (pull, run, jobs) = responses(&fixture.target);
+        let observations = [
+            observe(&fixture.target.head, 200),
+            observe(&fixture.target.head, 201),
+        ];
+        let result = inspect_fixture(&fixture, &observations, pull, run, jobs).unwrap();
+        assert_eq!(result.jobs[0].checkout_claim_match, Checkout::Mismatch);
+        assert!(!result.all_required_job_claims_match());
+    }
+
+    #[test]
+    fn direct_head_checkout_requires_base_ancestry() {
+        let mut fixture = fixture();
+        fixture.target.tree = id(fixture.directory.path(), "feature^{tree}");
+        let (pull, run, jobs) = responses(&fixture.target);
+        let observations = [
+            observe(&fixture.target.head, 200),
+            observe(&fixture.target.head, 201),
+        ];
+        let result = inspect_fixture(&fixture, &observations, pull, run, jobs).unwrap();
+        assert_eq!(result.jobs[0].checkout_claim_match, Checkout::Mismatch);
+
+        fixture.target.base = id(fixture.directory.path(), "feature^");
+        let (pull, run, jobs) = responses(&fixture.target);
+        let result = inspect_fixture(&fixture, &observations, pull, run, jobs).unwrap();
+        assert!(result.all_required_job_claims_match());
+        assert_eq!(
+            result.jobs[0].checkout_claim_match,
+            Checkout::Head {
+                commit: fixture.target.head.clone(),
+                tree: fixture.target.tree.clone()
+            }
+        );
+    }
+}
