@@ -139,6 +139,26 @@ try {
   await upstream.waitFor({ state: "hidden" });
   await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
+  const repositoryOverview = page.getByRole("button", { name: "Repositories", exact: true });
+  await repositoryOverview.press("Enter");
+  const repositoryGraph = page.getByRole("group", { name: "Topology repositories" });
+  await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).waitFor();
+  assert.equal(await repositoryGraph.getByRole("button", { name: "orbit 1 open worktree" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await repositoryGraph.getByRole("button").count(), 2);
+  assert.equal(await repositoryGraph.locator("canvas").count(), 0);
+  await page.getByRole("region", { name: "Worktree overview" })
+    .screenshot({ path: join(evidence, "repository-overview-en.png") });
+  await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).press("Enter");
+  const scopedGraph = page.getByRole("group", { name: "Topology worktrees" });
+  await scopedGraph.getByRole("button", { name: "atlas main" }).waitFor();
+  assert.equal(await scopedGraph.getByRole("button").count(), 1);
+  assert.equal(await repositoryOverview.evaluate(button => button === document.activeElement), true);
+  assert.equal(await page.getByRole("heading", { name: "orbit", exact: true }).count(), 1);
+  assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
+  await page.getByText("Repository: atlas", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Clear repository scope" }).press("Enter");
+  await scopedGraph.getByRole("button", { name: "orbit docs" }).waitFor();
+  assert.equal(await repositoryOverview.evaluate(button => button === document.activeElement), true);
   await page.getByText("Changed paths", { exact: true }).press("Enter");
   await page.getByText("sample.txt", { exact: true }).waitFor();
   await page.getByText("Untracked", { exact: true }).waitFor();
@@ -260,6 +280,19 @@ try {
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "");
   const compactGraph = compact.getByRole("group", { name: "관계도 워크트리" });
   const compactScope = compact.getByRole("button", { name: "현재 저장소만 보기" });
+  const compactRepositories = compact.getByRole("button", { name: "저장소", exact: true });
+  await compactRepositories.press("Enter");
+  const compactRepositoryGraph = compact.getByRole("group", { name: "관계도 저장소" });
+  await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).waitFor();
+  assert.equal(await compactRepositoryGraph.getByRole("button", { name: "orbit 열린 워크트리 1개" }).count(), 1);
+  assert.equal(await compactRepositoryGraph.getByRole("button").count(), 2);
+  await compact.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "repository-overview-ko.png") });
+  await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
+  await compactGraph.getByRole("button", { name: "atlas-review review" }).waitFor();
+  assert.equal(await compactGraph.getByRole("button").count(), 2);
+  await compact.getByText("저장소: atlas", { exact: true }).waitFor();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactScope.press("Enter");
   assert.equal(await compactGraph.getByRole("button").count(), 2);
   assert.equal(await compactGraph.getByRole("button", { name: /orbit/ }).count(), 0);
@@ -612,6 +645,35 @@ try {
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
     .screenshot({ path: join(evidence, "topology-paged-compact-ko.png") });
+  // The repository overview pages independently from the selected repository.
+  for (let index = 1; index <= 6; index++) {
+    const name = "repo-extra-" + index;
+    const path = join(fixture, name);
+    execFileSync("git", ["init", "-q", "-b", "main", path]);
+    await afterDuplicate.getByLabel("Git 워크트리 폴더").fill(path);
+    await afterDuplicate.getByLabel("Git 워크트리 폴더").press("Enter");
+    await afterDuplicate.getByRole("heading", { name, exact: true }).waitFor();
+  }
+  const repoOverview = afterDuplicate.getByRole("button", { name: "저장소", exact: true });
+  await repoOverview.press("Enter");
+  const repoGraph = afterDuplicate.getByRole("group", { name: "관계도 저장소" });
+  await afterDuplicate.getByText("저장소 9개 중 9–9", { exact: true }).waitFor();
+  assert.equal(await repoGraph.getByRole("button").count(), 1);
+  await afterDuplicate.getByRole("button", { name: "이전 저장소" }).press("Enter");
+  await afterDuplicate.getByText("저장소 9개 중 1–8", { exact: true }).waitFor();
+  assert.equal(await repoGraph.getByRole("button").count(), 8);
+  await repoGraph.getByRole("button", { name: "atlas 열린 워크트리 9개" }).press("Enter");
+  await afterDuplicate.getByText("저장소: atlas", { exact: true }).waitFor();
+  await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
+  assert.equal(await afterDuplicate.getByRole("heading", { name: "repo-extra-6", exact: true }).count(), 1);
+  await afterDuplicate.getByRole("button", { name: "다음 워크트리" }).press("Enter");
+  await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-page-7", exact: true }).waitFor();
+  await afterDuplicate.getByText("저장소: atlas", { exact: true }).waitFor();
+  await afterDuplicate.getByRole("button", { name: "저장소 범위 해제" }).press("Enter");
+  await afterDuplicate.getByText("저장소: atlas", { exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await repoOverview.evaluate(button => button === document.activeElement), true);
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
