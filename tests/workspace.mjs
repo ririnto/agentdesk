@@ -93,6 +93,13 @@ async function newPage(host, viewport, withoutWebGL = false) {
   return page;
 }
 
+async function documentBounds(locator) {
+  return locator.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x: x + window.scrollX, y: y + window.scrollY, width, height };
+  });
+}
+
 async function selectInventory(page, button, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.press("Enter")]);
   await chooser.setFiles(file);
@@ -101,8 +108,13 @@ async function selectInventory(page, button, file) {
 let host = startHost("fr-FR");
 try {
   const page = await newPage(host, { width: 1280, height: 800 });
-  const settings = page.getByText("Settings", { exact: true });
-  await settings.click();
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  const initialHeader = await documentBounds(page.locator(".bar"));
+  await settings.press("Enter");
+  const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+  await settingsDialog.waitFor();
+  assert.deepEqual(await documentBounds(page.locator(".bar")), initialHeader);
+  assert.ok(await settingsDialog.evaluate(dialog => dialog.contains(document.activeElement)));
   const checkLaunchers = page.getByRole("button", { name: "Check agent launchers" }).and(page.locator('[aria-disabled="false"]'));
   const launcherEvidence = page.getByRole("list", { name: "Launcher evidence" });
   await checkLaunchers.waitFor();
@@ -118,8 +130,10 @@ try {
   }
   assert.equal((await checkLaunchers.boundingBox())?.x, beforeCheck.x);
   assert.ok(await checkLaunchers.evaluate(button => button === document.activeElement));
-  await page.locator(".settings").screenshot({ path: join(evidence, "launcher-discovery-en.png") });
-  await settings.click();
+  await settingsDialog.screenshot({ path: join(evidence, "launcher-discovery-en.png") });
+  await page.keyboard.press("Escape");
+  await settingsDialog.waitFor({ state: "hidden" });
+  assert.ok(await settings.evaluate(button => button === document.activeElement));
   const inventoryFile = join(fixture, "codex-inventory.json");
   const missingFile = join(fixture, "invalid-inventory.json");
   const duplicateFile = join(fixture, "duplicate-inventory.json");
@@ -273,9 +287,13 @@ try {
   assert.equal(await recentCommits.locator(".row-patch").count(), 0);
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
+  const beforeSettingsWorkspace = await documentBounds(page.locator(".layout"));
   await settings.click();
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.getByRole("dialog", { name: "Switch worktree" }).count(), 0);
   await page.getByRole("button", { name: "Check agent launchers" }).press("Enter");
-  await settings.click();
+  await settingsDialog.getByRole("button", { name: "Done" }).click();
+  assert.deepEqual(await documentBounds(page.locator(".layout")), beforeSettingsWorkspace);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("status").getByText("Draft saved locally").waitFor();
@@ -447,7 +465,12 @@ try {
     groups => groups.map(group => group.getBoundingClientRect().top)
   );
   assert.ok(upstreamRow < aheadRow && aheadRow === behindRow);
-  await compact.getByText("설정", { exact: true }).click();
+  const compactHeader = await documentBounds(compact.locator(".bar"));
+  await compact.getByRole("button", { name: "설정", exact: true }).click();
+  const compactSettings = compact.getByRole("dialog", { name: "설정" });
+  await compactSettings.waitFor();
+  assert.deepEqual(await documentBounds(compact.locator(".bar")), compactHeader);
+  assert.ok(await compactSettings.evaluate(dialog => { const box = dialog.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight; }));
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   const compactLauncherEvidence = compact.getByRole("list", { name: "실행 파일 확인 결과" });
@@ -459,8 +482,8 @@ try {
     await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
   }
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await compact.locator(".settings").screenshot({ path: join(evidence, "launcher-discovery-ko.png") });
-  await compact.getByText("설정", { exact: true }).click();
+  await compactSettings.screenshot({ path: join(evidence, "launcher-discovery-ko.png") });
+  await compactSettings.getByRole("button", { name: "완료" }).click();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
   await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
@@ -1044,10 +1067,10 @@ try {
   await skillCatalog.getByText("Updated metadata", { exact: true }).waitFor();
   await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Preserve this draft while browsing skills.");
-  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await afterDuplicate.getByRole("button", { name: "설정", exact: true }).click();
   await afterDuplicate.getByLabel("언어").selectOption("english");
   await afterDuplicate.getByLabel("Appearance").selectOption("light");
-  await afterDuplicate.getByText("Settings", { exact: true }).click();
+  await afterDuplicate.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Done" }).click();
   await afterDuplicate.setViewportSize({ width: 1280, height: 800 });
   await afterDuplicate.getByRole("button", { name: "Skills", exact: true }).press("Enter");
   const englishCatalog = afterDuplicate.getByRole("region", { name: "Project skills" });
@@ -1062,10 +1085,10 @@ try {
   assert.ok(!profileAfterSkills.includes("Updated metadata") && !profileAfterSkills.includes("New instructions."));
   await afterDuplicate.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   await afterDuplicate.getByLabel("Request draft").fill("Keep draft while inspecting imported catalog.");
-  await afterDuplicate.getByText("Settings", { exact: true }).click();
+  await afterDuplicate.getByRole("button", { name: "Settings", exact: true }).click();
   await afterDuplicate.getByLabel("Language").selectOption("korean");
   await afterDuplicate.getByLabel("화면 모드").selectOption("dark");
-  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await afterDuplicate.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "완료" }).click();
   await afterDuplicate.setViewportSize({ width: 360, height: 640 });
   await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
   const compactProvider = afterDuplicate.getByRole("region", { name: "로컬 Codex 목록" });
@@ -1125,18 +1148,20 @@ try {
   assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
   await afterDuplicate.keyboard.press("Control+k");
   assert.equal(await afterDuplicate.locator(".switch-dialog").evaluate(dialog => dialog.open), false);
-  await afterDuplicate.getByText("설정", { exact: true }).click();
+  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
+  await afterDuplicate.getByRole("button", { name: "설정", exact: true }).click();
   assert.ok(await afterDuplicate.getByLabel("언어").isDisabled());
   assert.ok(await afterDuplicate.getByLabel("화면 모드").isDisabled());
-  assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
   await afterDuplicate.evaluate(() => window.rejectDelayedInventory());
+  await afterDuplicate.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "완료" }).click();
   await compactPlugins.getByRole("alert").filter({ hasText: "이 파일을 UTF-8 텍스트로 읽을 수 없습니다." }).waitFor();
   assert.equal(await compactPlugins.getByRole("listitem").count(), 0);
   assert.equal(await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).count(), 0);
   assert.equal(await selectedWorktree.getAttribute("aria-pressed"), "true");
+  await afterDuplicate.getByRole("button", { name: "설정", exact: true }).click();
   assert.equal(await afterDuplicate.getByLabel("언어").inputValue(), "korean");
   assert.equal(await afterDuplicate.getByLabel("화면 모드").inputValue(), "dark");
-  await afterDuplicate.getByText("설정", { exact: true }).click();
+  await afterDuplicate.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "완료" }).click();
   await workspaceButton.press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
   const profileAfterPlugins = await readFile(join(state, "workspace-v1.json"), "utf8");
