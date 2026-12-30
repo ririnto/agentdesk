@@ -27,17 +27,19 @@ fn catalog_fixture() -> io::Result<u16> {
             for (expected, id) in [
                 ("initialize", Some(1)),
                 ("initialized", None),
-                ("plugin/list", Some(2)),
+                ("catalog", Some(2)),
             ] {
                 let Message::Text(message) = socket.read().unwrap() else {
                     panic!("expected request");
                 };
                 let request: Value = serde_json::from_str(&message).unwrap();
-                assert_eq!(request["method"], expected);
+                if expected != "catalog" {
+                    assert_eq!(request["method"], expected);
+                }
                 assert_eq!(request.get("id").and_then(Value::as_i64), id);
                 if expected == "initialize" {
                     socket.send(Message::Text(json!({"id":1,"result":{"userAgent":"fixture","platformFamily":"unix","platformOs":"linux","codexHome":"/fixture-private-marker"}}).to_string().into())).unwrap();
-                } else if expected == "plugin/list" {
+                } else if request["method"] == "plugin/list" {
                     assert_eq!(
                         request["params"],
                         json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
@@ -46,6 +48,14 @@ fn catalog_fixture() -> io::Result<u16> {
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                } else {
+                    assert_eq!(request["method"], "skills/list");
+                    assert_eq!(request["params"], json!({"cwds":[],"forceReload":false}));
+                    let mut skills = vec![
+                        json!({"name":"review","description":"fixture-private-marker","path":"/fixture-private-marker","scope":"repo","enabled":false,"pluginId":"review@local"}),
+                    ];
+                    skills.extend((1..=20).map(|index| json!({"name":format!("skill-{index}"),"description":"fixture-private-marker","path":"/fixture-private-marker","scope":"user","enabled":true,"pluginId":null})));
+                    socket.send(Message::Text(json!({"id":2,"result":{"data":[{"cwd":"/fixture-private-marker","skills":skills,"errors":[{"message":"fixture-private-marker"}]}]}}).to_string().into())).unwrap();
                 }
             }
             assert!(matches!(socket.read().unwrap(), Message::Close(_)));

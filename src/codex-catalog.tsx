@@ -1,17 +1,20 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence } from "./host";
+import type { CodexCatalogEvidence, CodexSkillEntry } from "./host";
 
 const PAGE_SIZE = 20;
 
-export default function CodexCatalog({ evidence, text, language, unavailable, reading, read, clear }: {
+export default function CodexCatalog({ evidence, skills, text, language, unavailable, reading, read, clear, readSkills, clearSkills }: {
   evidence: CodexCatalogEvidence | null;
+  skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   text: Copy;
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
   read: (port: number) => void;
   clear: () => void;
+  readSkills: (port: number) => void;
+  clearSkills: () => void;
 }) {
   const portId = useId();
   const searchId = useId();
@@ -19,11 +22,17 @@ export default function CodexCatalog({ evidence, text, language, unavailable, re
   const [consent, setConsent] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [skillPage, setSkillPage] = useState(0);
+  const skillSearchId = useId();
   const port = Number(portText);
   const validPort = /^[0-9]{1,5}$/.test(portText) && port > 0 && port <= 65535;
   const entries = evidence?.state === "ready" ? evidence.entries : [];
   const visible = entries.filter(entry => [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
+  const skillEntries = skills?.state === "ready" ? skills.entries : [];
+  const visibleSkills = skillEntries.filter(entry => [entry.name, entry.scope, entry.plugin_id ?? ""].some(value => value.toLocaleLowerCase().includes(skillQuery.trim().toLocaleLowerCase())));
+  const skillLast = Math.min((skillPage + 1) * PAGE_SIZE, visibleSkills.length);
   return <section className="panel plugin-catalog" aria-label={text.providerHeading}>
     <h2>{text.providerHeading}</h2>
     <p>{text.providerHelp}</p>
@@ -36,6 +45,8 @@ export default function CodexCatalog({ evidence, text, language, unavailable, re
     <div className="actions">
       <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
         onClick={() => { setConsent(false); setQuery(""); setPage(0); read(port); }}>{text.providerRead}</button>
+      <button type="button" disabled={!validPort || !consent || unavailable}
+        onClick={() => { setConsent(false); setSkillQuery(""); setSkillPage(0); readSkills(port); }}>{text.providerReadSkills}</button>
       {evidence && <button type="button" disabled={unavailable} onClick={clear}>{text.providerClear}</button>}
     </div>
     {reading ? <p role="status">{text.providerReading}</p> : !evidence ? <p role="status">{text.providerNoObservation}</p>
@@ -73,5 +84,35 @@ export default function CodexCatalog({ evidence, text, language, unavailable, re
           </div>}
         </>}
       </>}
+    {skills && !reading && <section aria-label={text.providerSkills}>
+      <h3>{text.providerSkills}</h3>
+      <button type="button" disabled={unavailable} onClick={clearSkills}>{text.providerClearSkills}</button>
+      {skills.state === "unavailable" ? <p role="alert">{text.providerStages[skills.stage]}: {text.providerProblems[skills.problem.kind]}</p> : <>
+        <div className="plugin-provenance">
+          <strong>{text.providerProvenance}</strong>
+          <span><bdi>ws://127.0.0.1:{skills.port}/</bdi></span>
+          <span>{text.providerObservedAt}: {skills.observed_at === null ? text.providerUnknownTime : new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(skills.observed_at * 1000))}</span>
+          {skills.partial && <span role="status">{text.providerSkillsPartial}</span>}
+        </div>
+        <label htmlFor={skillSearchId}>{text.skillSearch}</label>
+        <input id={skillSearchId} type="search" value={skillQuery} onChange={event => { setSkillQuery(event.currentTarget.value); setSkillPage(0); }} />
+        {visibleSkills.length === 0 ? <p role="status">{skillEntries.length === 0 ? text.providerSkillsEmpty : text.skillNoMatch}</p> : <>
+          <ul className="plugin-results">
+            {visibleSkills.slice(skillPage * PAGE_SIZE, skillLast).map((entry, index) => <li key={skillPage * PAGE_SIZE + index}>
+              <div className="plugin-row-heading"><strong><bdi>{entry.name}</bdi></strong><span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span></div>
+              <dl>
+                <div><dt>{text.providerSkillScope}</dt><dd>{text.providerSkillScopes[entry.scope]}</dd></div>
+                <div><dt>{text.providerSkillPlugin}</dt><dd><bdi>{entry.plugin_id ?? text.providerSkillNoPlugin}</bdi></dd></div>
+              </dl>
+            </li>)}
+          </ul>
+          {visibleSkills.length > PAGE_SIZE && <div className="actions plugin-pagination">
+            <button type="button" disabled={skillPage === 0} onClick={() => setSkillPage(skillPage - 1)}>{text.providerSkillPrevious}</button>
+            <span role="status">{text.pluginRange(skillPage * PAGE_SIZE + 1, skillLast, visibleSkills.length)}</span>
+            <button type="button" disabled={skillLast >= visibleSkills.length} onClick={() => setSkillPage(skillPage + 1)}>{text.providerSkillNext}</button>
+          </div>}
+        </>}
+      </>}
+    </section>}
   </section>;
 }

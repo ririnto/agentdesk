@@ -61,12 +61,14 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   local_version: string | null;
 };
 export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
-export type CodexCatalogEvidence =
-  | { state: "ready"; port: number; observed_at: number | null; entries: CodexCatalogEntry[]; partial: boolean }
+export type CodexSkillEntry = { name: string; scope: "user" | "repo" | "system" | "admin"; enabled: boolean; plugin_id: string | null };
+export type CodexCatalogEvidence<T = CodexCatalogEntry> =
+  | { state: "ready"; port: number; observed_at: number | null; entries: T[]; partial: boolean }
   | { state: "unavailable"; stage: "connection" | "initialize" | "catalog"; problem: CodexCatalogProblem };
 
 export type Snapshot = {
   codex_catalog: CodexCatalogEvidence | null;
+  codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   launchers: LauncherEvidence[];
   skills: SkillInventory | null;
   plugins: PluginInventory | null;
@@ -89,8 +91,8 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" }
-  | { kind: "observe_codex_catalog"; port: number; consent: boolean }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" }
+  | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
   | { kind: "import_plugin_inventory"; input: PluginImportInput }
   | { kind: "scan_skills"; root: string }
   | { kind: "read_skill"; root: string; row: number }
