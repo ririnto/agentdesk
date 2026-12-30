@@ -1,6 +1,6 @@
-#[cfg(unix)]
-use cap_fs_ext::OpenOptionsSyncExt;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+#[cfg(unix)]
+use cap_fs_ext::{MetadataExt, OpenOptionsSyncExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,89 @@ pub struct SkillInventory {
     pub preview: Option<SkillPreview>,
 }
 
+// Keep the scanned directory handle alive so its identity cannot be recycled
+// while the catalog is open. The handle is never serialized to the frontend.
+pub(crate) struct ScannedSkills {
+    pub inventory: SkillInventory,
+    root: Option<Dir>,
+}
+
+#[cfg(unix)]
+fn root_identity(dir: &Dir) -> io::Result<(u64, u64)> {
+    let metadata = dir.dir_metadata()?;
+    let inode = MetadataExt::ino(&metadata);
+    if inode == 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok((MetadataExt::dev(&metadata), inode))
+}
+
+#[cfg(windows)]
+fn root_identity(dir: &Dir) -> io::Result<(u64, [u8; 16])> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+    // The full 128-bit ID is required on filesystems such as ReFS.
+    let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
+    // The buffer and its size match FileIdInfo; the directory handle remains open.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            dir.as_raw_handle().cast(),
+            FileIdInfo,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // A successful call initializes the requested structure.
+    let info = unsafe { info.assume_init() };
+    if info.FileId.Identifier == [0; 16] {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
+fn regular_single_link(file: &File) -> Result<(), SkillProblem> {
+    let metadata = file.metadata().map_err(|_| SkillProblem::Unavailable)?;
+    if !metadata.is_file() {
+        return Err(SkillProblem::Unavailable);
+    }
+    #[cfg(unix)]
+    let links = MetadataExt::nlink(&metadata);
+    #[cfg(windows)]
+    let links = windows_link_count(file).map_err(|_| SkillProblem::Unavailable)?;
+    if links != 1 {
+        return Err(SkillProblem::Unavailable);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_link_count(file: &File) -> io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = std::mem::MaybeUninit::<FILE_STANDARD_INFO>::uninit();
+    // Query the opened file, not a second path lookup. The buffer matches the class.
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle().cast(),
+            FileStandardInfo,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // A successful call initializes the requested structure.
+    Ok(unsafe { info.assume_init() }.NumberOfLinks)
+}
+
 fn open_root(root: &Path) -> io::Result<Dir> {
     if !root.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -167,13 +250,7 @@ fn open_skill(source: &Dir, directory: &str) -> Result<BufReader<File>, SkillPro
     let file = directory
         .open_with("SKILL.md", &options)
         .map_err(|_| SkillProblem::Unavailable)?;
-    if !file
-        .metadata()
-        .map_err(|_| SkillProblem::Unavailable)?
-        .is_file()
-    {
-        return Err(SkillProblem::Unavailable);
-    }
+    regular_single_link(&file)?;
     Ok(BufReader::new(file))
 }
 
@@ -186,7 +263,7 @@ fn read_metadata(
     directory: &str,
 ) -> Result<SkillMetadata, SkillProblem> {
     // Bound even a single unterminated line; the reader remains at the instruction body.
-    let mut bounded = reader.take((MAX_HEADER_BYTES + 1) as u64);
+    let mut bounded = (&mut *reader).take((MAX_HEADER_BYTES + 1) as u64);
     let mut line = Vec::new();
     bounded
         .read_until(b'\n', &mut line)
@@ -239,6 +316,7 @@ fn read_metadata(
     {
         return Err(SkillProblem::InvalidMetadata);
     }
+    regular_single_link(reader.get_ref())?;
     Ok(metadata)
 }
 
@@ -295,8 +373,11 @@ fn scan_source(root: &Dir, source: SkillSource, entries: &mut Vec<SkillEntry>) -
     }
 }
 
-pub fn scan(root: &str) -> SkillInventory {
-    let dir = open_root(Path::new(root));
+pub(crate) fn scan(root: &str) -> ScannedSkills {
+    let dir = open_root(Path::new(root)).and_then(|dir| {
+        root_identity(&dir)?;
+        Ok(dir)
+    });
     let mut entries = Vec::new();
     let sources = [SkillSource::Shared, SkillSource::ClaudeProject]
         .into_iter()
@@ -307,36 +388,61 @@ pub fn scan(root: &str) -> SkillInventory {
             }),
         })
         .collect();
-    SkillInventory {
-        root: root.to_owned(),
-        sources,
-        entries,
-        preview: None,
+    ScannedSkills {
+        inventory: SkillInventory {
+            root: root.to_owned(),
+            sources,
+            entries,
+            preview: None,
+        },
+        root: dir.ok(),
     }
 }
 
-pub fn read_body(root: &str, entry: &SkillEntry) -> SkillBody {
+impl ScannedSkills {
+    pub fn read_body(&self, entry: &SkillEntry) -> SkillBody {
+        let Some(scanned_root) = &self.root else {
+            return SkillBody::Unavailable;
+        };
+        let Ok(current_root) = open_root(Path::new(&self.inventory.root)) else {
+            return SkillBody::Unavailable;
+        };
+        let (Ok(previous), Ok(current)) =
+            (root_identity(scanned_root), root_identity(&current_root))
+        else {
+            return SkillBody::Unavailable;
+        };
+        if previous != current {
+            return SkillBody::Unavailable;
+        }
+        read_body(&current_root, entry)
+    }
+}
+
+fn read_body(root: &Dir, entry: &SkillEntry) -> SkillBody {
     let SkillEvidence::Valid { metadata } = &entry.evidence else {
         return SkillBody::Unavailable;
     };
-    let Ok(root) = open_root(Path::new(root)) else {
-        return SkillBody::Unavailable;
-    };
-    let Ok(source) = source_dir(&root, entry.source) else {
+    let Ok(source) = source_dir(root, entry.source) else {
         return SkillBody::Unavailable;
     };
     let Ok(mut reader) = open_skill(&source, &entry.directory) else {
         return SkillBody::Unavailable;
     };
-    if read_metadata(&mut reader, &entry.directory).as_ref() != Ok(metadata) {
-        return SkillBody::Changed;
+    match read_metadata(&mut reader, &entry.directory) {
+        Ok(current) if &current == metadata => {}
+        Err(SkillProblem::Unavailable) => return SkillBody::Unavailable,
+        _ => return SkillBody::Changed,
     }
     let mut bytes = Vec::new();
-    if reader
+    if (&mut reader)
         .take((MAX_BODY_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .is_err()
     {
+        return SkillBody::Unavailable;
+    }
+    if regular_single_link(reader.get_ref()).is_err() {
         return SkillBody::Unavailable;
     }
     let truncated = bytes.len() > MAX_BODY_BYTES;
@@ -384,7 +490,8 @@ mod tests {
         );
         let canonical_root = root.canonicalize().unwrap();
         let root = canonical_root.to_str().unwrap();
-        let inventory = scan(root);
+        let scanned = scan(root);
+        let inventory = &scanned.inventory;
         assert_eq!(
             inventory
                 .sources
@@ -415,7 +522,7 @@ mod tests {
         let json = serde_json::to_string(&inventory).unwrap();
         assert!(!json.contains("Shared instructions."));
         assert_eq!(
-            read_body(root, entry),
+            scanned.read_body(entry),
             SkillBody::Ready {
                 text: "Shared instructions.".into(),
                 truncated: false
@@ -426,7 +533,7 @@ mod tests {
             "---\nname: review\ndescription: New metadata\n---\nUpdated.",
         )
         .unwrap();
-        assert_eq!(read_body(root, entry), SkillBody::Changed);
+        assert_eq!(scanned.read_body(entry), SkillBody::Changed);
     }
 
     #[test]
@@ -458,7 +565,8 @@ mod tests {
             "alias",
             "---\nname: alias\nbase: &value hello\ndescription: *value\n---\n",
         );
-        let inventory = scan(root.to_str().unwrap());
+        let scanned = scan(root.to_str().unwrap());
+        let inventory = &scanned.inventory;
         assert_eq!(
             inventory.entries[0].evidence,
             SkillEvidence::Invalid {
@@ -473,7 +581,7 @@ mod tests {
         );
         assert_eq!(inventory.sources[1].state, SourceState::Absent);
         assert_eq!(
-            read_body(root.to_str().unwrap(), &inventory.entries[2]),
+            scanned.read_body(&inventory.entries[2]),
             SkillBody::Ready {
                 text: "x".repeat(MAX_BODY_BYTES),
                 truncated: true,
@@ -482,9 +590,87 @@ mod tests {
         for index in 0..MAX_SOURCE_ENTRIES {
             fs::create_dir(root.join(".agents/skills").join(format!("entry-{index}"))).unwrap();
         }
-        let inventory = scan(root.to_str().unwrap());
+        let scanned = scan(root.to_str().unwrap());
+        let inventory = &scanned.inventory;
         assert_eq!(inventory.sources[0].state, SourceState::Partial);
         assert!(inventory.entries.len() <= MAX_SOURCE_ENTRIES);
+    }
+
+    #[test]
+    fn rejects_regular_hardlinks_during_scan_and_lazy_preview() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let root = base.join("root");
+        let outside = base.join("outside");
+        let private = skill(
+            &outside,
+            ".agents",
+            "outside",
+            "---\nname: outside\ndescription: Never scanned\n---\nPrivate fixture.",
+        );
+        let local = root.join(".agents/skills/outside");
+        fs::create_dir_all(&local).unwrap();
+        fs::hard_link(private.join("SKILL.md"), local.join("SKILL.md")).unwrap();
+        let initial = scan(root.to_str().unwrap());
+        assert_eq!(
+            initial.inventory.entries[0].evidence,
+            SkillEvidence::Invalid {
+                problem: SkillProblem::Unavailable
+            }
+        );
+        assert!(
+            !serde_json::to_string(&initial.inventory)
+                .unwrap()
+                .contains("Never scanned")
+        );
+        fs::remove_file(local.join("SKILL.md")).unwrap();
+        fs::write(
+            local.join("SKILL.md"),
+            "---\nname: outside\ndescription: Never scanned\n---\nLocal instructions.",
+        )
+        .unwrap();
+        let scanned = scan(root.to_str().unwrap());
+        let entry = &scanned.inventory.entries[0];
+        assert!(matches!(entry.evidence, SkillEvidence::Valid { .. }));
+        fs::remove_file(local.join("SKILL.md")).unwrap();
+        fs::hard_link(private.join("SKILL.md"), local.join("SKILL.md")).unwrap();
+        assert_eq!(scanned.read_body(entry), SkillBody::Unavailable);
+    }
+
+    // Windows directory handles disallow replacement while open; Unix permits rename.
+    #[cfg(unix)]
+    #[test]
+    fn refuses_same_path_replacement_with_identical_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let root = base.join("root");
+        let original = base.join("original");
+        let unrelated = base.join("unrelated");
+        let header = "---\nname: review\ndescription: Review fictional changes\n---\n";
+        skill(&root, ".agents", "review", &format!("{header}First body."));
+        skill(
+            &unrelated,
+            ".agents",
+            "review",
+            &format!("{header}Unrelated private body."),
+        );
+        let scanned = scan(root.to_str().unwrap());
+        let entry = &scanned.inventory.entries[0];
+        assert_eq!(
+            scanned.read_body(entry),
+            SkillBody::Ready {
+                text: "First body.".into(),
+                truncated: false
+            }
+        );
+        fs::rename(&root, &original).unwrap();
+        fs::rename(&unrelated, &root).unwrap();
+        assert_eq!(scanned.read_body(entry), SkillBody::Unavailable);
+        assert!(
+            !serde_json::to_string(&scanned.inventory)
+                .unwrap()
+                .contains("Unrelated private body.")
+        );
     }
 
     #[cfg(unix)]
@@ -506,7 +692,8 @@ mod tests {
         fs::create_dir(&local).unwrap();
         symlink(private.join("SKILL.md"), local.join("SKILL.md")).unwrap();
         symlink(outside.join(".agents"), root.join(".claude")).unwrap();
-        let inventory = scan(root.to_str().unwrap());
+        let scanned = scan(root.to_str().unwrap());
+        let inventory = &scanned.inventory;
         assert_eq!(inventory.entries.len(), 2);
         assert_eq!(inventory.sources[1].state, SourceState::Unavailable);
         assert!(inventory.entries.iter().all(|entry| entry.evidence

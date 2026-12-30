@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink, link } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -872,6 +872,11 @@ try {
   await writeFile(sharedFile, "---\nname: sample-skill\ndescription: Inspect fictional changes\ncompatibility: Git\n---\n# Fictional first instructions\n<script>window.skillExecuted=true</script>\n");
   await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\n---\nDifferent fictional body.");
   await writeFile(join(invalidSkill, "SKILL.md"), "---\nname: wrong-name\ndescription: Invalid metadata fixture\n---\nInvalid body.");
+  const outsideHardlink = join(fixture, "outside-hardlink.md");
+  await writeFile(outsideHardlink, "---\nname: hardlink-skill\ndescription: Hardlink fixture must not be displayed\n---\nOutside body.");
+  const hardlinkSkill = join(skillsRoot, ".agents", "skills", "hardlink-skill");
+  await mkdir(hardlinkSkill);
+  await link(outsideHardlink, join(hardlinkSkill, "SKILL.md"));
   if (process.platform !== "win32") {
     const outside = join(fixture, "outside-skill");
     await mkdir(outside);
@@ -890,6 +895,10 @@ try {
   await skillCatalog.getByText("잘못된 메타데이터", { exact: true }).waitFor();
   assert.equal(await skillCatalog.getByText("유효한 메타데이터", { exact: true }).count(), 2);
   assert.equal(await skillCatalog.getByText("Outside fixture must not be displayed", { exact: true }).count(), 0);
+  const hardlinkRow = skillCatalog.getByRole("listitem").filter({ hasText: "hardlink-skill" });
+  await hardlinkRow.waitFor();
+  assert.equal(await hardlinkRow.getByRole("button").count(), 0);
+  assert.equal(await skillCatalog.getByText("Hardlink fixture must not be displayed", { exact: true }).count(), 0);
   assert.equal(await skillCatalog.locator("pre").count(), 0);
   const skillSearch = skillCatalog.getByRole("searchbox", { name: "스킬 검색" });
   await skillSearch.fill("fictional");

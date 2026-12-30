@@ -173,7 +173,7 @@ impl From<InspectError> for Error {
 
 pub struct Desk {
     launchers: Vec<LauncherEvidence>,
-    skills: Option<SkillInventory>,
+    skills: Option<skills::ScannedSkills>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -236,13 +236,15 @@ impl Desk {
             let inventory = self
                 .skills
                 .as_mut()
-                .filter(|inventory| &inventory.root == root)
+                .filter(|scanned| &scanned.inventory.root == root)
                 .ok_or(Error::UnknownSkill)?;
-            let entry = inventory.entries.get(*row).ok_or(Error::UnknownSkill)?;
-            inventory.preview = Some(SkillPreview {
-                row: *row,
-                body: skills::read_body(root, entry),
-            });
+            let entry = inventory
+                .inventory
+                .entries
+                .get(*row)
+                .ok_or(Error::UnknownSkill)?;
+            let body = inventory.read_body(entry);
+            inventory.inventory.preview = Some(SkillPreview { row: *row, body });
             return Ok(self.snapshot());
         }
         if let Request::ReadStagedDiff { root } = &request {
@@ -455,7 +457,10 @@ impl Desk {
             .and_then(|root| self.evidence.get(root));
         Snapshot {
             launchers: self.launchers.clone(),
-            skills: self.skills.clone(),
+            skills: self
+                .skills
+                .as_ref()
+                .map(|scanned| scanned.inventory.clone()),
             workspaces: self
                 .state
                 .workspaces
