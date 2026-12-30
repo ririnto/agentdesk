@@ -1,10 +1,11 @@
-mod codex;
 mod git;
+mod launchers;
 
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
 };
 use git::{InspectError, Worktree, WorktreeEvidence};
+pub use launchers::{Discovery, Launcher, LauncherEvidence};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -42,7 +43,7 @@ pub struct Preferences {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
-    CheckCodex,
+    CheckLaunchers,
     Open { path: String },
     Reopen { root: String },
     Select { root: String },
@@ -101,8 +102,7 @@ struct SavedState {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
-    pub codex_on_path: Option<bool>,
-    pub codex_launcher_path: Option<String>,
+    pub launchers: Vec<LauncherEvidence>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -163,7 +163,7 @@ impl From<InspectError> for Error {
 }
 
 pub struct Desk {
-    codex_discovery: codex::Discovery,
+    launchers: Vec<LauncherEvidence>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -186,7 +186,7 @@ impl Desk {
             _ => Language::English,
         };
         Ok(Self {
-            codex_discovery: codex::Discovery::Unchecked,
+            launchers: launchers::unchecked(),
             path,
             system_language,
             state,
@@ -201,8 +201,8 @@ impl Desk {
         if matches!(request, Request::Snapshot) {
             return Ok(self.snapshot());
         }
-        if matches!(request, Request::CheckCodex) {
-            self.codex_discovery = codex::discover(std::env::var_os("PATH").as_deref());
+        if matches!(request, Request::CheckLaunchers) {
+            self.launchers = launchers::discover(std::env::var_os("PATH").as_deref());
             return Ok(self.snapshot());
         }
         if let Request::ReadStagedDiff { root } = &request {
@@ -252,7 +252,7 @@ impl Desk {
         let mut evidence = None;
         match request {
             Request::Snapshot
-            | Request::CheckCodex
+            | Request::CheckLaunchers
             | Request::ReadStagedDiff { .. }
             | Request::ReadStagedPathDiff { .. }
             | Request::ReadCommitDiff { .. } => {
@@ -403,21 +403,13 @@ impl Desk {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let (codex_on_path, codex_launcher_path) = match &self.codex_discovery {
-            codex::Discovery::Unchecked => (None, None),
-            codex::Discovery::Missing => (Some(false), None),
-            codex::Discovery::Found(path) => {
-                (Some(true), Some(path.to_string_lossy().into_owned()))
-            }
-        };
         let evidence = self
             .state
             .active
             .as_ref()
             .and_then(|root| self.evidence.get(root));
         Snapshot {
-            codex_on_path,
-            codex_launcher_path,
+            launchers: self.launchers.clone(),
             workspaces: self
                 .state
                 .workspaces

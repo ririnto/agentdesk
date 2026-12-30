@@ -92,7 +92,7 @@ function App() {
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
-  const codexCheckDisabled = !view || busy || composing;
+  const launcherCheckDisabled = !view || busy || composing;
   const destinations = [
     ...(view?.workspaces ?? []).filter(item => item.root !== view?.active)
       .map(item => ({ ...item, kind: "select" as const, label: item.branch ?? text.detached })),
@@ -217,14 +217,17 @@ function App() {
           </label>
         </div>
         <div className="actions provider-check">
-          <button type="button" aria-disabled={codexCheckDisabled} onClick={() => {
-            if (!codexCheckDisabled) void update({ kind: "check_codex" });
-          }}>{text.checkCodex}</button>
-          <span role="status">
-            <span>{view?.codex_on_path === true ? text.codexFound
-              : view?.codex_on_path === false ? text.codexMissing : null}</span>
-            {view?.codex_launcher_path && <code><bdi>{view.codex_launcher_path}</bdi></code>}
-          </span>
+          <button type="button" aria-disabled={launcherCheckDisabled} onClick={() => {
+            if (!launcherCheckDisabled) void update({ kind: "check_launchers" });
+          }}>{text.checkLaunchers}</button>
+          <p>{text.launcherHelp}</p>
+          <ul className="launcher-evidence" role="list" aria-label={text.launcherEvidence} aria-live="polite">
+            {view?.launchers.map(item => <li key={item.launcher}>
+              <strong>{text.launcherNames[item.launcher]}</strong>
+              <span>{text.launcherStates[item.state]}</span>
+              {item.state === "found" && <code><bdi>{item.path}</bdi></code>}
+            </li>)}
+          </ul>
         </div>
       </details>
     </header>

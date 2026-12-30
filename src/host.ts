@@ -19,9 +19,13 @@ export type DiffPreview =
   | { state: "ready"; text: string; truncated: boolean }
   | { state: "unavailable" };
 
+export type LauncherEvidence = { launcher: "codex" | "open_code" | "freehand" } & (
+  | { state: "unchecked" | "missing" }
+  | { state: "found"; path: string }
+);
+
 export type Snapshot = {
-  codex_on_path: boolean | null;
-  codex_launcher_path: string | null;
+  launchers: LauncherEvidence[];
   workspaces: Workspace[];
   closed_worktrees: Pick<Workspace, "root" | "name">[];
   active: string | null;
@@ -41,7 +45,7 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_codex" }
+  | { kind: "snapshot" | "check_launchers" }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh" | "close" | "reopen" | "read_staged_diff"; root: string }
   | { kind: "read_staged_path_diff"; root: string; row: number }

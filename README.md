@@ -29,9 +29,11 @@ Settings let you follow
 the system language and appearance or choose a preference. The available
 languages are English and Korean, with English as the fallback.
 
-Use **Check for Codex CLI** in Settings to see the launcher found on the desktop
-process's PATH, including its resolved path. The check reads file metadata and
-leaves authentication and execution for the provider integration.
+Use **Check agent launchers** in Settings to inspect the desktop process PATH
+for Codex, [OpenCode](https://opencode.ai/docs/) and [Freehand](https://github.com/microsoft/FreeHand).
+The check reports unchecked, missing, or found states with the resolved path.
+It reads file metadata only and does not launch agents or establish their
+versions, authentication, model compatibility or execution readiness.
 
 ## Develop
 
