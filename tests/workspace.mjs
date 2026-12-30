@@ -537,6 +537,68 @@ try {
   await afterDuplicate.getByRole("heading", { name: "atlas-fresh", exact: true }).waitFor();
   await currentGraph.getByRole("button", { name: "atlas main" }).waitFor();
   assert.equal(await currentGraph.getByRole("button").count(), 2);
+  // Repository-scoped topology must make every open worktree reachable.
+  for (let index = 1; index <= 7; index++) {
+    const name = "atlas-page-" + index;
+    const path = join(fixture, name);
+    execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "page-" + index, path]);
+    await afterDuplicate.getByLabel("Git 워크트리 폴더").fill(path);
+    await afterDuplicate.getByLabel("Git 워크트리 폴더").press("Enter");
+    await afterDuplicate.getByRole("heading", { name, exact: true }).waitFor();
+  }
+  const previousPage = afterDuplicate.getByRole("button", { name: "이전 워크트리" });
+  const nextPage = afterDuplicate.getByRole("button", { name: "다음 워크트리" });
+  await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
+  assert.equal(await currentGraph.getByRole("button").count(), 1);
+  assert.equal(await nextPage.getAttribute("aria-disabled"), "true");
+  assert.ok(await nextPage.evaluate(button => Number(getComputedStyle(button).opacity) < 1));
+  await nextPage.press("Enter");
+  assert.equal(await currentGraph.getByRole("button").count(), 1);
+  await previousPage.press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
+  assert.equal(await previousPage.evaluate(button => button === document.activeElement), true);
+  assert.equal(await previousPage.getAttribute("aria-disabled"), "true");
+  await afterDuplicate.waitForFunction(() => {
+    const labels = document.querySelectorAll(".topology-node strong");
+    return labels.length === 8 && Array.from(labels).every(label => label.scrollWidth <= label.clientWidth);
+  });
+  const compactRows = await currentGraph.getByRole("button").evaluateAll(buttons =>
+    new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size);
+  assert.equal(compactRows, 4);
+  await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-paged-compact-ko-first.png") });
+  await afterDuplicate.setViewportSize({ width: 1280, height: 800 });
+  await afterDuplicate.waitForFunction(() => {
+    const buttons = Array.from(document.querySelectorAll(".topology-node"));
+    return new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size === 2;
+  });
+  await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-paged-wide-ko-first.png") });
+  await afterDuplicate.setViewportSize({ width: 360, height: 640 });
+  await afterDuplicate.waitForFunction(() => {
+    const buttons = Array.from(document.querySelectorAll(".topology-node"));
+    return new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size === 4;
+  });
+  await currentGraph.getByRole("button", { name: "atlas main" }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  await nextPage.press("Enter");
+  await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas-page-7", exact: true }).waitFor();
+  assert.equal(await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).getAttribute("aria-pressed"), "true");
+  await previousPage.press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
+  // Selecting the already-active worktree must return to its page without changing workspace.
+  await currentRail.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
+  assert.equal(await currentGraph.getByRole("button", { name: "atlas-page-7 page-7" }).getAttribute("aria-pressed"), "true");
+  await previousPage.press("Enter");
+  await currentRail.getByRole("button", { name: "atlas main" }).press("Enter");
+  await afterDuplicate.getByRole("heading", { name: "atlas", exact: true }).waitFor();
+  await currentRail.getByRole("button", { name: "atlas-page-7 page-7" }).press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-paged-compact-ko.png") });
   console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();

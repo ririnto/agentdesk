@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 
 export type Connection = readonly [from: number, to: number];
@@ -12,10 +12,25 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   label: string;
   fallback: string;
 }) {
+  const graph = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
-  const columns = Math.min(4, nodes.length);
-  const rows = Math.ceil(nodes.length / columns);
+  const [availableColumns, setAvailableColumns] = useState(4);
+  const columns = Math.max(1, Math.min(availableColumns, nodes.length));
+  const rows = Math.max(1, Math.ceil(nodes.length / columns));
+
+  useLayoutEffect(() => {
+    const host = graph.current;
+    if (!host) return;
+    const resize = () => {
+      // Reserve label space before placing the next column.
+      setAvailableColumns(Math.max(1, Math.min(4, Math.floor(host.clientWidth / 144))));
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+    resize();
+    return () => observer.disconnect();
+  }, []);
   const count = nodes.length;
   const positions = useMemo(() => Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns);
@@ -72,7 +87,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   }, [connections, failed, positions]);
 
   return <>
-    <div className="topology" data-rows={rows} role="group" aria-label={label}>
+    <div className="topology" ref={graph} style={{ minHeight: rows * 64 + 4 }} role="group" aria-label={label}>
       {!failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
       {nodes.map((node, index) => {
         const { x, y } = positions[index];
