@@ -1,5 +1,7 @@
 const en = {
-  workspaces: "Worktrees", folder: "Git worktree folder", open: "Open worktree",
+  workspaces: "Worktrees",
+  observedWorktreeState: (count: number) => count === 0 ? "Last checked: clean" : `Last checked: ${count} changed ${count === 1 ? "entry" : "entries"}`,
+  folder: "Git worktree folder", open: "Open worktree",
   linkedWorktrees: "Linked worktrees", closedWorktrees: "Closed worktrees",
   switchWorktree: "Switch worktree", worktreeSearch: "Search by name, branch, or path",
   closedWorktree: "Closed", noMatchingWorktrees: "No matching worktrees.",
@@ -52,7 +54,9 @@ const en = {
   unknown: "The workspace request failed.",
 };
 const ko: typeof en = {
-  workspaces: "워크트리", folder: "Git 워크트리 폴더", open: "워크트리 열기",
+  workspaces: "워크트리",
+  observedWorktreeState: (count: number) => count === 0 ? "마지막 확인: 변경 없음" : `마지막 확인: 변경 ${count}개`,
+  folder: "Git 워크트리 폴더", open: "워크트리 열기",
   linkedWorktrees: "연결된 워크트리", closedWorktrees: "닫힌 워크트리",
   switchWorktree: "워크트리 전환", worktreeSearch: "이름, 브랜치 또는 경로 검색",
   closedWorktree: "닫힘", noMatchingWorktrees: "일치하는 워크트리가 없습니다.",

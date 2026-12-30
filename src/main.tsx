@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -66,6 +66,7 @@ function savedDraft(workspace: Workspace | undefined): string {
 function App() {
   const [view, setView] = useState<Snapshot>();
   const [selectionRevision, setSelectionRevision] = useState(0);
+  const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
   const [draft, setDraft] = useState("");
   const [draftName, setDraftName] = useState("");
@@ -276,10 +277,18 @@ function App() {
           <button className="primary" disabled={busy || !view || !folder.trim()}>{text.open}</button>
         </form>
         <nav aria-label={text.workspaces}>
-          {view?.workspaces.map(item => <button key={item.root} type="button" className="worktree"
-            aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
-            <strong>{item.name}</strong><span>{item.branch ?? text.detached}</span>
-          </button>)}
+          {view?.workspaces.map((item, index) => {
+            const branch = item.branch ?? text.detached;
+            const descriptionId = `${worktreeStatusId}-${index}`;
+            return <button key={item.root} type="button" className="worktree"
+              aria-label={`${item.name} ${branch}`} aria-describedby={descriptionId}
+              aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
+              <strong><bdi>{item.name}</bdi></strong><span><bdi>{branch}</bdi></span>
+              <span id={descriptionId} className="worktree-observation" data-changed={item.changed > 0}>
+                {text.observedWorktreeState(item.changed)}
+              </span>
+            </button>;
+          })}
         </nav>
         {linkedWorktrees.length > 0 && <section className="linked-worktrees" aria-labelledby="linked-worktrees">
           <h2 id="linked-worktrees">{text.linkedWorktrees}</h2>
