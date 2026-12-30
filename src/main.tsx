@@ -96,6 +96,7 @@ function App() {
   const sessionDraftsSummary = useRef<HTMLElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const switchDialog = useRef<HTMLDialogElement>(null);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
   const worktreeSearchInput = useRef<HTMLInputElement>(null);
   const [worktreeSearch, setWorktreeSearch] = useState("");
   const active = view?.workspaces.find(item => item.root === view.active);
@@ -130,7 +131,7 @@ function App() {
 
   const showSwitcher = useCallback(() => {
     const dialog = switchDialog.current;
-    if (!canSwitch || inFlight.current || !dialog || dialog.open || deleteDialog.current?.open) return;
+    if (!canSwitch || inFlight.current || !dialog || dialog.open || deleteDialog.current?.open || settingsDialog.current?.open) return;
     setError(undefined);
     setWorktreeSearch("");
     dialog.showModal();
@@ -141,7 +142,7 @@ function App() {
     function handleShortcut(event: KeyboardEvent) {
       if (!canSwitch || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
         || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k"
-        || deleteDialog.current?.open) return;
+        || deleteDialog.current?.open || settingsDialog.current?.open) return;
       event.preventDefault();
       showSwitcher();
     }
@@ -226,39 +227,46 @@ function App() {
   return <div className="shell">
     <header className="bar">
       <h1>AgentDesk</h1>
-      <details className="settings">
-        <summary>{text.settings}</summary>
-        <div className="setting-options">
-          <label>{text.language}
-            <select value={preferences.language} disabled={!view || busy}
-              onChange={event => void update({ kind: "set_preferences",
-                preferences: { ...preferences, language: event.currentTarget.value as Language } })}>
-              <option value="system">{text.system}</option><option value="english">English</option><option value="korean">한국어</option>
-            </select>
-          </label>
-          <label>{text.appearance}
-            <select value={preferences.appearance} disabled={!view || busy}
-              onChange={event => void update({ kind: "set_preferences",
-                preferences: { ...preferences, appearance: event.currentTarget.value as Appearance } })}>
-              <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
-            </select>
-          </label>
-        </div>
-        <div className="actions provider-check">
-          <button type="button" aria-disabled={launcherCheckDisabled} onClick={() => {
-            if (!launcherCheckDisabled) void update({ kind: "check_launchers" });
-          }}>{text.checkLaunchers}</button>
-          <p>{text.launcherHelp}</p>
-          <ul className="launcher-evidence" role="list" aria-label={text.launcherEvidence} aria-live="polite">
-            {view?.launchers.map(item => <li key={item.launcher}>
-              <strong>{text.launcherNames[item.launcher]}</strong>
-              <span>{text.launcherStates[item.state]}</span>
-              {item.state === "found" && <code><bdi>{item.path}</bdi></code>}
-            </li>)}
-          </ul>
-        </div>
-      </details>
+      <button type="button" aria-haspopup="dialog" onClick={() => settingsDialog.current?.showModal()}>
+        {text.settings}
+      </button>
     </header>
+    <dialog className="panel settings" ref={settingsDialog} aria-labelledby="settings-title">
+      <h1 id="settings-title">{text.settings}</h1>
+      <div className="setting-options">
+        <label>{text.language}
+          <select autoFocus value={preferences.language} disabled={!view || busy}
+            onChange={event => void update({ kind: "set_preferences",
+              preferences: { ...preferences, language: event.currentTarget.value as Language } })}>
+            <option value="system">{text.system}</option><option value="english">English</option><option value="korean">한국어</option>
+          </select>
+        </label>
+        <label>{text.appearance}
+          <select value={preferences.appearance} disabled={!view || busy}
+            onChange={event => void update({ kind: "set_preferences",
+              preferences: { ...preferences, appearance: event.currentTarget.value as Appearance } })}>
+            <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
+          </select>
+        </label>
+      </div>
+      <div className="actions provider-check">
+        <button type="button" aria-disabled={launcherCheckDisabled} onClick={() => {
+          if (!launcherCheckDisabled) void update({ kind: "check_launchers" });
+        }}>{text.checkLaunchers}</button>
+        <p>{text.launcherHelp}</p>
+        <ul className="launcher-evidence" role="list" aria-label={text.launcherEvidence} aria-live="polite">
+          {view?.launchers.map(item => <li key={item.launcher}>
+            <strong>{text.launcherNames[item.launcher]}</strong>
+            <span>{text.launcherStates[item.state]}</span>
+            {item.state === "found" && <code><bdi>{item.path}</bdi></code>}
+          </li>)}
+        </ul>
+      </div>
+      {errorMessage && <p role="alert" className="error">{errorMessage}</p>}
+      <div className="settings-actions">
+        <button type="button" onClick={() => settingsDialog.current?.close()}>{text.done}</button>
+      </div>
+    </dialog>
     {errorMessage && <p role="alert" className="error">{errorMessage}</p>}
     <dialog className="panel switch-dialog" aria-labelledby="switch-worktree-title" ref={switchDialog}
       onCancel={event => { if (inFlight.current) event.preventDefault(); }}

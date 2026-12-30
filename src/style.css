@@ -67,7 +67,7 @@ h2 { font-size: 1.05rem; }
 .draft-selection label { flex: 1 1 10rem; min-width: 0; }
 .session-drafts input { flex: 1 1 12rem; }
 .draft-dialog { width: min(26rem, calc(100% - 24px)); color: var(--text); overflow-wrap: anywhere; }
-.draft-dialog::backdrop, .switch-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.draft-dialog::backdrop, .switch-dialog::backdrop, .settings::backdrop { background: rgb(0 0 0 / 55%); }
 .switch-worktree-button { width: 100%; margin-block-start: 8px; }
 .switch-dialog { width: min(30rem, calc(100% - 24px)); color: var(--text); }
 .switch-dialog label { display: block; margin-block: 12px 4px; }
@@ -179,8 +179,11 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
   white-space: normal; overflow-wrap: anywhere;
 }
 .topology canvas { width: 100%; height: 100%; display: block; }
-.settings { min-width: 0; }
-.settings summary { padding: 6px 10px; }
+.settings { width: min(32rem, calc(100% - 24px)); max-height: calc(100% - 24px); color: var(--text); overflow: auto; }
+.settings:modal { overscroll-behavior: contain; }
+.settings::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.settings h1 { font-size: 1.25rem; margin-block-end: 12px; }
+.settings-actions { display: flex; justify-content: end; margin-block-start: 16px; }
 .setting-options { display: flex; flex-wrap: wrap; gap: 12px; }
 .setting-options label { display: grid; gap: 4px; }
 .provider-check { display: grid; justify-content: stretch; justify-items: start; gap: 6px; margin-block-start: 8px; }
@@ -197,7 +200,6 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
   .rail nav { display: flex; flex-wrap: wrap; }
   .upstream-status > div:first-child { flex-basis: 100%; }
   .recent-commits li { display: grid; gap: 4px; }
-  .settings[open] { width: 100%; }
 }
 
 .overview .schema-stage[data-theme] {
