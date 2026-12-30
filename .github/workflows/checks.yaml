@@ -18,14 +18,21 @@ env:
 
 jobs:
   rust:
-    name: Rust core
-    runs-on: ubuntu-24.04
+    name: Rust core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: rustup component add rustfmt clippy
-      - run: cargo fmt --all -- --check
+      - run: rustup component add clippy
+      - if: runner.os == 'Linux'
+        run: rustup component add rustfmt
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - run: cargo clippy --locked -p agentdesk-core --all-targets -- -D warnings
       - run: cargo test --locked -p agentdesk-core
 

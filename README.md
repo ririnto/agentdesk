@@ -95,7 +95,8 @@ It does not validate the native Tauri invocation or OS WebView.
 
 ## Desktop verification
 
-CI builds desktop executables on Linux, macOS, and Windows.
+CI runs Rust core behavior tests and builds desktop executables on Linux,
+macOS, and Windows.
 Native interaction evidence remains separate from browser or compile results:
 
 - Linux WebKitGTK: Debian 13, software-rendered X11.
