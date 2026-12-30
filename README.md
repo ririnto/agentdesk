@@ -132,6 +132,11 @@ The frontend requires no Wasm.
 The Rust core also models [checked pull-request integration](docs/checked-pull-request-queue.md),
 including independent review, platform gates and deterministic batch isolation.
 
+## Execution evaluation
+
+The core includes a matched evaluation contract for choosing between structured tools and a shell-first interface.
+See the [evaluation and workflow design](docs/execution-evaluation.md) for the evidence gates and the planned isolated runner.
+
 [OpenCode]: https://opencode.ai/docs/
 [Freehand]: https://github.com/microsoft/FreeHand
 [Agent Skills specification]: https://agentskills.io/specification

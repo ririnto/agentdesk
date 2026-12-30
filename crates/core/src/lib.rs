@@ -1,4 +1,5 @@
 mod codex_catalog;
+pub mod execution;
 mod git;
 pub mod integration;
 mod launchers;
