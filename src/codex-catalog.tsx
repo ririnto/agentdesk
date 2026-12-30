@@ -97,6 +97,11 @@ export default function CodexCatalog({ evidence, skills, text, language, unavail
         <label htmlFor={skillSearchId}>{text.skillSearch}</label>
         <input id={skillSearchId} type="search" value={skillQuery} onChange={event => { setSkillQuery(event.currentTarget.value); setSkillPage(0); }} />
         {visibleSkills.length === 0 ? <p role="status">{skillEntries.length === 0 ? text.providerSkillsEmpty : text.skillNoMatch}</p> : <>
+          {visibleSkills.length > PAGE_SIZE && <div className="actions plugin-pagination">
+            <button type="button" disabled={skillPage === 0} onClick={() => setSkillPage(skillPage - 1)}>{text.providerSkillPrevious}</button>
+            <span role="status">{text.providerSkillRange(skillPage * PAGE_SIZE + 1, skillLast, visibleSkills.length)}</span>
+            <button type="button" disabled={skillLast >= visibleSkills.length} onClick={() => setSkillPage(skillPage + 1)}>{text.providerSkillNext}</button>
+          </div>}
           <ul className="plugin-results">
             {visibleSkills.slice(skillPage * PAGE_SIZE, skillLast).map((entry, index) => <li key={skillPage * PAGE_SIZE + index}>
               <div className="plugin-row-heading"><strong><bdi>{entry.name}</bdi></strong><span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span></div>
@@ -106,11 +111,6 @@ export default function CodexCatalog({ evidence, skills, text, language, unavail
               </dl>
             </li>)}
           </ul>
-          {visibleSkills.length > PAGE_SIZE && <div className="actions plugin-pagination">
-            <button type="button" disabled={skillPage === 0} onClick={() => setSkillPage(skillPage - 1)}>{text.providerSkillPrevious}</button>
-            <span role="status">{text.pluginRange(skillPage * PAGE_SIZE + 1, skillLast, visibleSkills.length)}</span>
-            <button type="button" disabled={skillLast >= visibleSkills.length} onClick={() => setSkillPage(skillPage + 1)}>{text.providerSkillNext}</button>
-          </div>}
         </>}
       </>}
     </section>}

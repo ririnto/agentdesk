@@ -183,8 +183,10 @@ try {
   assert.ok(!(await providerSkills.textContent()).includes("fixture-private-marker"));
   assert.ok(await readSkills.isDisabled());
   assert.equal(await providerSkills.getByRole("listitem").count(), 20);
+  await providerSkills.getByText("1–20 of 21 skills", {exact:true}).waitFor();
   await providerSkills.getByRole("button", {name:"Next skills",exact:true}).press("Enter");
   await providerSkills.getByText("skill-20", {exact:true}).waitFor();
+  await providerSkills.getByText("21–21 of 21 skills", {exact:true}).waitFor();
   await providerSkills.getByRole("searchbox").fill("review");
   await review.getByText("Repository", {exact:true}).waitFor();
   assert.equal(await providerSkills.getByRole("listitem").count(), 1);
@@ -1078,6 +1080,7 @@ try {
   await compactProvider.getByRole("button", { name: "공급자 스킬 읽기" }).press("Enter");
   const compactSkills = compactProvider.getByRole("region", {name:"공급자 스킬 · 서버 기본 범위"});
   await compactSkills.getByText("일부 공급자 스킬을 불러오지 못했습니다.").waitFor();
+  await compactSkills.getByText("스킬 21개 중 1–20", {exact:true}).waitFor();
   await compactSkills.getByRole("listitem").filter({hasText:"review@local"}).getByText("저장소", {exact:true}).waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSkills.screenshot({path: join(evidence, "provider-skills-ko.png")});
