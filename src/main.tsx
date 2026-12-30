@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -7,15 +7,20 @@ import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
-import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
+import { send, type Appearance, type Language, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
-function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable }: {
+const SkillCatalog = lazy(() => import("./skill-catalog"));
+const CodexCatalog = lazy(() => import("./codex-catalog"));
+const PluginCatalog = lazy(() => import("./plugin-catalog"));
+
+function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
   active: Workspace;
   workspaces: Workspace[];
   upstream: Snapshot["active_upstream"];
   text: Copy;
   choose: (root: string) => void;
   unavailable: boolean;
+  selectionRevision: number;
 }) {
   const document = parseStageDocument({
     version: 1, id: "worktree-overview", events: [],
@@ -40,7 +45,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   const slots = {
     documentId: document.id,
     content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces}
-      choose={choose} unavailable={unavailable} text={text} />]]),
+      choose={choose} unavailable={unavailable} text={text} selectionRevision={selectionRevision} />]]),
   };
   return <section className="panel overview" aria-label={text.topology}>
     <h2>{text.topology}</h2>
@@ -62,14 +67,27 @@ function savedDraft(workspace: Workspace | undefined): string {
   return workspace.session_drafts.find(item => item.name === workspace.selected_session_draft)?.text ?? workspace.draft;
 }
 
+async function readPluginFile(file: File): Promise<PluginImportInput> {
+  if (file.size > 1024 * 1024) return { state: "too_large" };
+  try {
+    return { state: "ready", document: new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()) };
+  } catch {
+    return { state: "read_failed" };
+  }
+}
+
 function App() {
   const [view, setView] = useState<Snapshot>();
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins" | "provider">("workspace");
+  const [selectionRevision, setSelectionRevision] = useState(0);
+  const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
   const [draft, setDraft] = useState("");
   const [draftName, setDraftName] = useState("");
   const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"workspace" | "plugin_import" | "provider_read" | null>(null);
+  const busy = pending !== null;
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
   const restoreWorkspaceFocus = useRef(false);
@@ -89,11 +107,21 @@ function App() {
   const preferences = view?.preferences ?? { language: "system", appearance: "system" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
-  const codexCheckDisabled = !view || busy || composing;
+  const launcherCheckDisabled = !view || busy || composing;
   const destinations = [
     ...(view?.workspaces ?? []).filter(item => item.root !== view?.active)
-      .map(item => ({ ...item, kind: "select" as const, label: item.branch ?? text.detached })),
-    ...closedWorktrees.map(item => ({ ...item, kind: "reopen" as const, label: text.closedWorktree })),
+      .map(item => ({
+        root: item.root, name: item.name, label: item.branch ?? text.detached,
+        request: { kind: "select" as const, root: item.root }, action: text.switchToWorktree,
+      })),
+    ...closedWorktrees.map(item => ({
+      root: item.root, name: item.name, label: text.closedWorktree,
+      request: { kind: "reopen" as const, root: item.root }, action: text.reopenClosedWorktree,
+    })),
+    ...linkedWorktrees.map(item => ({
+      root: item.root, name: item.branch ?? text.detached, label: text.linkedWorktree,
+      request: { kind: "open" as const, path: item.root }, action: text.openLinkedWorktree,
+    })),
   ];
   const query = worktreeSearch.trim().toLowerCase();
   const matches = destinations.filter(item =>
@@ -141,12 +169,15 @@ function App() {
     (selected ?? folderInput.current)?.focus();
   }, [busy, view?.active]);
 
-  async function update(request: Request, focusOpened = false) {
+  async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setBusy(true);
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_skills") ? "provider_read" : "workspace");
     setError(undefined);
     try {
+      const request: Request = operation.kind === "read_plugin_file"
+        ? { kind: "import_plugin_inventory", input: await readPluginFile(operation.file) }
+        : operation;
       const duplicatingDraft = request.kind === "duplicate_session_draft";
       const namingDraft = duplicatingDraft || request.kind === "create_session_draft" || request.kind === "rename_session_draft";
       const changingDraft = namingDraft || request.kind === "select_session_draft";
@@ -175,7 +206,7 @@ function App() {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
       inFlight.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -185,7 +216,8 @@ function App() {
   }
 
   function choose(root: string) {
-    if (root !== view?.active) void update({ kind: "select", root });
+    if (root === view?.active) setSelectionRevision(value => value + 1);
+    else void update({ kind: "select", root });
   }
 
   const errorLabel = error && Object.hasOwn(text, error) ? text[error as keyof Copy] : undefined;
@@ -213,14 +245,17 @@ function App() {
           </label>
         </div>
         <div className="actions provider-check">
-          <button type="button" aria-disabled={codexCheckDisabled} onClick={() => {
-            if (!codexCheckDisabled) void update({ kind: "check_codex" });
-          }}>{text.checkCodex}</button>
-          <span role="status">
-            <span>{view?.codex_on_path === true ? text.codexFound
-              : view?.codex_on_path === false ? text.codexMissing : null}</span>
-            {view?.codex_launcher_path && <code><bdi>{view.codex_launcher_path}</bdi></code>}
-          </span>
+          <button type="button" aria-disabled={launcherCheckDisabled} onClick={() => {
+            if (!launcherCheckDisabled) void update({ kind: "check_launchers" });
+          }}>{text.checkLaunchers}</button>
+          <p>{text.launcherHelp}</p>
+          <ul className="launcher-evidence" role="list" aria-label={text.launcherEvidence} aria-live="polite">
+            {view?.launchers.map(item => <li key={item.launcher}>
+              <strong>{text.launcherNames[item.launcher]}</strong>
+              <span>{text.launcherStates[item.state]}</span>
+              {item.state === "found" && <code><bdi>{item.path}</bdi></code>}
+            </li>)}
+          </ul>
         </div>
       </details>
     </header>
@@ -242,7 +277,7 @@ function App() {
           const [match, next] = matches;
           if (match && !next) {
             event.preventDefault();
-            void update({ kind: match.kind, root: match.root }, true);
+            void update(match.request, true);
           }
         }} />
       {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
@@ -250,9 +285,9 @@ function App() {
         <ul>
           {matches.map(item => <li key={item.root}>
             <button type="button" className="worktree" aria-disabled={busy}
-              onClick={() => void update({ kind: item.kind, root: item.root }, true)}>
+              onClick={() => void update(item.request, true)}>
               <strong><bdi>{item.name}</bdi></strong>
-              <span><bdi>{item.label}</bdi></span>
+              <span><bdi>{item.label}</bdi> · {item.action}</span>
               <span className="path"><bdi>{item.root}</bdi></span>
             </button>
           </li>)}
@@ -273,10 +308,18 @@ function App() {
           <button className="primary" disabled={busy || !view || !folder.trim()}>{text.open}</button>
         </form>
         <nav aria-label={text.workspaces}>
-          {view?.workspaces.map(item => <button key={item.root} type="button" className="worktree"
-            aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
-            <strong>{item.name}</strong><span>{item.branch ?? text.detached}</span>
-          </button>)}
+          {view?.workspaces.map((item, index) => {
+            const branch = item.branch ?? text.detached;
+            const descriptionId = `${worktreeStatusId}-${index}`;
+            return <button key={item.root} type="button" className="worktree"
+              aria-label={`${item.name} ${branch}`} aria-describedby={descriptionId}
+              aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
+              <strong><bdi>{item.name}</bdi></strong><span><bdi>{branch}</bdi></span>
+              <span id={descriptionId} className="worktree-observation" data-changed={item.changed > 0}>
+                {text.observedWorktreeState(item.changed)}
+              </span>
+            </button>;
+          })}
         </nav>
         {linkedWorktrees.length > 0 && <section className="linked-worktrees" aria-labelledby="linked-worktrees">
           <h2 id="linked-worktrees">{text.linkedWorktrees}</h2>
@@ -298,17 +341,43 @@ function App() {
         </details>}
       </aside>
       <main className="workspace">
-        {active && view ? <>
-          <div className="workspace-title">
-            <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
-            <div className="actions">
-              <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
-              <button type="button" disabled={busy || composing}
-                onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
-            </div>
+        {active && (workspaceView === "workspace" || workspaceView === "skills") && <div className="workspace-title">
+          <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
+            <button type="button" disabled={busy || composing}
+              onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
           </div>
+        </div>}
+        <nav className="workspace-views actions" aria-label={text.workspaceViews}>
+          <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
+            onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+          <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
+            onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
+          <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
+            onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
+          <button type="button" aria-pressed={workspaceView === "provider"} disabled={!view || busy || composing}
+            onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
+        </nav>
+        {view && workspaceView === "provider" ? <Suspense fallback={null}>
+          <CodexCatalog evidence={view.codex_catalog} skills={view.codex_skills} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+            read={port => void update({ kind: "observe_codex_catalog", port, consent: true })}
+            clear={() => void update({ kind: "clear_codex_catalog" })}
+            readSkills={port => void update({ kind: "observe_codex_skills", port, consent: true })}
+            clearSkills={() => void update({ kind: "clear_codex_skills" })} />
+        </Suspense> : view && workspaceView === "plugins" ? <Suspense fallback={null}>
+          <PluginCatalog inventory={view.plugins} text={text} language={language}
+            unavailable={busy || composing} reading={pending === "plugin_import"}
+            importFile={file => void update({ kind: "read_plugin_file", file })}
+            clear={() => void update({ kind: "clear_plugin_inventory" })} />
+        </Suspense> : active && view ? <>
+          {workspaceView === "skills" ? <Suspense fallback={null}>
+            <SkillCatalog key={active.root} inventory={view.skills} text={text}
+              unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}
+              read={row => void update({ kind: "read_skill", root: active.root, row })} />
+          </Suspense> : <>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
-            text={text} choose={choose} unavailable={busy || composing} />
+            text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
             stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
@@ -395,6 +464,7 @@ function App() {
               </div>
             </dialog>
           </section>
+          </>}
         </> : <p className="panel empty">{text.empty}</p>}
       </main>
     </div>
