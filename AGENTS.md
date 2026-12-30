@@ -11,3 +11,5 @@
   rationale.
 - Capture evidence with synthetic workspaces.
   Keep private data out of public changes and artifacts.
+- For draft identity or persistence changes, follow the [formal verification skill](.claude/skills/formal-verification/SKILL.md).
+  Keep the model and implementation replay aligned.
