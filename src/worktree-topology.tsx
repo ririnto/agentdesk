@@ -37,6 +37,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
 }) {
   const [scope, setScope] = useState<Scope>({ kind: "all" });
   const [navigation, setNavigation] = useState<{ root: string; page: number }>();
+  const [inspection, setInspection] = useState<string>();
+  const inspected = workspaces.find(item => item.root === inspection);
   const overviewControl = useRef<HTMLButtonElement>(null);
   const focusOverviewControl = useRef(false);
   const linked = useMemo(() => observedLinks(workspaces), [workspaces]);
@@ -66,6 +68,10 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
   }, [active.root, selectionRevision]);
 
   useEffect(() => {
+    if (!inspected) setInspection(undefined);
+  }, [inspected]);
+
+  useEffect(() => {
     if (focusOverviewControl.current) {
       focusOverviewControl.current = false;
       overviewControl.current?.focus();
@@ -75,6 +81,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
   function changeScope(next: Scope) {
     setScope(next);
     setNavigation(undefined);
+    setInspection(undefined);
   }
 
   function drill(root: string) {
@@ -145,6 +152,12 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
         onClick={() => changeScope({ kind: scope.kind === "current" ? "all" : "current" })}>
         {text.graphRepositoryOnly}
       </button>}
+      {!overview && <button type="button" aria-pressed={inspected !== undefined}
+        aria-disabled={unavailable || nodes.length === 0}
+        onClick={() => {
+          if (unavailable || nodes.length === 0) return;
+          setInspection(inspected ? undefined : nodes.find(node => node.id === active.root)?.id ?? nodes[0].id);
+        }}>{text.graphInspect}</button>}
       {repository && <div className="topology-toolbar">
         <span className="topology-note" role="status">{text.graphScopedRepository(repository[0].name)}</span>
         <button type="button" onClick={() => {
@@ -155,11 +168,32 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
       {connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
     {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
-    <Suspense fallback={null}>
-      <Topology nodes={nodes} connections={connections} active={activeNode} choose={overview ? drill : choose}
-        unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
-        fallback={text.graphUnavailable} drawConnections={!overview} />
-    </Suspense>
+    {!overview && inspected && <p className="topology-note">{text.graphInspectHelp}</p>}
+    <div className="topology-content">
+      <div className="topology-graph">
+        <Suspense fallback={null}>
+          <Topology nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
+            choose={overview ? drill : inspected ? setInspection : choose}
+            unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
+            fallback={text.graphUnavailable} drawConnections={!overview} />
+        </Suspense>
+      </div>
+      {!overview && inspected && <section className="topology-inspector" aria-label={text.graphInspector}>
+        <h3>{text.graphInspector}</h3>
+        <p className="topology-inspector-name" role="status"><bdi>{inspected.name}</bdi></p>
+        <p className="topology-note">{inspected.root === active.root ? text.graphCurrentEditor : text.graphPreviewOnly}</p>
+        <dl>
+          <div><dt>{text.branch}</dt><dd><bdi>{inspected.branch ?? text.detached}</bdi></dd></div>
+          <div><dt>{text.graphWorktreePath}</dt><dd><bdi>{inspected.root}</bdi></dd></div>
+          <div><dt>{text.graphGitStatus}</dt><dd>{text.observedWorktreeState(inspected.changed)}</dd></div>
+          <div><dt>{text.graphNamedDrafts}</dt><dd>{inspected.session_drafts.length}</dd></div>
+        </dl>
+        <button type="button" aria-disabled={unavailable || inspected.root === active.root}
+          onClick={() => { if (!unavailable && inspected.root !== active.root) choose(inspected.root); }}>
+          {text.graphSwitchEditor}
+        </button>
+      </section>}
+    </div>
     {total > MAX_VISIBLE && <div className="topology-toolbar">
       <button type="button" aria-disabled={page === 0}
         onClick={() => { if (page > 0) setNavigation({ root: active.root, page: page - 1 }); }}>
