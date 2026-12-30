@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -8,6 +8,8 @@ import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type Request, type Snapshot, type Workspace } from "./host";
+
+const SkillCatalog = lazy(() => import("./skill-catalog"));
 
 function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
   active: Workspace;
@@ -65,6 +67,7 @@ function savedDraft(workspace: Workspace | undefined): string {
 
 function App() {
   const [view, setView] = useState<Snapshot>();
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills">("workspace");
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -332,6 +335,17 @@ function App() {
                 onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
             </div>
           </div>
+          <nav className="workspace-views actions" aria-label={text.workspaceViews}>
+            <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
+              onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+            <button type="button" aria-pressed={workspaceView === "skills"} disabled={busy || composing}
+              onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
+          </nav>
+          {workspaceView === "skills" ? <Suspense fallback={null}>
+            <SkillCatalog key={active.root} inventory={view.skills} text={text}
+              unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}
+              read={row => void update({ kind: "read_skill", root: active.root, row })} />
+          </Suspense> : <>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} recentCommits={view.recent_commits}
@@ -420,6 +434,7 @@ function App() {
               </div>
             </dialog>
           </section>
+          </>}
         </> : <p className="panel empty">{text.empty}</p>}
       </main>
     </div>

@@ -211,3 +211,20 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
   --stage-gap: 10px;
   font: inherit;
 }
+
+.workspace-views button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
+.skill-catalog, .skill-results, .skill-preview { display: grid; min-width: 0; gap: 12px; overflow-wrap: anywhere; }
+.skill-catalog p, .skill-source { color: var(--muted); }
+.skill-catalog button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
+.skill-sources { display: grid; gap: 4px; margin: 0; }
+.skill-sources div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.skill-sources dd { margin: 0; font-weight: 600; }
+.skill-layout { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; }
+.skill-results { flex: 1 1 20rem; }
+.skill-preview { flex: 1 1 16rem; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.skill-results ul { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.skill-results li { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; min-width: 0; }
+.skill-results li button { justify-self: start; max-width: 100%; }
+.skill-results li button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
+.skill-source { font-size: 0.875rem; }
+.skill-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow-y: auto; margin: 0; }

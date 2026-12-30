@@ -37,6 +37,19 @@ The check reports unchecked, missing, or found states with the resolved path.
 It reads file metadata only and does not launch agents or establish their
 versions, authentication, model compatibility or execution readiness.
 
+## Project skills
+
+Open **Skills** in the active worktree and choose **Scan project skills**.
+The scan reads metadata from immediate skill directories in `.agents/skills`
+(shared project convention) and `.claude/skills` (Claude Code project convention).
+It does not inspect personal or installed plugin directories, follow symbolic
+links, evaluate compatibility with a running agent, or execute instructions.
+Each source scan considers up to 128 entries and each YAML header up to 16 KiB.
+Invalid, unavailable and partial results are distinguished. Choose a valid row
+to read up to 32 KiB of instructions as plain text. The scan and preview are
+memory-only and cleared when switching worktrees. See the [Agent Skills
+specification](https://agentskills.io/specification) for metadata conventions.
+
 ## Develop
 
 Use Node.js 24.24.0 or newer within the 24 series, the pnpm version pinned in

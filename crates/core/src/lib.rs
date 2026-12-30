@@ -1,5 +1,6 @@
 mod git;
 mod launchers;
+mod skills;
 
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -7,6 +8,10 @@ pub use git::{
 use git::{InspectError, Worktree, WorktreeEvidence};
 pub use launchers::{Discovery, Launcher, LauncherEvidence};
 use serde::{Deserialize, Serialize};
+pub use skills::{
+    SkillBody, SkillEntry, SkillEvidence, SkillInventory, SkillMetadata, SkillPreview,
+    SkillProblem, SkillSource, SourceScan, SourceState,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -44,6 +49,8 @@ pub struct Preferences {
 pub enum Request {
     Snapshot,
     CheckLaunchers,
+    ScanSkills { root: String },
+    ReadSkill { root: String, row: usize },
     Open { path: String },
     Reopen { root: String },
     Select { root: String },
@@ -103,6 +110,7 @@ struct SavedState {
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub launchers: Vec<LauncherEvidence>,
+    pub skills: Option<SkillInventory>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -144,6 +152,7 @@ pub enum Error {
     UnknownWorkspace,
     UnknownCommit,
     UnknownStagedPath,
+    UnknownSkill,
     DraftTooLong,
     InvalidSessionDraftName,
     DuplicateSessionDraft,
@@ -164,6 +173,7 @@ impl From<InspectError> for Error {
 
 pub struct Desk {
     launchers: Vec<LauncherEvidence>,
+    skills: Option<skills::ScannedSkills>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -187,6 +197,7 @@ impl Desk {
         };
         Ok(Self {
             launchers: launchers::unchecked(),
+            skills: None,
             path,
             system_language,
             state,
@@ -203,6 +214,37 @@ impl Desk {
         }
         if matches!(request, Request::CheckLaunchers) {
             self.launchers = launchers::discover(std::env::var_os("PATH").as_deref());
+            return Ok(self.snapshot());
+        }
+        if let Request::ScanSkills { root } = &request {
+            if self.state.active.as_ref() != Some(root)
+                || !self
+                    .state
+                    .workspaces
+                    .iter()
+                    .any(|item| &item.root == root && !item.closed)
+            {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.skills = Some(skills::scan(root));
+            return Ok(self.snapshot());
+        }
+        if let Request::ReadSkill { root, row } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            let inventory = self
+                .skills
+                .as_mut()
+                .filter(|scanned| &scanned.inventory.root == root)
+                .ok_or(Error::UnknownSkill)?;
+            let entry = inventory
+                .inventory
+                .entries
+                .get(*row)
+                .ok_or(Error::UnknownSkill)?;
+            let body = inventory.read_body(entry);
+            inventory.inventory.preview = Some(SkillPreview { row: *row, body });
             return Ok(self.snapshot());
         }
         if let Request::ReadStagedDiff { root } = &request {
@@ -253,6 +295,8 @@ impl Desk {
         match request {
             Request::Snapshot
             | Request::CheckLaunchers
+            | Request::ScanSkills { .. }
+            | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
             | Request::ReadStagedPathDiff { .. }
             | Request::ReadCommitDiff { .. } => {
@@ -391,6 +435,9 @@ impl Desk {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
             self.state = next;
         }
+        if switched_worktree {
+            self.skills = None;
+        }
         if refreshes_active || switched_worktree {
             self.staged_diff = None;
             self.staged_path_diff = None;
@@ -410,6 +457,10 @@ impl Desk {
             .and_then(|root| self.evidence.get(root));
         Snapshot {
             launchers: self.launchers.clone(),
+            skills: self
+                .skills
+                .as_ref()
+                .map(|scanned| scanned.inventory.clone()),
             workspaces: self
                 .state
                 .workspaces
@@ -543,6 +594,94 @@ mod tests {
         assert_eq!(snapshot.workspaces[0].draft, "Keep this draft.");
         assert!(snapshot.workspaces[0].linked_worktrees.is_empty());
         assert!(snapshot.workspaces[0].repository_observation.is_none());
+    }
+
+    #[test]
+    fn isolates_project_skill_scans_and_previews_to_the_active_workspace() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let atlas = worktree(home.path(), "atlas");
+        let orbit = worktree(home.path(), "orbit");
+        let skill = atlas.join(".agents/skills/sample");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: sample\ndescription: Fictional skill\n---\nFictional body.",
+        )
+        .unwrap();
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let root = desk
+            .dispatch(Request::Open {
+                path: atlas.to_string_lossy().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        assert!(desk.dispatch(Request::Snapshot).unwrap().skills.is_none());
+        let inventory = desk
+            .dispatch(Request::ScanSkills { root: root.clone() })
+            .unwrap()
+            .skills
+            .unwrap();
+        assert_eq!(inventory.entries.len(), 1);
+        assert!(inventory.preview.is_none());
+        assert_eq!(
+            desk.dispatch(Request::ReadSkill {
+                root: root.clone(),
+                row: 1
+            })
+            .unwrap_err(),
+            Error::UnknownSkill
+        );
+        let preview = desk
+            .dispatch(Request::ReadSkill {
+                root: root.clone(),
+                row: 0,
+            })
+            .unwrap()
+            .skills
+            .unwrap()
+            .preview
+            .unwrap();
+        assert_eq!(
+            preview.body,
+            SkillBody::Ready {
+                text: "Fictional body.".into(),
+                truncated: false
+            }
+        );
+        assert!(
+            !fs::read_to_string(state.join("workspace-v1.json"))
+                .unwrap()
+                .contains("Fictional body.")
+        );
+        assert!(
+            desk.dispatch(Request::Open {
+                path: orbit.to_string_lossy().into()
+            })
+            .unwrap()
+            .skills
+            .is_none()
+        );
+        assert_eq!(
+            desk.dispatch(Request::ScanSkills { root: root.clone() })
+                .unwrap_err(),
+            Error::UnknownWorkspace
+        );
+        assert!(
+            desk.dispatch(Request::Select { root: root.clone() })
+                .unwrap()
+                .skills
+                .is_none()
+        );
+        assert!(
+            Desk::load(&state, "en")
+                .unwrap()
+                .dispatch(Request::Snapshot)
+                .unwrap()
+                .skills
+                .is_none()
+        );
     }
 
     #[test]
