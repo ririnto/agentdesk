@@ -1,4 +1,4 @@
-import { useId, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { Copy } from "./copy";
 import type { PluginInventory } from "./host";
 
@@ -13,7 +13,9 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   importFile: (file: File) => void;
   clear: () => void;
 }) {
-  const fileId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const wasReading = useRef(false);
   const searchId = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "installed" | "available">("all");
@@ -25,6 +27,11 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     && [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
+
+  useEffect(() => {
+    if (wasReading.current && !reading) chooseButton.current?.focus();
+    wasReading.current = reading;
+  }, [reading]);
 
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
@@ -44,8 +51,10 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     <h2>{text.pluginCatalog}</h2>
     <p>{text.pluginHelp}</p>
     <div className="plugin-import">
-      <label htmlFor={fileId}>{text.pluginImport}</label>
-      <input id={fileId} type="file" accept=".json,application/json" disabled={disabled} onChange={event => void chooseFile(event)} />
+      <input ref={fileInput} type="file" hidden aria-label={text.pluginImport} accept=".json,application/json" disabled={disabled} onChange={chooseFile} />
+      <button ref={chooseButton} type="button" className="primary" disabled={disabled} onClick={() => fileInput.current?.click()}>
+        {text.pluginImport}
+      </button>
       {inventory && <button type="button" disabled={disabled} onClick={clear}>{text.pluginClear}</button>}
     </div>
     {reading ? <p role="status">{text.pluginReading}</p>

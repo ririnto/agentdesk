@@ -89,6 +89,11 @@ async function newPage(host, viewport, withoutWebGL = false) {
   return page;
 }
 
+async function selectInventory(page, button, file) {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button.press("Enter")]);
+  await chooser.setFiles(file);
+}
+
 let host = startHost("fr-FR");
 try {
   const page = await newPage(host, { width: 1280, height: 800 });
@@ -131,11 +136,12 @@ try {
   await writeFile(invalidEncoding, Buffer.from([0xff]));
   await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
   const plugins = page.getByRole("region", { name: "Codex plugin inventory" });
-  const chooseInventory = plugins.getByLabel("Choose Codex inventory JSON");
+  const chooseInventory = plugins.getByRole("button", { name: "Choose Codex inventory JSON" });
   await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
-  await chooseInventory.setInputFiles(inventoryFile);
+  await selectInventory(page, chooseInventory, inventoryFile);
   await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
   await plugins.getByText("Source time unknown", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Choose Codex inventory JSON");
   assert.equal(await plugins.getByRole("listitem").count(), 20);
   const reviewPlugin = plugins.getByRole("listitem").filter({ has: page.getByText("review", { exact: true }) });
   await reviewPlugin.getByText("Reported installed", { exact: true }).waitFor();
@@ -157,17 +163,17 @@ try {
   const pluginSearch = plugins.getByRole("searchbox", { name: "Search plugins" });
   await pluginSearch.fill("missing");
   await plugins.getByText("No shown plugins match.", { exact: true }).waitFor();
-  await chooseInventory.setInputFiles(duplicateFile);
+  await selectInventory(page, chooseInventory, duplicateFile);
   await plugins.getByRole("alert").filter({ hasText: "Inventory contains duplicate plugin IDs." }).waitFor();
   assert.equal(await plugins.getByRole("listitem").count(), 0);
-  await chooseInventory.setInputFiles(missingFile);
+  await selectInventory(page, chooseInventory, missingFile);
   await plugins.getByRole("alert").filter({ hasText: "This file is not a supported Codex inventory export." }).waitFor();
-  await chooseInventory.setInputFiles(inventoryFile);
+  await selectInventory(page, chooseInventory, inventoryFile);
   await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
-  await chooseInventory.setInputFiles(oversizedFile);
+  await selectInventory(page, chooseInventory, oversizedFile);
   await plugins.getByRole("alert").filter({ hasText: "Inventory exceeds the 1 MiB file limit." }).waitFor();
   assert.equal(await plugins.getByRole("listitem").count(), 0);
-  await chooseInventory.setInputFiles(invalidEncoding);
+  await selectInventory(page, chooseInventory, invalidEncoding);
   await plugins.getByRole("alert").filter({ hasText: "Could not read this file as UTF-8 text." }).waitFor();
   await plugins.getByRole("button", { name: "Clear imported inventory" }).press("Enter");
   await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
@@ -1006,8 +1012,11 @@ try {
   await afterDuplicate.setViewportSize({ width: 360, height: 640 });
   await afterDuplicate.getByRole("button", { name: "플러그인", exact: true }).press("Enter");
   const compactPlugins = afterDuplicate.getByRole("region", { name: "Codex 플러그인 목록" });
-  await compactPlugins.getByLabel("Codex 목록 JSON 선택").setInputFiles(inventoryFile);
+  const compactChoose = compactPlugins.getByRole("button", { name: "Codex 목록 JSON 선택" });
+  await selectInventory(afterDuplicate, compactChoose, inventoryFile);
   await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).waitFor();
+  await afterDuplicate.waitForFunction(() => document.activeElement?.textContent?.trim() === "Codex 목록 JSON 선택");
+  assert.equal(await compactPlugins.locator('input[type="file"]:visible').count(), 0);
   await compactPlugins.getByRole("button", { name: "설치됨으로 기록 · 2" }).press("Enter");
   assert.equal(await compactPlugins.getByRole("listitem").count(), 2);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -1026,7 +1035,7 @@ try {
       });
     };
   });
-  await compactPlugins.getByLabel("Codex 목록 JSON 선택").setInputFiles(delayedInventory);
+  await selectInventory(afterDuplicate, compactChoose, delayedInventory);
   await afterDuplicate.waitForFunction(() => typeof window.rejectDelayedInventory === "function");
   await compactPlugins.getByText("선택한 파일을 읽는 중…", { exact: true }).waitFor();
   const workspaceButton = afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true });
