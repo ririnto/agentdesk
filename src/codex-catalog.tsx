@@ -84,9 +84,9 @@ export default function CodexCatalog({ evidence, skills, text, language, unavail
           </div>}
         </>}
       </>}
-    {skills && !reading && <section aria-label={text.providerSkills}>
+    {skills && !reading && <section className="provider-skills" aria-label={text.providerSkills}>
       <h3>{text.providerSkills}</h3>
-      <button type="button" disabled={unavailable} onClick={clearSkills}>{text.providerClearSkills}</button>
+      <div className="actions"><button type="button" disabled={unavailable} onClick={clearSkills}>{text.providerClearSkills}</button></div>
       {skills.state === "unavailable" ? <p role="alert">{text.providerStages[skills.stage]}: {text.providerProblems[skills.problem.kind]}</p> : <>
         <div className="plugin-provenance">
           <strong>{text.providerProvenance}</strong>

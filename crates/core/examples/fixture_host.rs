@@ -48,7 +48,7 @@ fn catalog_fixture() -> io::Result<u16> {
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
-                } else {
+                } else if expected == "catalog" {
                     assert_eq!(request["method"], "skills/list");
                     assert_eq!(request["params"], json!({"cwds":[],"forceReload":false}));
                     let mut skills = vec![
