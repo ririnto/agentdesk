@@ -106,7 +106,10 @@ Native interaction evidence remains separate from browser or compile results:
 - Linux WebKitGTK: Debian 13, software-rendered X11.
   Verified keyboard and graph selection, draft isolation and restart, Korean
   labels, and compact and 2× layouts.
-- macOS WKWebView: native app launch and interaction verification pending.
+- macOS WKWebView: Apple silicon, packaged debug application launched from
+  its disk image.
+  Verified pointer and keyboard worktree selection, named draft isolation
+  and restoration after restart, Korean/system dark and English/light layouts.
 - Windows WebView2: native app launch and interaction verification pending.
 
 Native physical IME composition, assistive technology, hardware rendering, and
