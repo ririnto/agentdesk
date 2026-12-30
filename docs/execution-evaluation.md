@@ -34,6 +34,46 @@ A scope or receipt mismatch, exceeded limit, missing result or failed gate keeps
 The gate is a deterministic release decision for the specific suite.
 Broader comparisons should report uncertainty and retain the raw paired results.
 
+## Local synthetic runner
+
+The core's `synthetic_trials` module runs the three fixed source fixtures
+through real disposable Git worktrees and independent Rust compiler tests.
+The bug and feature verifiers exercise changed and existing behavior.
+The performance fixture checks a comparator-call bound, not model speed.
+Each baseline must fail the relevant test before the candidate can pass.
+The two fake arms deliberately perform the same local edit; they do not
+exercise Bash or a structured provider.
+No live model, provider credential or network operation is used.
+
+The coordinator holds the assignment and sends an opaque artifact ID, task
+identity, source and verifier outcomes to graders, without run order,
+strategy labels or resource measurements.
+The in-process batch rejects direct known harness label leaks, missing,
+duplicate, foreign or incorrect grades, and mismatched synthetic policy claims.
+This is not authenticated distributed grading or protection against arbitrary
+encoded labels.
+The pinned in-process plan, source, fixture commit, revealed order, grade
+and measured local elapsed time are retained after complete review.
+Interrupted batches fail closed; durable partial receipts remain future work.
+Model usage, cost, tool calls and peak memory are unavailable, not zero.
+The synthetic policy label identifies the local fixture workflow, not an
+enforced production sandbox or memory budget.
+The runner removes inherited Git-specific environment variables only from
+its Git subprocesses before setting fixture configuration.
+The deadline governs the compiler and verifier processes using elapsed
+time from the start of each slot; local Git commands are not interrupted
+by this deadline.
+This is not a hard process-tree or production sandbox timeout.
+The runner accepts only fixed synthetic revisions and trusted source.
+Its report cannot produce a qualification, even if all local tests pass.
+The live shared execution boundary and provider adapters remain separate.
+
+Run the fixture and fault tests locally:
+
+```sh
+cargo test --locked -p agentdesk-core synthetic_trials -- --nocapture
+```
+
 ## Verify coordination before enabling integration
 
 - Give the coordinator strategy, triage and audit responsibilities, and distinguish feature and performance lanes.
