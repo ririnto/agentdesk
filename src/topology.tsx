@@ -3,7 +3,7 @@ import * as T from "three";
 
 export type Connection = readonly [from: number, to: number];
 
-export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback }: {
+export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, drawConnections = true }: {
   nodes: { id: string; label: string; detail: string; title: string }[];
   connections: Connection[];
   active: string;
@@ -11,6 +11,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   unavailable: boolean;
   label: string;
   fallback: string;
+  drawConnections?: boolean;
 }) {
   const graph = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -40,7 +41,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
 
   useEffect(() => {
     const host = surface.current;
-    if (!host || failed) return;
+    if (!host || failed || !drawConnections) return;
     let renderer: T.WebGLRenderer;
     try {
       renderer = new T.WebGLRenderer({ alpha: true, antialias: true });
@@ -84,11 +85,11 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       material.dispose();
       renderer.dispose();
     };
-  }, [connections, failed, positions]);
+  }, [connections, drawConnections, failed, positions]);
 
   return <>
     <div className="topology" ref={graph} style={{ minHeight: rows * 64 + 4 }} role="group" aria-label={label}>
-      {!failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
+      {drawConnections && !failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
       {nodes.map((node, index) => {
         const { x, y } = positions[index];
         return <button className="topology-node" type="button" key={node.id}
@@ -100,6 +101,6 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         </button>;
       })}
     </div>
-    {failed && <p className="topology-note" role="status">{fallback}</p>}
+    {drawConnections && failed && <p className="topology-note" role="status">{fallback}</p>}
   </>;
 }
