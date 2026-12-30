@@ -177,6 +177,19 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
             fallback={text.graphUnavailable} drawConnections={!overview} />
         </Suspense>
+        {total > MAX_VISIBLE && <div className="topology-toolbar">
+          <button type="button" aria-disabled={page === 0}
+            onClick={() => { if (page > 0) setNavigation({ root: active.root, page: page - 1 }); }}>
+            {overview ? text.graphPreviousRepositories : text.graphPrevious}
+          </button>
+          <span className="topology-note" role="status">
+            {overview ? text.graphRepositoryRange(first, last, total) : text.graphRange(first, last, total)}
+          </span>
+          <button type="button" aria-disabled={last >= total}
+            onClick={() => { if (last < total) setNavigation({ root: active.root, page: page + 1 }); }}>
+            {overview ? text.graphNextRepositories : text.graphNext}
+          </button>
+        </div>}
       </div>
       {!overview && inspected && <section className="topology-inspector" aria-label={text.graphInspector}>
         <h3>{text.graphInspector}</h3>
@@ -194,18 +207,5 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
         </button>
       </section>}
     </div>
-    {total > MAX_VISIBLE && <div className="topology-toolbar">
-      <button type="button" aria-disabled={page === 0}
-        onClick={() => { if (page > 0) setNavigation({ root: active.root, page: page - 1 }); }}>
-        {overview ? text.graphPreviousRepositories : text.graphPrevious}
-      </button>
-      <span className="topology-note" role="status">
-        {overview ? text.graphRepositoryRange(first, last, total) : text.graphRange(first, last, total)}
-      </span>
-      <button type="button" aria-disabled={last >= total}
-        onClick={() => { if (last < total) setNavigation({ root: active.root, page: page + 1 }); }}>
-        {overview ? text.graphNextRepositories : text.graphNext}
-      </button>
-    </div>}
   </div>;
 }

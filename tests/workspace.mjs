@@ -762,6 +762,7 @@ try {
   const pagerBox = await previousPage.boundingBox();
   const inspectorBox = await pagedInspector.boundingBox();
   assert.ok(graphBox && pagerBox && inspectorBox);
+  assert.ok(pagerBox.y >= graphBox.y + graphBox.height && pagerBox.y + pagerBox.height <= inspectorBox.y);
   console.log("Compact inspector pager geometry:", JSON.stringify({
     graphToPager: Math.round(pagerBox.y - graphBox.y - graphBox.height),
     inspectorHeight: Math.round(inspectorBox.height),
@@ -774,6 +775,7 @@ try {
     pagerTabs++;
   }
   assert.ok(await nextPage.evaluate(button => button === document.activeElement));
+  assert.equal(pagerTabs, 2);
   console.log("Compact inspector keyboard steps to next page:", pagerTabs);
   await afterDuplicate.keyboard.press("Enter");
   await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
