@@ -24,8 +24,23 @@ export type LauncherEvidence = { launcher: "codex" | "open_code" | "freehand" } 
   | { state: "found"; path: string }
 );
 
+export type SkillSource = "shared" | "claude_project";
+export type SkillSourceState = "absent" | "ready" | "partial" | "unavailable";
+export type SkillProblem = "missing_file" | "unavailable" | "invalid_metadata" | "too_large";
+export type SkillEntry = { source: SkillSource; directory: string } & (
+  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null } }
+  | { state: "invalid"; problem: SkillProblem }
+);
+export type SkillInventory = {
+  root: string;
+  sources: { source: SkillSource; state: SkillSourceState }[];
+  entries: SkillEntry[];
+  preview: { row: number; body: { state: "ready"; text: string; truncated: boolean } | { state: "changed" | "unavailable" } } | null;
+};
+
 export type Snapshot = {
   launchers: LauncherEvidence[];
+  skills: SkillInventory | null;
   workspaces: Workspace[];
   closed_worktrees: Pick<Workspace, "root" | "name">[];
   active: string | null;
@@ -46,6 +61,8 @@ export type Snapshot = {
 };
 export type Request =
   | { kind: "snapshot" | "check_launchers" }
+  | { kind: "scan_skills"; root: string }
+  | { kind: "read_skill"; root: string; row: number }
   | { kind: "open"; path: string }
   | { kind: "select" | "refresh" | "close" | "reopen" | "read_staged_diff"; root: string }
   | { kind: "read_staged_path_diff"; root: string; row: number }
