@@ -718,7 +718,11 @@ try {
   // Repository-scoped topology must make every open worktree reachable.
   for (let index = 1; index <= 7; index++) {
     const name = "atlas-page-" + index;
-    const path = join(fixture, name);
+    const directory = index === 6
+      ? join(fixture, "long-worktree-container-with-readable-path", "nested-worktree-location")
+      : fixture;
+    await mkdir(directory, { recursive: true });
+    const path = join(directory, name);
     execFileSync("git", ["-C", atlas, "worktree", "add", "-qb", "page-" + index, path]);
     await afterDuplicate.getByLabel("Git 워크트리 폴더").fill(path);
     await afterDuplicate.getByLabel("Git 워크트리 폴더").press("Enter");
@@ -745,6 +749,44 @@ try {
   assert.equal(compactRows, 4);
   await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
     .screenshot({ path: join(evidence, "topology-paged-compact-ko-first.png") });
+  // Exercise pagination together with a selected long-path inspector at compact width.
+  const pagedInspect = afterDuplicate.getByRole("button", { name: "워크트리 살펴보기", exact: true });
+  await pagedInspect.press("Enter");
+  const longPathNode = currentGraph.getByRole("button", { name: "atlas-page-6 page-6" });
+  await longPathNode.press("Enter");
+  const pagedInspector = afterDuplicate.getByRole("region", { name: "워크트리 정보" });
+  await pagedInspector.getByRole("status").getByText("atlas-page-6", { exact: true }).waitFor();
+  const pagedDraft = afterDuplicate.getByLabel("요청 초안");
+  const beforePagingDraft = await pagedDraft.inputValue();
+  const graphBox = await currentGraph.boundingBox();
+  const pagerBox = await previousPage.boundingBox();
+  const inspectorBox = await pagedInspector.boundingBox();
+  assert.ok(graphBox && pagerBox && inspectorBox);
+  assert.ok(pagerBox.y >= graphBox.y + graphBox.height && pagerBox.y + pagerBox.height <= inspectorBox.y);
+  console.log("Compact inspector pager geometry:", JSON.stringify({
+    graphToPager: Math.round(pagerBox.y - graphBox.y - graphBox.height),
+    inspectorHeight: Math.round(inspectorBox.height),
+  }));
+  await afterDuplicate.getByRole("region", { name: "워크트리 개요" })
+    .screenshot({ path: join(evidence, "topology-paged-inspector-compact-ko.png") });
+  let pagerTabs = 0;
+  while (!(await nextPage.evaluate(button => button === document.activeElement)) && pagerTabs < 5) {
+    await afterDuplicate.keyboard.press("Tab");
+    pagerTabs++;
+  }
+  assert.ok(await nextPage.evaluate(button => button === document.activeElement));
+  assert.equal(pagerTabs, 2);
+  console.log("Compact inspector keyboard steps to next page:", pagerTabs);
+  await afterDuplicate.keyboard.press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 9–9", { exact: true }).waitFor();
+  assert.ok(await nextPage.evaluate(button => button === document.activeElement));
+  assert.equal(await afterDuplicate.getByRole("heading", { name: "atlas-page-7", exact: true }).count(), 1);
+  assert.equal(await pagedDraft.inputValue(), beforePagingDraft);
+  await pagedInspector.getByRole("status").getByText("atlas-page-6", { exact: true }).waitFor();
+  await pagedInspect.press("Enter");
+  await pagedInspector.waitFor({ state: "hidden" });
+  await previousPage.press("Enter");
+  await afterDuplicate.getByText("워크트리 9개 중 1–8", { exact: true }).waitFor();
   await afterDuplicate.setViewportSize({ width: 1280, height: 800 });
   await afterDuplicate.waitForFunction(() => {
     const buttons = Array.from(document.querySelectorAll(".topology-node"));

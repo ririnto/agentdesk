@@ -139,7 +139,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .topology-note { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .topology-view { display: grid; gap: 8px; }
 .topology-content { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; }
-.topology-graph { flex: 1 1 24rem; min-width: 0; }
+.topology-graph { flex: 1 1 24rem; min-width: 0; display: grid; gap: 8px; }
 .topology-inspector {
   flex: 1 1 14rem; min-width: 0; padding: 12px; border: 1px solid var(--border);
   border-radius: 6px; display: grid; gap: 8px; overflow-wrap: anywhere;
