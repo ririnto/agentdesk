@@ -14,9 +14,18 @@ const atlas = join(fixture, "atlas");
 const orbit = join(fixture, "orbit");
 const linked = join(fixture, "atlas-review");
 const launchers = join(fixture, "fixture-bin");
-const launcher = join(launchers, process.platform === "win32" ? "codex.cmd" : "codex");
+const launcherFiles = [
+  ["Codex", "codex"], ["OpenCode", "opencode"], ["Freehand", "freehand"],
+].map(([name, command]) => ({
+  name, path: join(launchers, process.platform === "win32" ? command + ".cmd" : command),
+}));
 await mkdir(launchers);
-await writeFile(launcher, "fixture", { mode: 0o755 });
+for (const launcher of launcherFiles) {
+  const body = process.platform === "win32"
+    ? '@echo ran > "%~f0.executed"\r\n'
+    : '#!/bin/sh\nprintf ran > "$0.executed"\n';
+  await writeFile(launcher.path, body, { mode: 0o755 });
+}
 execFileSync("git", ["init", "-q", "-b", "main", atlas]);
 execFileSync("git", [
   "-C", atlas, "-c", "user.name=AgentDesk Fixture", "-c", "user.email=fixture@example.invalid",
@@ -85,14 +94,22 @@ try {
   const page = await newPage(host, { width: 1280, height: 800 });
   const settings = page.getByText("Settings", { exact: true });
   await settings.click();
-  const checkCodex = page.getByRole("button", { name: "Check for Codex CLI" }).and(page.locator('[aria-disabled="false"]'));
-  const beforeCheck = await checkCodex.boundingBox();
+  const checkLaunchers = page.getByRole("button", { name: "Check agent launchers" }).and(page.locator('[aria-disabled="false"]'));
+  const launcherEvidence = page.getByRole("list", { name: "Launcher evidence" });
+  await checkLaunchers.waitFor();
+  assert.equal(await launcherEvidence.getByText("Not checked", { exact: true }).count(), 3);
+  const beforeCheck = await checkLaunchers.boundingBox();
   assert.ok(beforeCheck);
-  await checkCodex.press("Enter");
-  await page.getByText("Codex launcher found on PATH.", { exact: true }).waitFor();
-  assert.ok((await page.locator(".provider-check code").textContent())?.endsWith(await realpath(launcher)));
-  assert.equal((await checkCodex.boundingBox())?.x, beforeCheck.x);
-  assert.ok(await checkCodex.evaluate(button => button === document.activeElement));
+  await checkLaunchers.press("Enter");
+  for (const launcher of launcherFiles) {
+    const row = launcherEvidence.getByRole("listitem").filter({ has: page.getByText(launcher.name, { exact: true }) });
+    await row.getByText("Found on PATH", { exact: true }).waitFor();
+    assert.ok((await row.locator("code").textContent())?.endsWith(await realpath(launcher.path)));
+    await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
+  }
+  assert.equal((await checkLaunchers.boundingBox())?.x, beforeCheck.x);
+  assert.ok(await checkLaunchers.evaluate(button => button === document.activeElement));
+  await page.locator(".settings").screenshot({ path: join(evidence, "launcher-discovery-en.png") });
   await settings.click();
   const input = page.getByLabel("Git worktree folder");
   const open = page.getByRole("button", { name: "Open worktree" });
@@ -123,12 +140,12 @@ try {
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await settings.click();
-  await page.getByRole("button", { name: "Check for Codex CLI" }).press("Enter");
+  await page.getByRole("button", { name: "Check agent launchers" }).press("Enter");
   await settings.click();
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("status").getByText("Draft saved locally").waitFor();
-  assert.ok(!(await readFile(join(state, "workspace-v1.json"), "utf8")).includes("codex_on_path"));
+  assert.ok(!(await readFile(join(state, "workspace-v1.json"), "utf8")).includes("launchers"));
 
   await input.fill(orbit);
   await open.click();
@@ -259,11 +276,16 @@ try {
   await compact.getByText("설정", { exact: true }).click();
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
-  assert.equal(await compact.getByText("PATH에서 Codex 실행 파일을 찾았습니다.", { exact: true }).count(), 0);
-  await compact.getByRole("button", { name: "Codex CLI 확인" }).press("Enter");
-  await compact.getByText("PATH에서 Codex 실행 파일을 찾았습니다.", { exact: true }).waitFor();
+  const compactLauncherEvidence = compact.getByRole("list", { name: "실행 파일 확인 결과" });
+  assert.equal(await compactLauncherEvidence.getByText("확인 전", { exact: true }).count(), 3);
+  await compact.getByRole("button", { name: "에이전트 실행 파일 확인" }).press("Enter");
+  for (const launcher of launcherFiles) {
+    const row = compactLauncherEvidence.getByRole("listitem").filter({ has: compact.getByText(launcher.name, { exact: true }) });
+    await row.getByText("PATH에서 찾음", { exact: true }).waitFor();
+    await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
+  }
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await compact.screenshot({ path: join(evidence, "codex-discovery-ko.png") });
+  await compact.locator(".settings").screenshot({ path: join(evidence, "launcher-discovery-ko.png") });
   await compact.getByText("설정", { exact: true }).click();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
@@ -559,7 +581,7 @@ try {
   await afterDuplicate.waitForFunction(() => document.querySelector("#request-draft")?.value === "Unsaved variation before switching.");
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
-  assert.ok(!savedProfile.includes("codex_launcher_path"));
+  assert.ok(!savedProfile.includes("launchers"));
   assert.ok(!savedProfile.includes("active_upstream") && !savedProfile.includes("staged_diff") &&
     !savedProfile.includes("staged_path_diff") && !savedProfile.includes("commit_diff"));
   // A path reused by an independent repository must not retain its previous relationship.
@@ -674,7 +696,7 @@ try {
   await afterDuplicate.getByText("저장소: atlas", { exact: true }).waitFor({ state: "hidden" });
   assert.equal(await repoOverview.evaluate(button => button === document.activeElement), true);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  console.log("Pass: worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();
