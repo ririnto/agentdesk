@@ -1,0 +1,81 @@
+# Checked merge queue
+
+The comparison source is AgentDesk commit
+`4e9e35dceaeee78c0d184c354fa9a5e56a097622`.
+The queue implementation is unchanged from the previous checked base
+`bfdf73b995156e28ea9ab25a8d94e4460b1ebf42`.
+
+## Correspondence
+
+- `submit`, `assign`, `review`: fresh review ticket and current head.
+- `start`, `record_check`, `ready_merge`: serialized attempts, exact
+  receipts, no batch or probe permit.
+- `retract_check`, `withdraw`, `finish`, `AdvanceBase`: revocation.
+- `record`, `merge_permit`, `ObserveMerge`: authorization and live permit.
+- `replay`, `journal`: pinned identity and rejected-event atomicity.
+
+The Rust boundary is [integration.rs](../../../../../crates/core/src/integration.rs).
+The [integration replay](../../../../../crates/core/tests/integration_queue.rs)
+drives the public Queue API and serializes the actual journal.
+It includes competing starts, batch splitting and individual revalidation,
+replacement, stale attempts and SHA, reused hosted jobs, unauthorized
+observations, changed base, and simulation.
+
+## Model and proof boundaries
+
+[TLA+](../../assets/merge-queue/MergeQueue.tla) explores two pull requests, two
+candidate generations per PR, two base epochs, three required platforms,
+both live and simulation modes, and up to ten accepted transitions.
+Roles are symbolic coordinator, observer, reviewer, and distinct builders.
+Nonpassing receipts are abstracted to Blocked.
+The positive model admits any nonempty subset of reviewed current-base
+candidates as a batch, including probe attempts.
+The implementation further limits grouping by order, lane, builders, risk,
+and probe schedule; the model does not claim to reproduce deterministic splits.
+Revocation overapproximates the valid finish and retraction transitions by
+dropping the active attempt.
+Withdrawal and base advancement revoke the active attempt explicitly.
+Hosted job IDs in the finite model are fresh transition tokens; actual job ID
+reuse and skipped, cancelled, and failed receipts are exercised in Rust.
+The model checks the mode pin on replay; the journal policy and initial base
+pins are checked in Lean and Rust.
+It does not prove liveness, external actor identity, hosted check authenticity,
+atomic persistence, a network adapter, or real GitHub merge safety.
+
+[Lean](../../assets/merge-queue/MergeQueue.lean) defines the typed permit and
+authorization predicates for arbitrary finite required-platform and candidate
+lists, with arbitrary natural-number identities.
+`permit_has_exact_evidence` assumes `Current`, the active-attempt invariant
+linking current base, independently accepted review and exact receipts.
+The proof model's `reviewedHead` denotes the head of an accepted review.
+This assumption is not a new check in the implementation; the TLA+ bounded
+model and Rust replay exercise the transitions that maintain it.
+The proof target is the typed model, not a proof of Rust or the hosted service.
+
+## Checks and negative controls
+
+Run the [formal skill](../../SKILL.md) from the repository root.
+The model baseline must exhaust its queue, and each mutation must report
+its named invariant rather than merely fail to parse.
+The Lean checker runs the intact proof and removes one guard at a time.
+The Rust replay rejects tampered journal entries and tests that rejected events
+leave the replayed state unchanged.
+
+For implementation mutation checks, copy the repository into a disposable
+directory and run the named integration test with `--exact` after removing
+each guard separately. Restore the original source before the next run.
+
+| Remove or weaken in the disposable implementation | Expected failure |
+| --- | --- |
+| `record_check` attempt-ID filter | Stale attempt rejected |
+| `record_check` exact head guard | Wrong SHA rejected |
+| `record` authorization for `ObserveMerge` | Unauthorized observation |
+| `merge_permit` live-mode guard | Simulation has no live permit |
+| `AdvanceBase` attempt clearing | Revoked active attempt |
+| `replay` mode comparison | Simulation journal cannot replay as live |
+
+The first, second, third and fifth controls are tested by
+`formal_queue_replay_rejects_untrusted_and_stale_events_without_state_changes`.
+The fourth and sixth use
+`formal_queue_simulated_schedule_never_exposes_a_live_permit`.
+Require a compiled test that fails an assertion, then rerun the intact suite.

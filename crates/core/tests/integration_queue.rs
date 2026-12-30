@@ -602,3 +602,158 @@ fn replay_cannot_lower_the_requirements_for_an_attempt_with_partial_evidence() {
     let invalid = r#"{"coordinator":1,"checks_observer":2,"required":{"feature":[],"performance":["Windows"]}}"#;
     assert!(serde_json::from_str::<QueuePolicy>(invalid).is_err());
 }
+
+#[test]
+fn formal_queue_replay_rejects_untrusted_and_stale_events_without_state_changes() {
+    let initial = object(1);
+    let mut queue = Queue::new(policy(), QueueMode::Live, initial.clone());
+    let assert_replay = |queue: &Queue| {
+        let journal: Journal =
+            serde_json::from_value(serde_json::to_value(queue.journal()).unwrap()).unwrap();
+        assert_eq!(
+            Queue::replay(policy(), QueueMode::Live, initial.clone(), journal).unwrap(),
+            *queue
+        );
+    };
+    let reject = |queue: &mut Queue, actor: Agent, event: Event, expected| {
+        let before = queue.journal();
+        assert_eq!(record(queue, actor, event), Err(expected));
+        assert_eq!(queue.journal(), before);
+        assert_replay(queue);
+    };
+
+    let first = build(&queue, 1, 1, Lane::Feature, Risk::CriticalCore);
+    submit_reviewed(&mut queue, &first);
+    let previous_attempt = start(&mut queue, first.head.clone());
+    let stale = report(&queue, Platform::Linux, CheckOutcome::Passed, hosted(1));
+    record(&mut queue, CI, stale.clone()).unwrap();
+    assert_replay(&queue);
+    record(
+        &mut queue,
+        CI,
+        Event::RetractCheck {
+            attempt: previous_attempt,
+            head: first.head.clone(),
+            platform: Platform::Linux,
+            source: hosted(1),
+        },
+    )
+    .unwrap();
+    start(&mut queue, first.head.clone());
+    reject(&mut queue, CI, stale, Rejection::StaleAttempt);
+    let reused = report(&queue, Platform::Linux, CheckOutcome::Passed, hosted(1));
+    reject(&mut queue, CI, reused, Rejection::InvalidCheck);
+    let mut wrong_sha = report(&queue, Platform::Linux, CheckOutcome::Passed, hosted(2));
+    if let Event::Check(receipt) = &mut wrong_sha {
+        receipt.head = object(404);
+    }
+    reject(&mut queue, CI, wrong_sha, Rejection::InvalidCheck);
+    assert!(queue.merge_permit().is_none());
+
+    for (index, platform) in PLATFORMS.into_iter().enumerate() {
+        let receipt = report(
+            &queue,
+            platform,
+            CheckOutcome::Passed,
+            hosted(2 + index as u64),
+        );
+        reject(
+            &mut queue,
+            REVIEWER,
+            receipt.clone(),
+            Rejection::Unauthorized,
+        );
+        record(&mut queue, CI, receipt).unwrap();
+        assert_replay(&queue);
+    }
+    let permit = queue.merge_permit().unwrap();
+    assert_eq!(permit.pull_request(), first.pull_request);
+    assert_eq!(permit.base(), &initial);
+    assert_eq!(permit.head(), &first.head);
+    assert_eq!(permit.tree(), &first.tree);
+
+    let observation = merge(&queue, &first, object(900));
+    reject(
+        &mut queue,
+        REVIEWER,
+        observation.clone(),
+        Rejection::Unauthorized,
+    );
+
+    let mut journal = serde_json::to_value(queue.journal()).unwrap();
+    journal["entries"].as_array_mut().unwrap().push(
+        serde_json::to_value(Entry {
+            actor: REVIEWER,
+            event: observation.clone(),
+        })
+        .unwrap(),
+    );
+    let tampered: Journal = serde_json::from_value(journal).unwrap();
+    assert_eq!(
+        Queue::replay(policy(), QueueMode::Live, initial.clone(), tampered),
+        Err(Rejection::Unauthorized)
+    );
+
+    record(
+        &mut queue,
+        COORDINATOR,
+        Event::AdvanceBase {
+            previous: initial.clone(),
+            main: object(901),
+        },
+    )
+    .unwrap();
+    assert!(queue.active().is_none());
+    assert!(queue.merge_permit().is_none());
+    assert_eq!(
+        queue.candidate_status(first.pull_request),
+        Some(CandidateStatus::StaleBase)
+    );
+    reject(
+        &mut queue,
+        COORDINATOR,
+        observation,
+        Rejection::MissingEvidence,
+    );
+    assert_replay(&queue);
+
+    let replacement = build(&queue, 1, 2, Lane::Feature, Risk::CriticalCore);
+    submit_reviewed(&mut queue, &replacement);
+    start(&mut queue, replacement.head.clone());
+    assert!(queue.merge_permit().is_none());
+    assert_replay(&queue);
+}
+
+#[test]
+fn formal_queue_simulated_schedule_never_exposes_a_live_permit() {
+    let initial = object(1);
+    let mut simulation = Queue::new(policy(), QueueMode::Simulation, initial.clone());
+    let candidate = build(&simulation, 1, 1, Lane::Feature, Risk::CriticalCore);
+    submit_reviewed(&mut simulation, &candidate);
+    start(&mut simulation, candidate.head.clone());
+    pass_simulation_checks(&mut simulation);
+    assert!(simulation.merge_permit().is_none());
+
+    let journal = simulation.journal();
+    assert_eq!(
+        Queue::replay(policy(), QueueMode::Live, initial.clone(), journal.clone()),
+        Err(Rejection::InvalidPolicy)
+    );
+    let replayed =
+        Queue::replay(policy(), QueueMode::Simulation, initial.clone(), journal).unwrap();
+    assert_eq!(replayed, simulation);
+    assert!(replayed.merge_permit().is_none());
+
+    let observation = merge(&simulation, &candidate, object(900));
+    record(&mut simulation, COORDINATOR, observation).unwrap();
+    assert_eq!(simulation.base(), &object(900));
+    let replayed = Queue::replay(
+        policy(),
+        QueueMode::Simulation,
+        initial,
+        simulation.journal(),
+    )
+    .unwrap();
+    assert_eq!(replayed, simulation);
+    assert!(replayed.merge_permit().is_none());
+}

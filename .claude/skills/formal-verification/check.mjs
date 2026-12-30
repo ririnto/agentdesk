@@ -18,19 +18,27 @@ const run = (command, args, timeout) => {
   return { status: result.status, output: result.stdout, diagnostics: result.stderr };
 };
 
-const model = path.join(assets, "draft-persistence", "DraftPersistence.tla");
-for (const [name, violation] of [
-  ["DraftPersistence", null],
-  ["WithoutSourceSave", "DuplicateAtomic"],
-  ["PublishBeforePersist", "StableAgreement"],
-  ["SelectMissing", "ValidSelection"]
+for (const [directory, module, name, violation] of [
+  ["draft-persistence", "DraftPersistence", "DraftPersistence", null],
+  ["draft-persistence", "DraftPersistence", "WithoutSourceSave", "DuplicateAtomic"],
+  ["draft-persistence", "DraftPersistence", "PublishBeforePersist", "StableAgreement"],
+  ["draft-persistence", "DraftPersistence", "SelectMissing", "ValidSelection"],
+  ["merge-queue", "MergeQueue", "MergeQueue", null],
+  ["merge-queue", "MergeQueue", "StaleReceipt", "ExactReceipts"],
+  ["merge-queue", "MergeQueue", "UnauthorizedCheck", "ExactReceipts"],
+  ["merge-queue", "MergeQueue", "SimulationPermit", "PermitSafe"],
+  ["merge-queue", "MergeQueue", "BatchPermit", "PermitSafe"],
+  ["merge-queue", "MergeQueue", "KeepActive", "ActiveCurrent"],
+  ["merge-queue", "MergeQueue", "UnauthorizedMerge", "AuthorizedMerge"],
+  ["merge-queue", "MergeQueue", "UnpinnedReplay", "PinnedMode"]
 ]) {
+  const model = path.join(assets, directory, `${module}.tla`);
   const result = run("tlaplus", [
     "check", model,
     "--config", path.join(path.dirname(model), `${name}.cfg`),
     "--java-option=-Xmx256m", "--", "-workers", "1", "-noGenerateSpecTE",
     "-metadir", path.join(scratch.path, name)
-  ], 60_000);
+  ], directory === "merge-queue" ? 180_000 : 60_000);
   const log = `${result.output}${result.diagnostics}`;
   process.stdout.write(log);
   const states = log.match(/([0-9]+) distinct states found, 0 states left on queue\./u);
@@ -41,22 +49,39 @@ for (const [name, violation] of [
   }
 }
 
-const proof = path.join(assets, "session-drafts");
-const mutated = path.join(scratch.path, "without-source-save");
-cpSync(proof, mutated, { recursive: true, filter: (file) => path.basename(file) !== ".lake" });
-const source = path.join(mutated, "SessionDrafts.lean");
-const original = readFileSync(source, "utf8");
-const broken = original.replace("let saved := save state text", "let saved := state");
-if (broken === original) {
-  throw new Error("The duplicate source-save mutation no longer applies.");
-}
-writeFileSync(source, broken);
-for (const [project, expected] of [[proof, "passed"], [mutated, "failed"]]) {
-  const result = run("lean-verify", ["--project", project], 180_000);
-  const evidence = JSON.parse(result.output);
-  if (result.status !== (expected === "passed" ? 0 : 1) || evidence.status !== expected ||
-      (expected === "failed" && !evidence.output?.includes("unsolved goals"))) {
-    throw new Error(`Unexpected Lean result: ${result.output}${result.diagnostics}`);
+for (const [directory, module, mutations] of [
+  ["session-drafts", "SessionDrafts", [
+    ["without-source-save", "let saved := save state text", "let saved := state"]
+  ]],
+  ["merge-queue", "MergeQueue", [
+    ["simulation-permit", "if state.mode = .live then", "if True then"],
+    ["unauthorized-observation", "actor == policy.coordinator", "true"],
+    ["unpinned-mode", "initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)", "initialPolicy = requestedPolicy ∧ initialBase = requestedBase)"]
+  ]]
+]) {
+  const proof = path.join(assets, directory);
+  const baseline = run("lean-verify", ["--project", proof], 180_000);
+  const evidence = JSON.parse(baseline.output);
+  if (baseline.status !== 0 || evidence.status !== "passed") {
+    throw new Error(`Unexpected Lean baseline: ${baseline.output}${baseline.diagnostics}`);
   }
-  console.log(expected === "passed" ? "Lean accepted the draft invariants." : "Lean rejected removing the source save.");
+  console.log(`Lean accepted ${module}.`);
+  for (const [name, before, after] of mutations) {
+    const mutated = path.join(scratch.path, name);
+    cpSync(proof, mutated, { recursive: true, filter: (file) => path.basename(file) !== ".lake" });
+    const source = path.join(mutated, `${module}.lean`);
+    const original = readFileSync(source, "utf8");
+    const broken = original.replace(before, after);
+    if (broken === original) {
+      throw new Error(`The ${name} mutation no longer applies.`);
+    }
+    writeFileSync(source, broken);
+    const result = run("lean-verify", ["--project", mutated], 180_000);
+    const rejected = JSON.parse(result.output);
+    const diagnostic = name === "unpinned-mode" ? "Type mismatch" : "unsolved goals";
+    if (result.status !== 1 || rejected.status !== "failed" || !rejected.output?.includes(diagnostic)) {
+      throw new Error(`Unexpected Lean result for ${name}: ${result.output}${result.diagnostics}`);
+    }
+    console.log(`Lean rejected ${name}.`);
+  }
 }

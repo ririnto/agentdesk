@@ -1,0 +1,148 @@
+namespace AgentDesk.MergeQueue
+
+inductive Mode where
+  | live | simulation
+  deriving DecidableEq, BEq
+
+inductive Platform where
+  | linux | macos | windows
+  deriving DecidableEq, BEq
+
+structure Policy where
+  coordinator : Nat
+  observer : Nat
+  required : List Platform
+  deriving DecidableEq
+
+structure Candidate where
+  pr : Nat
+  builder : Nat
+  reviewer : Nat
+  base : Nat
+  head : Nat
+  tree : Nat
+  reviewedHead : Nat
+  deriving DecidableEq
+
+structure Receipt where
+  attempt : Nat
+  head : Nat
+  platform : Platform
+  source : Mode
+  passed : Bool
+  deriving DecidableEq
+
+structure Attempt where
+  id : Nat
+  members : List Candidate
+  base : Nat
+  head : Nat
+  probe : Bool
+  checks : Platform → Option Receipt
+
+structure State where
+  mode : Mode
+  policy : Policy
+  base : Nat
+  active : Option Attempt
+
+structure Permit where
+  attempt : Nat
+  pr : Nat
+  base : Nat
+  head : Nat
+  tree : Nat
+  deriving DecidableEq
+
+def allPassed (policy : Policy) (attempt : Attempt) : Prop :=
+  ∀ p ∈ policy.required, ∃ receipt, attempt.checks p = some receipt ∧ receipt.passed = true
+
+noncomputable def grant (state : State) : Option Permit := by
+  classical
+  exact if state.mode = .live then
+    match state.active with
+    | some attempt =>
+      match attempt.members with
+      | [candidate] =>
+        if attempt.probe = false ∧ allPassed state.policy attempt then
+          some ⟨attempt.id, candidate.pr, attempt.base, attempt.head, candidate.tree⟩
+        else none
+      | _ => none
+    | none => none
+  else none
+
+-- The active attempt is an invariant of the queue transitions, not an extra
+-- check performed by Rust's merge_permit.
+def Current (state : State) : Prop :=
+  ∀ attempt, state.active = some attempt →
+    attempt.base = state.base ∧
+    (∀ candidate ∈ attempt.members,
+      candidate.base = state.base ∧ candidate.reviewedHead = candidate.head ∧
+      candidate.builder ≠ candidate.reviewer ∧
+      candidate.reviewer ≠ state.policy.coordinator ∧ candidate.reviewer ≠ state.policy.observer ∧
+      (attempt.members = [candidate] → attempt.head = candidate.head)) ∧
+    (∀ p receipt, attempt.checks p = some receipt →
+      receipt.attempt = attempt.id ∧ receipt.head = attempt.head ∧
+      receipt.platform = p ∧ receipt.source = state.mode)
+
+theorem simulation_no_permit (state : State) (h : state.mode = .simulation) :
+    grant state = none := by
+  classical
+  simp [grant, h]
+
+theorem permit_has_exact_evidence (state : State) (permit : Permit)
+    (current : Current state) (h : grant state = some permit) :
+    state.mode = .live ∧
+    ∃ attempt candidate,
+      state.active = some attempt ∧ attempt.members = [candidate] ∧
+      attempt.probe = false ∧
+      permit = ⟨attempt.id, candidate.pr, state.base, candidate.head, candidate.tree⟩ ∧
+      candidate.reviewedHead = candidate.head ∧ candidate.builder ≠ candidate.reviewer ∧
+      ∀ p ∈ state.policy.required, ∃ receipt,
+        attempt.checks p = some receipt ∧ receipt.passed = true ∧ receipt.attempt = permit.attempt ∧
+        receipt.head = permit.head ∧ receipt.platform = p ∧ receipt.source = .live := by
+  classical
+  by_cases live : state.mode = .live
+  · cases activeEq : state.active with
+    | none => simp [grant, live, activeEq] at h
+    | some attempt =>
+      cases membersEq : attempt.members with
+      | nil => simp [grant, live, activeEq, membersEq] at h
+      | cons candidate rest =>
+        cases rest with
+        | nil =>
+          by_cases eligible : attempt.probe = false ∧ allPassed state.policy attempt
+          · simp [grant, live, activeEq, membersEq, eligible] at h
+            subst permit
+            obtain ⟨baseEq, candidates, receipts⟩ := current attempt activeEq
+            obtain ⟨_, reviewed, independent, _, _, headEq⟩ :=
+              candidates candidate (by simp [membersEq])
+            specialize headEq membersEq
+            refine ⟨live, attempt, candidate, rfl, membersEq, eligible.1, ?_, reviewed, independent, ?_⟩
+            · simp [baseEq, headEq]
+            · intro p required
+              obtain ⟨receipt, checked, passed⟩ := eligible.2 p required
+              obtain ⟨idEq, receiptHead, platformEq, sourceEq⟩ := receipts p receipt checked
+              exact ⟨receipt, checked, passed, idEq, receiptHead, platformEq, sourceEq.trans live⟩
+          · simp [grant, live, activeEq, membersEq, eligible] at h
+        | cons next tail => simp [grant, live, activeEq, membersEq] at h
+  · simp [grant, live] at h
+
+def authorizeObservation (policy : Policy) (actor : Nat) : Bool :=
+  actor == policy.coordinator
+
+theorem unauthorized_observation (policy : Policy) (actor : Nat)
+    (h : actor ≠ policy.coordinator) : authorizeObservation policy actor = false := by
+  simp [authorizeObservation, h]
+
+def replayAllowed (initialPolicy requestedPolicy : Policy)
+    (initialMode requestedMode : Mode) (initialBase requestedBase : Nat) : Bool :=
+  decide (initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)
+
+theorem replay_pins_mode_policy_base (initialPolicy requestedPolicy : Policy)
+    (initialMode requestedMode : Mode) (initialBase requestedBase : Nat)
+    (h : replayAllowed initialPolicy requestedPolicy initialMode requestedMode initialBase requestedBase = true) :
+    initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase := by
+  simpa [replayAllowed] using h
+
+end AgentDesk.MergeQueue

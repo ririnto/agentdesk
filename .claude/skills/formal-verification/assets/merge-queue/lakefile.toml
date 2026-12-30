@@ -1,0 +1,5 @@
+name = "AgentDeskMergeQueue"
+defaultTargets = ["MergeQueue"]
+
+[[lean_lib]]
+name = "MergeQueue"
