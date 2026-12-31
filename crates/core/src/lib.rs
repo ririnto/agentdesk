@@ -6,6 +6,7 @@ pub mod integration;
 mod launchers;
 mod plugins;
 mod skills;
+pub mod synthetic_trials;
 
 pub use codex_catalog::{
     CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage,

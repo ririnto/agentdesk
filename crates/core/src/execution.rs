@@ -38,6 +38,31 @@ pub struct EvaluationPlan<'a> {
     pub gates: Gates,
 }
 
+impl EvaluationPlan<'_> {
+    pub(crate) fn validate(&self) -> Result<(), EvaluationRejection> {
+        let plan = self;
+        if [
+            plan.id,
+            plan.scope.model_revision,
+            plan.scope.effort,
+            plan.scope.runner_revision,
+            plan.scope.structured_revision,
+            plan.scope.shell_first_revision,
+            plan.scope.boundary.policy,
+        ]
+        .into_iter()
+        .any(str::is_empty)
+            || plan.gates.minimum_wall_time_improvement_percent.get() >= 100
+            || plan.fixtures.len() < plan.gates.minimum_fixtures.get()
+            || plan.fixtures.iter().any(|fixture| fixture.is_empty())
+            || plan.fixtures.iter().collect::<HashSet<_>>().len() != plan.fixtures.len()
+        {
+            return Err(EvaluationRejection::InvalidPlan);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Gates {
     pub minimum_fixtures: NonZeroUsize,
@@ -151,24 +176,7 @@ impl<'a> Evaluation<'a> {
         use EvaluationRejection::*;
 
         let plan = self.plan;
-        if [
-            plan.id,
-            plan.scope.model_revision,
-            plan.scope.effort,
-            plan.scope.runner_revision,
-            plan.scope.structured_revision,
-            plan.scope.shell_first_revision,
-            plan.scope.boundary.policy,
-        ]
-        .into_iter()
-        .any(str::is_empty)
-            || plan.gates.minimum_wall_time_improvement_percent.get() >= 100
-            || plan.fixtures.len() < plan.gates.minimum_fixtures.get()
-            || plan.fixtures.iter().any(|fixture| fixture.is_empty())
-            || plan.fixtures.iter().collect::<HashSet<_>>().len() != plan.fixtures.len()
-        {
-            return Err(InvalidPlan);
-        }
+        plan.validate()?;
 
         if receipts.len() != plan.fixtures.len() * 4
             || self
