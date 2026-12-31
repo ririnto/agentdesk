@@ -384,6 +384,7 @@ fn git_command(path: &Path) -> Command {
     command
         .arg("-C")
         .arg(path)
+        .env_remove("BASH_ENV")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", path.join("nonexistent-config"))
         .env("GIT_AUTHOR_NAME", "Fixture")
@@ -505,6 +506,8 @@ impl Runner {
         }
         self.runtime.block_on(async {
             let mut child = tokio::process::Command::from(command)
+                // Toolchain launchers may be Bash scripts themselves.
+                .env_remove("BASH_ENV")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -665,7 +668,7 @@ mod tests {
         git(external.path(), &["commit", "-qm", "sentinel"]).unwrap();
 
         let startup = external.path().join("bash-startup");
-        fs::write(&startup, "exit 44").unwrap();
+        fs::write(&startup, "printf 'read' > \"$BASH_ENV.observed\"\nexit 44").unwrap();
         let before = snapshot(external.path());
         let object_directory = external.path().join(".git/objects");
         let output = Command::new(std::env::current_exe().unwrap())
@@ -682,12 +685,13 @@ mod tests {
             .unwrap();
         assert!(
             before == snapshot(external.path()),
-            "external repository changed"
+            "startup file executed or external repository changed"
         );
         assert!(
             output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"));
     }

@@ -61,8 +61,9 @@ Interrupted batches fail closed; durable partial receipts remain future work.
 Model usage, cost, tool calls and peak memory are unavailable, not zero.
 The synthetic policy label identifies the local fixture workflow, not an
 enforced production sandbox or memory budget.
-The runner removes inherited Git-specific environment variables only from
-its Git subprocesses before setting fixture configuration.
+The runner removes `BASH_ENV` from its subprocesses, including toolchain
+wrappers. It also removes inherited Git-specific variables from its Git
+subprocesses before setting fixture configuration.
 The deadline governs Bash, the compiler and the verifier using elapsed
 time from the start of each slot; local Git commands are not interrupted
 by this deadline.
