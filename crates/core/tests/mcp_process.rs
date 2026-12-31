@@ -52,9 +52,10 @@ impl Fixture {
             .unwrap();
         assert!(node.status.success());
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/mcp-server.mjs")
-            .canonicalize()
-            .unwrap();
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("tests/fixtures/mcp-server.mjs");
         let server = Definition::Stdio {
             program: PathBuf::from(String::from_utf8(node.stdout).unwrap().trim()),
             args: vec![
