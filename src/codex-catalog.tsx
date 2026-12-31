@@ -1,15 +1,16 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence, CodexMcpEntry, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity } from "./host";
+import type { CodexCatalogEvidence, CodexMcpEntry, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
 import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
 const PAGE_SIZE = 20;
 
-export default function CodexCatalog({ evidence, skills, mcp, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readSkills, clearSkills, readMcp, clearMcp, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
+export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   evidence: CodexCatalogEvidence | null;
   skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
+  mcpConfig: CodexWorkspaceMcpConfig | null;
   subagents: CodexSubagentObservation | null;
   capacity: CodexWorkspaceCapacity | null;
   workspaceRoot: string | undefined;
@@ -23,6 +24,8 @@ export default function CodexCatalog({ evidence, skills, mcp, subagents, capacit
   clearSkills: () => void;
   readMcp: (port: number, thread: string, server: string, environment: string | null) => void;
   clearMcp: () => void;
+  readMcpConfig: (port: number, root: string) => void;
+  clearMcpConfig: () => void;
   readSubagents: (port: number, parent: string) => void;
   clearSubagents: () => void;
   readCapacity: (port: number, root: string) => void;
@@ -130,6 +133,6 @@ export default function CodexCatalog({ evidence, skills, mcp, subagents, capacit
     <WorkspaceCapacity key={JSON.stringify([portText, workspaceRoot])} observation={capacity} workspaceRoot={workspaceRoot}
       text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading}
       read={readCapacity} clear={clearCapacity} />
-    <McpDiagnostics key={portText} evidence={mcp} text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading} read={readMcp} clear={clearMcp} />
+    <McpDiagnostics key={JSON.stringify(["mcp", portText, workspaceRoot])} evidence={mcp} configuration={mcpConfig} workspaceRoot={workspaceRoot} text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading} read={readMcp} clear={clearMcp} readConfig={readMcpConfig} clearConfig={clearMcpConfig} />
   </section>;
 }

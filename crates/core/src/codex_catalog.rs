@@ -219,17 +219,28 @@ pub struct CodexSubagentObservation {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WorkspaceCapacityReadRequest {
+pub struct WorkspaceConfigReadRequest {
     pub port: u16,
     pub consent: bool,
     pub root: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CodexWorkspaceCapacity {
+pub struct CodexWorkspaceConfiguration<T> {
     pub workspace_root: String,
     pub port: u16,
-    pub evidence: CodexCatalogEvidence<u64>,
+    pub evidence: CodexCatalogEvidence<T>,
+}
+
+pub type CodexWorkspaceCapacity = CodexWorkspaceConfiguration<u64>;
+pub type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredEntry>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct McpConfiguredEntry {
+    pub name: String,
+    pub enabled: Option<bool>,
+    pub transport: McpTransport,
+    pub environment_id: Option<String>,
 }
 
 fn decode_workspace_capacity(value: Value) -> CatalogEntries<u64> {
@@ -249,6 +260,49 @@ fn decode_workspace_capacity(value: Value) -> CatalogEntries<u64> {
         .and_then(Value::as_u64)
         .filter(|limit| (1..=9_007_199_254_740_991).contains(limit));
     Ok((limit.into_iter().collect(), false))
+}
+
+fn decode_mcp_configuration(value: Value) -> CatalogEntries<McpConfiguredEntry> {
+    let config = value
+        .get("config")
+        .and_then(Value::as_object)
+        .ok_or(CodexCatalogProblem::InvalidProtocol)?;
+    let servers = match config.get("mcp_servers") {
+        None | Some(Value::Null) => return Ok((Vec::new(), true)),
+        Some(Value::Object(servers)) => servers,
+        _ => return Err(CodexCatalogProblem::InvalidProtocol),
+    };
+    let mut entries = Vec::new();
+    let mut partial = servers.len() > MAX_ENTRIES;
+    for (name, server) in servers.iter().take(MAX_ENTRIES) {
+        if !safe_identifier(name) || !server.is_object() {
+            partial = true;
+            continue;
+        }
+        let is_configured = |field| {
+            server
+                .get(field)
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.is_empty())
+        };
+        let transport = match (is_configured("command"), is_configured("url")) {
+            (true, false) => McpTransport::Stdio,
+            (false, true) => McpTransport::Http,
+            _ => McpTransport::Unknown,
+        };
+        let environment_id = server
+            .get("environment_id")
+            .and_then(Value::as_str)
+            .filter(|value| safe_identifier(value))
+            .map(str::to_owned);
+        entries.push(McpConfiguredEntry {
+            name: name.to_owned(),
+            enabled: server.get("enabled").and_then(Value::as_bool),
+            transport,
+            environment_id,
+        });
+    }
+    Ok((entries, partial))
 }
 
 #[derive(Deserialize)]
@@ -832,6 +886,23 @@ pub(crate) fn observe_workspace_capacity(
     })
 }
 
+pub(crate) fn observe_mcp_config(
+    port: u16,
+    consent: bool,
+    workspace_root: &str,
+) -> CodexCatalogEvidence<McpConfiguredEntry> {
+    observe_read(port, consent, |port, budget| {
+        read_provider(
+            port,
+            budget,
+            "config/read",
+            json!({"cwd":workspace_root,"includeLayers":false,"excludeOrigins":true}),
+            false,
+            decode_mcp_configuration,
+        )
+    })
+}
+
 fn observe_read<T>(
     port: u16,
     consent: bool,
@@ -956,6 +1027,63 @@ mod tests {
             "cwd": "/private-marker",
             "turns": [{"message": "private-marker"}]
         })
+    }
+
+    #[test]
+    fn reads_configured_mcp_metadata_without_starting_or_disclosing_servers() {
+        let root = "/fictional/workspace";
+        let (port, worker) = server(move |mut socket| {
+            initialize_for(
+                &mut socket,
+                "config/read",
+                json!({"cwd":root,"includeLayers":false,"excludeOrigins":true}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"config":{"mcp_servers":{
+                "remote": {"url":"https://private-marker.invalid/mcp?key=private-marker","enabled":false,"http_headers":{"Authorization":"private-marker"}},
+                "local": {"command":"/private-marker/tool","args":["private-marker"],"env":{"TOKEN":"private-marker"},"enabled":true,"environment_id":"fixture-env"},
+                "unknown": {"enabled":null,"environment_id":"unsafe/private-marker"},
+                "unsafe/private-marker": {"enabled":true}
+            }}, "origins":{}}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_mcp_config(port, true, root);
+        worker.join().unwrap();
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = &evidence
+        else {
+            panic!("expected configuration metadata");
+        };
+        assert!(*partial);
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().any(|entry| entry.name == "local"
+            && entry.enabled == Some(true)
+            && entry.transport == McpTransport::Stdio
+            && entry.environment_id.as_deref() == Some("fixture-env")));
+        assert!(entries.iter().any(|entry| entry.name == "remote"
+            && entry.enabled == Some(false)
+            && entry.transport == McpTransport::Http));
+        assert!(entries.iter().any(|entry| entry.name == "unknown"
+            && entry.enabled.is_none()
+            && entry.transport == McpTransport::Unknown
+            && entry.environment_id.is_none()));
+        assert!(
+            !serde_json::to_string(&evidence)
+                .unwrap()
+                .contains("private-marker")
+        );
+    }
+
+    #[test]
+    fn missing_mcp_configuration_is_not_a_reported_empty_inventory() {
+        let (entries, partial) = decode_mcp_configuration(json!({"config":{}})).unwrap();
+        assert!(entries.is_empty() && partial);
+        let (entries, partial) =
+            decode_mcp_configuration(json!({"config":{"mcp_servers":{}}})).unwrap();
+        assert!(entries.is_empty() && !partial);
     }
 
     #[test]
