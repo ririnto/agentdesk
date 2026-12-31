@@ -1,4 +1,4 @@
-use super::{Broker, CallToolRequestParams, Invocation, Problem, Session, Upstream};
+use super::{Broker, CallToolRequestParams, Checkout, Invocation, Problem, Session, Upstream};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 /// Attach to a host-owned, private transport. No downstream message selects a lease.
 pub struct Agent {
     upstream: Weak<Upstream>,
+    checkout: Option<Arc<Checkout>>,
     pub(super) server: String,
     pub(super) grants: BTreeMap<String, CancellationToken>,
 }
@@ -26,6 +27,7 @@ impl Broker {
         Ok(Agent {
             server: lease.name.clone(),
             upstream: Arc::downgrade(&lease.upstream),
+            checkout: lease.checkout.clone(),
             grants: lease.grants.clone(),
         })
     }
@@ -33,15 +35,19 @@ impl Broker {
 impl Upstream {
     pub(super) fn invoke(
         &self,
+        checkout: Option<&Checkout>,
         grant: &CancellationToken,
         tool: &str,
-        args: serde_json::Map<String, serde_json::Value>,
-    ) -> Invocation {
-        self.client.service().start(
+        mut args: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Invocation, Problem> {
+        if let Some(checkout) = checkout {
+            checkout.route(&mut args)?;
+        }
+        Ok(self.client.service().start(
             self.client.peer().clone(),
             grant.clone(),
             CallToolRequestParams::new(tool.to_owned()).with_arguments(args),
-        )
+        ))
     }
 }
 fn denied() -> ErrorData {
@@ -96,9 +102,15 @@ impl ServerHandler for Agent {
             return Err(denied());
         }
         let grant = self.grant(&request.name).ok_or_else(denied)?;
-        let invocation =
-            self.current()?
-                .invoke(grant, &request.name, request.arguments.unwrap_or_default());
+        let invocation = self
+            .current()?
+            .invoke(
+                self.checkout.as_deref(),
+                grant,
+                &request.name,
+                request.arguments.unwrap_or_default(),
+            )
+            .map_err(|_| denied())?;
         let mut progress = invocation.progress.clone();
         let response = invocation.result();
         tokio::pin!(response);

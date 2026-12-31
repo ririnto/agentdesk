@@ -16,6 +16,24 @@ STDIO starts an absolute executable without a shell or user environment. Windows
 
 The definition revision binds the executable, arguments and child environment. A shared child also requires the same Git project (or workspace outside Git) and effective working directory. AgentDesk holds directory handles to distinguish replacements at the same path. By default each worktree uses its own directory. To share across linked worktrees, explicitly approve a common directory. Replacing a definition invalidates affected leases. The last release closes stdin and shuts down the child.
 
+## Checkout-sensitive tools
+
+A common launch directory does not select the caller's checkout. Keep a workspace-sensitive server isolated unless its calls can select the intended checkout reliably. Sharing a process never isolates its internal state.
+
+For shared STDIO, AgentDesk recognizes the tested [CodeGraph 1.6.7 tool contract](https://github.com/colbymchenry/codegraph/blob/v1.6.7/src/mcp/tools.ts#L1804-L1810) with `codegraph_explore`. Index each checkout first. AgentDesk supplies `projectPath` from the lease, removes that field from the agent's tool schema and refuses a conflicting argument. Because CodeGraph searches ancestors for an index, a missing or replaced index directory stops the call. Use isolated mode for other CodeGraph versions or inventories. The server's reported identity is not executable authentication.
+
+### Reproduce the linked-worktree check
+
+With that release already installed on Unix, run:
+
+```sh
+CODEGRAPH_BIN="$(command -v codegraph)" cargo test --locked --test mcp_worktrees -- --ignored
+```
+
+The one-minute test creates two commits in disposable linked worktrees, indexes them under a temporary home and disables the daemon, watcher and telemetry. On macOS, using the first checkout as the shared working directory originally returned `alpine-copper` for **both** calls. With lease routing, concurrent queries for `checkoutReport` returned `alpine-copper` and `coastal-cedar` respectively, matching `git show HEAD:report.ts` in each checkout. The second lease still returned its own source after the first closed. A private agent could not override the checkout.
+
+CodeGraph serves STDIO. The HTTP leg used the MCP SDK's loopback HTTP service in front of a separate CodeGraph child with no default project. Both clients supplied the disposable `projectPath` explicitly and received the corresponding committed source. AgentDesk does not automatically send local checkout paths to HTTP servers.
+
 ## Calls and notifications
 
 The [MCP client](https://modelcontextprotocol.io/docs/2026-07-28/develop/build-client) tries discovery first and uses the SDK's compatibility handshake for older servers. One SDK peer allocates upstream request IDs and progress tokens. A caller receives only its result and numeric progress. Dropping a call or revoking a grant cancels the corresponding request, not other sessions. Cancellation cannot undo completed work.

@@ -24,3 +24,4 @@ windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 axum = "0.8.9"
+rmcp = { version = "3.17.1", default-features = false, features = ["transport-streamable-http-server"] }
