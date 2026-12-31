@@ -47,7 +47,8 @@ fn catalog_fixture() -> io::Result<u16> {
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
                             "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN",
+                            "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]
                         }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
                     } else {
                         assert_eq!(
@@ -66,13 +67,21 @@ fn catalog_fixture() -> io::Result<u16> {
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
                     }
                 } else if request["method"] == "plugin/read" {
+                    let name = request["params"]["pluginName"].as_str().unwrap();
+                    assert!(matches!(name, "review" | "notes"));
+                    let path = std::env::temp_dir().join("fixture-private-marker");
                     assert_eq!(
                         request["params"],
-                        json!({"marketplacePath":std::env::temp_dir().join("fixture-private-marker"),"pluginName":"review"})
+                        json!({"marketplacePath":path,"pluginName":name})
                     );
+                    let reported = if name == "notes" {
+                        path.join("other")
+                    } else {
+                        path
+                    };
                     socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
-                        "marketplaceName":"local","marketplacePath":std::env::temp_dir().join("fixture-private-marker"),
-                        "summary":{"id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
+                        "marketplaceName":"local","marketplacePath":reported,
+                        "summary":{"id":format!("{name}@local"),"name":name,"version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
                         "skills":[{"name":"review:inspect","enabled":false,"description":"fixture-private-marker","path":"/fixture-private-marker"}],
                         "mcpServers":["fixture-docs"],"hooks":[{"eventName":"preToolUse","key":"fixture-private-marker"}],"description":"fixture-private-marker"
                     }}}).to_string().into())).unwrap();
@@ -229,11 +238,17 @@ fn github_fixture(
     let data = match endpoint {
         "user" => json!({"id":1,"login":"fixture-account","email":"fixture-private-marker"}),
         "repos/fictional/atlas/pulls/1" => {
-            json!({"number":1,"head":{"sha":head},"base":{"sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
+            json!({"number":1,"head":{"sha":head},"base":{"ref":"release/v1","sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
         }
         "repos/fictional/atlas/pulls/2" => {
-            json!({"number":2,"head":{"sha":other},"base":{"sha":head,"repo":{"full_name":"fictional/atlas"}},"state":"closed"})
+            json!({"number":2,"head":{"sha":other},"base":{"ref":"main","sha":head,"repo":{"full_name":"fictional/atlas"}},"state":"closed"})
         }
+        "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([
+            {"type":"deletion"},
+            {"type":"required_status_checks","parameters":{
+                "required_status_checks":[{"context":"Release verification","integration_id":42},{"context":"Build"}],
+                "strict_required_status_checks_policy":true},"ruleset_source":"fixture-private-marker"}
+        ]),
         endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
             json!({"sha":head,"tree":{"sha":tree}})
         }
@@ -246,10 +261,11 @@ fn github_fixture(
                     "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
                 ) =>
         {
-            json!({"total_count":3,"check_runs":[
-                {"id":1,"head_sha":head,"name":"Build","status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
-                {"id":2,"head_sha":head,"name":"Browser","status":"completed","conclusion":"skipped"},
-                {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null}
+            json!({"total_count":4,"check_runs":[
+                {"id":1,"head_sha":head,"name":"Build","app":{"id":9007199254740993_u64,"owner":{"login":"fixture-private-marker"}},"status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
+                {"id":2,"head_sha":head,"name":"Browser","app":null,"status":"completed","conclusion":"skipped"},
+                {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null},
+                {"id":4,"head_sha":head,"name":"Build","app":{"id":52},"status":"completed","conclusion":"failure"}
             ]})
         }
         _ => return Err("fixture response unavailable".into()),

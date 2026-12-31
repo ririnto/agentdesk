@@ -74,11 +74,13 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       const width = host.clientWidth;
       const height = host.clientHeight;
       if (!width || !height) return;
-      material.color.set(getComputedStyle(host).getPropertyValue("--accent").trim());
+      material.color.set(getComputedStyle(host).color);
       renderer.setPixelRatio(visualizationDrawingBuffer(width, height, window.devicePixelRatio).pixelRatio);
       renderer.setSize(width, height, false);
       renderer.render(scene, camera);
     };
+    const theme = window.matchMedia("(prefers-color-scheme: dark)");
+    theme.addEventListener("change", draw);
     const observer = new ResizeObserver(draw);
     observer.observe(host);
     const lost = () => setFailed(true);
@@ -86,6 +88,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
     draw();
     return () => {
       observer.disconnect();
+      theme.removeEventListener("change", draw);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.remove();
       geometry.dispose();

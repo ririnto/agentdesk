@@ -30,6 +30,7 @@ version = "0.1.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
+ "percent-encoding",
  "serde",
  "serde-saphyr",
  "serde_json",

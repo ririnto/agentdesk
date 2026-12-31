@@ -33,7 +33,7 @@ export type SkillSource = "shared" | "claude_project";
 export type SkillSourceState = "absent" | "ready" | "partial" | "unavailable";
 export type SkillProblem = "missing_file" | "unavailable" | "invalid_metadata" | "too_large";
 export type SkillEntry = { source: SkillSource; directory: string } & (
-  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null } }
+  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null; invocation: { model_invocable: boolean; user_invocable: boolean } } }
   | { state: "invalid"; problem: SkillProblem }
 );
 export type SkillInventory = {
@@ -63,8 +63,8 @@ export type PluginInventory =
 
 export type PluginCatalogScope = "local" | "curated_remote";
 export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
-  local_marketplace: boolean;
   availability: "available" | "disabled_by_admin" | null;
+  disabled_reason: "disabled_by_admin" | "plan_not_eligible" | "required_app_unavailable" | "unknown" | null;
   advertised_version: string | null;
   local_version: string | null;
   installed_at: number | null;
@@ -116,11 +116,15 @@ export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredE
 export type HeadCheckStatus = "queued" | "in_progress" | "waiting" | "requested" | "pending" | "completed" | "other";
 export type HeadCheckConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | "other";
 export type HeadCheckObservation =
-  | { state: "reported"; partial: boolean; checks: { id: string; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
+  | { state: "reported"; partial: boolean; checks: { id: string; app_id: string | null; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
   | { state: "unavailable" };
 
+export type RulesetChecks =
+  | { state: "reported"; checks: { context: string; app_id: string | null; strict: boolean }[] }
+  | { state: "unavailable" | "incomplete" };
+
 export type PullIdentityObservation =
-  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; head_tree: string; checks: HeadCheckObservation }
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: RulesetChecks }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
 export type Snapshot = {

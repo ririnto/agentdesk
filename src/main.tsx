@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { parseStageDocument } from "@schema-stage/core";
 import { SchemaStage } from "@schema-stage/react";
@@ -164,6 +164,21 @@ function App() {
     }).catch(reason => setError(typeof reason === "string" ? reason : "unknown"));
   }, []);
 
+  useLayoutEffect(() => {
+    const selected = document.querySelector<HTMLButtonElement>('.rail nav button[aria-pressed="true"]');
+    const rail = selected?.parentElement;
+    if (!rail || !selected) return;
+    const reveal = () => {
+      if (rail.scrollWidth > rail.clientWidth) {
+        rail.scrollLeft = selected.offsetLeft - rail.offsetLeft - (rail.clientWidth - selected.offsetWidth) / 2;
+      }
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(rail);
+    reveal();
+    return () => observer.disconnect();
+  }, [view?.active]);
+
   useEffect(() => {
     if (busy || !restoreWorkspaceFocus.current) return;
     restoreWorkspaceFocus.current = false;
@@ -227,7 +242,24 @@ function App() {
 
   return <div className="shell">
     <header className="bar">
-      <h1>AgentDesk</h1>
+      <h1><svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28" fill="none">
+        <rect width="28" height="28" rx="7" fill="var(--accent)" />
+        <path d="M6 18 14 22 22 18M6 14 14 18 22 14M6 10 14 6 22 10 14 14Z" stroke="var(--accent-text)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>AgentDesk</h1>
+      <nav className="workspace-views actions" aria-label={text.workspaceViews}>
+        <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
+          onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+        <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
+          onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
+        <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
+          onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
+        <button type="button" aria-pressed={workspaceView === "provider"} disabled={!view || busy || composing}
+          onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
+      </nav>
+      {destinations.length > 0 && <button type="button" className="switch-worktree-button"
+        disabled={!canSwitch} aria-keyshortcuts="Control+K Meta+K" onClick={showSwitcher}>
+        {text.switchWorktree} <kbd aria-hidden="true">{navigator.platform.startsWith("Mac") ? "⌘K" : "Ctrl K"}</kbd>
+      </button>}
       <button type="button" aria-haspopup="dialog" onClick={() => settingsDialog.current?.showModal()}>
         {text.settings}
       </button>
@@ -313,14 +345,10 @@ function App() {
     </dialog>
     <div className="layout">
       <aside className="panel rail">
-        <h2>{text.workspaces}</h2>
-        {destinations.length > 0 && <button type="button" className="switch-worktree-button"
-          disabled={!canSwitch} aria-keyshortcuts="Control+K Meta+K" onClick={showSwitcher}>
-          {text.switchWorktree}
-        </button>}
+        <h2>{text.workspaces} <span className="worktree-count" aria-hidden="true">{view?.workspaces.length}</span></h2>
         <form onSubmit={open}>
           <label htmlFor="worktree-path">{text.folder}</label>
-          <input ref={folderInput} id="worktree-path" type="text" autoComplete="off" spellCheck={false}
+          <input ref={folderInput} id="worktree-path" type="text" placeholder={text.folder} autoComplete="off" spellCheck={false}
             value={folder} onChange={event => setFolder(event.currentTarget.value)} />
           <button className="primary" disabled={busy || !view || !folder.trim()}>{text.open}</button>
         </form>
@@ -359,23 +387,17 @@ function App() {
       </aside>
       <main className="workspace">
         {active && (workspaceView === "workspace" || workspaceView === "skills") && <div className="workspace-title">
-          <div><h2>{active.name}</h2><p className="path">{active.root}</p></div>
+          <div className="workspace-location">
+            <h2><bdi>{active.name}</bdi></h2>
+            <span className="workspace-branch"><bdi>{active.branch ?? text.detached}</bdi></span>
+            <p className="path"><bdi>{active.root}</bdi></p>
+          </div>
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => void update({ kind: "refresh", root: active.root })}>{text.refresh}</button>
             <button type="button" disabled={busy || composing}
               onClick={() => void update({ kind: "close", root: active.root })}>{text.closeWorktree}</button>
           </div>
         </div>}
-        <nav className="workspace-views actions" aria-label={text.workspaceViews}>
-          <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
-            onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
-          <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
-            onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
-          <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
-            onClick={() => setWorkspaceView("plugins")}>{text.pluginsView}</button>
-          <button type="button" aria-pressed={workspaceView === "provider"} disabled={!view || busy || composing}
-            onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
-        </nav>
         {view && workspaceView === "provider" ? <Suspense fallback={null}>
           <CodexCatalog observation={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
             read={(port, scope) => void update({ kind: scope === "local" ? "observe_codex_catalog" : "observe_codex_remote_catalog", port, consent: true })}
@@ -402,101 +424,103 @@ function App() {
               unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}
               read={row => void update({ kind: "read_skill", root: active.root, row })} />
           </Suspense> : <>
+          <div className="desk">
+            <section className="panel composer">
+              <details className="session-drafts">
+                <summary ref={sessionDraftsSummary}>
+                  {text.sessionDrafts}{active.selected_session_draft && <> · <bdi>{active.selected_session_draft}</bdi></>}
+                </summary>
+                {active.session_drafts.length > 0 && <div className="draft-selection actions">
+                  <label>{text.activeDraft}
+                    <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
+                      onChange={event => void update({
+                        kind: "select_session_draft", root: active.root, name: event.currentTarget.value || null,
+                      })}>
+                      <option value="">{text.defaultDraft}</option>
+                      {active.session_drafts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  {active.selected_session_draft !== null && <button type="button" className="danger"
+                    disabled={busy || composing} onClick={() => {
+                      setError(undefined);
+                      deleteDialog.current?.showModal();
+                    }}>{text.deleteDraft}</button>}
+                </div>}
+                <form onSubmit={event => {
+                  event.preventDefault();
+                  if (draftName.trim()) void update({ kind: "create_session_draft", root: active.root, name: draftName });
+                }}>
+                  <label htmlFor="session-draft-name">{text.draftName}</label>
+                  <div className="actions">
+                    <input id="session-draft-name" value={draftName} maxLength={80} disabled={busy}
+                      onChange={event => setDraftName(event.currentTarget.value)}
+                      onKeyDown={event => {
+                        // WebKitGTK can send an IME keydown before Enter with isComposing cleared.
+                        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+                          draftNameImeKey.current = true;
+                        }
+                        if (event.key === "Enter" && draftNameImeKey.current) event.preventDefault();
+                      }}
+                      onKeyUp={() => { draftNameImeKey.current = false; }}
+                      onBlur={() => { draftNameImeKey.current = false; }} />
+                    <div className="actions">
+                      <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
+                      <button type="button" disabled={busy || composing || !draftName.trim() || !draft}
+                        onClick={() => void update({ kind: "duplicate_session_draft",
+                          root: active.root, draft: { name: draftName, text: draft } })}>
+                        {text.duplicateDraft}
+                      </button>
+                      {active.selected_session_draft !== null && <button type="button"
+                        disabled={busy || composing || !draftName.trim()}
+                        onClick={() => void update({ kind: "rename_session_draft", root: active.root, name: draftName })}>
+                        {text.renameDraft}
+                      </button>}
+                    </div>
+                  </div>
+                </form>
+              </details>
+              <label htmlFor="request-draft">{text.draft}</label>
+              <textarea ref={draftInput} id="request-draft" placeholder={text.hint} value={draft} rows={5}
+                maxLength={16384} readOnly={busy}
+                onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+                onChange={event => setDraft(event.currentTarget.value)} />
+              <div className="actions">
+                <button className="primary" disabled={!dirty || busy || composing}
+                  onClick={() => void update({ kind: "save_draft", root: active.root, text: draft })}>{text.save}</button>
+                <span role="status">{dirty ? text.unsaved : persistedDraft ? text.saved : ""}</span>
+              </div>
+              <dialog className="panel draft-dialog" ref={deleteDialog} aria-labelledby="delete-draft-title"
+                aria-describedby="delete-draft-name delete-draft-description"
+                onCancel={event => { if (inFlight.current) event.preventDefault(); }}>
+                <h2 id="delete-draft-title">{text.deleteDraftTitle}</h2>
+                <p id="delete-draft-name"><strong><bdi>{active.selected_session_draft}</bdi></strong></p>
+                <p id="delete-draft-description">{text.deleteDraftDescription}</p>
+                {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
+                <div className="actions">
+                  <button type="button" disabled={busy} onClick={() => deleteDialog.current?.close()}>{text.cancel}</button>
+                  <button type="button" className="danger" disabled={busy || active.selected_session_draft === null}
+                    onClick={() => {
+                      if (active.selected_session_draft !== null) void update({
+                        kind: "delete_session_draft", root: active.root, name: active.selected_session_draft,
+                      });
+                    }}>{text.deleteDraft}</button>
+                </div>
+              </dialog>
+            </section>
+            <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
+              pullIdentity={view.pull_identity}
+              readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
+              clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
+              activity={active.activity} locale={language === "korean" ? "ko" : "en"}
+              stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
+              readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
+              readStagedPathDiff={row => void update({ kind: "read_staged_path_diff", root: active.root, row })}
+              readCommitDiff={id => void update({ kind: "read_commit_diff", root: active.root, id })}
+              changed={active.changed} text={text} />
+          </div>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
             hardwareAcceleration={preferences.hardware_acceleration === "auto"} />
-          <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
-            pullIdentity={view.pull_identity}
-            readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
-            clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
-            activity={active.activity} locale={language === "korean" ? "ko" : "en"}
-            stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
-            readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
-            readStagedPathDiff={row => void update({ kind: "read_staged_path_diff", root: active.root, row })}
-            readCommitDiff={id => void update({ kind: "read_commit_diff", root: active.root, id })}
-            changed={active.changed} text={text} />
-          <section className="panel composer">
-            <details className="session-drafts">
-              <summary ref={sessionDraftsSummary}>
-                {text.sessionDrafts}{active.selected_session_draft && <> · <bdi>{active.selected_session_draft}</bdi></>}
-              </summary>
-              {active.session_drafts.length > 0 && <div className="draft-selection actions">
-                <label>{text.activeDraft}
-                  <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
-                    onChange={event => void update({
-                      kind: "select_session_draft", root: active.root, name: event.currentTarget.value || null,
-                    })}>
-                    <option value="">{text.defaultDraft}</option>
-                    {active.session_drafts.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
-                  </select>
-                </label>
-                {active.selected_session_draft !== null && <button type="button" className="danger"
-                  disabled={busy || composing} onClick={() => {
-                    setError(undefined);
-                    deleteDialog.current?.showModal();
-                  }}>{text.deleteDraft}</button>}
-              </div>}
-              <form onSubmit={event => {
-                event.preventDefault();
-                if (draftName.trim()) void update({ kind: "create_session_draft", root: active.root, name: draftName });
-              }}>
-                <label htmlFor="session-draft-name">{text.draftName}</label>
-                <div className="actions">
-                  <input id="session-draft-name" value={draftName} maxLength={80} disabled={busy}
-                    onChange={event => setDraftName(event.currentTarget.value)}
-                    onKeyDown={event => {
-                      // WebKitGTK can send an IME keydown before Enter with isComposing cleared.
-                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-                        draftNameImeKey.current = true;
-                      }
-                      if (event.key === "Enter" && draftNameImeKey.current) event.preventDefault();
-                    }}
-                    onKeyUp={() => { draftNameImeKey.current = false; }}
-                    onBlur={() => { draftNameImeKey.current = false; }} />
-                  <div className="actions">
-                    <button disabled={busy || composing || !draftName.trim()}>{text.createDraft}</button>
-                    <button type="button" disabled={busy || composing || !draftName.trim() || !draft}
-                      onClick={() => void update({ kind: "duplicate_session_draft",
-                        root: active.root, draft: { name: draftName, text: draft } })}>
-                      {text.duplicateDraft}
-                    </button>
-                    {active.selected_session_draft !== null && <button type="button"
-                      disabled={busy || composing || !draftName.trim()}
-                      onClick={() => void update({ kind: "rename_session_draft", root: active.root, name: draftName })}>
-                      {text.renameDraft}
-                    </button>}
-                  </div>
-                </div>
-              </form>
-            </details>
-            <label htmlFor="request-draft">{text.draft}</label>
-            <textarea ref={draftInput} id="request-draft" placeholder={text.hint} value={draft} rows={6}
-              maxLength={16384} readOnly={busy}
-              onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
-              onChange={event => setDraft(event.currentTarget.value)} />
-            <div className="actions">
-              <button className="primary" disabled={!dirty || busy || composing}
-                onClick={() => void update({ kind: "save_draft", root: active.root, text: draft })}>{text.save}</button>
-              <span role="status">{dirty ? text.unsaved : persistedDraft ? text.saved : ""}</span>
-            </div>
-            <dialog className="panel draft-dialog" ref={deleteDialog} aria-labelledby="delete-draft-title"
-              aria-describedby="delete-draft-name delete-draft-description"
-              onCancel={event => { if (inFlight.current) event.preventDefault(); }}>
-              <h2 id="delete-draft-title">{text.deleteDraftTitle}</h2>
-              <p id="delete-draft-name"><strong><bdi>{active.selected_session_draft}</bdi></strong></p>
-              <p id="delete-draft-description">{text.deleteDraftDescription}</p>
-              {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
-              <div className="actions">
-                <button type="button" disabled={busy} onClick={() => deleteDialog.current?.close()}>{text.cancel}</button>
-                <button type="button" className="danger" disabled={busy || active.selected_session_draft === null}
-                  onClick={() => {
-                    if (active.selected_session_draft !== null) void update({
-                      kind: "delete_session_draft", root: active.root, name: active.selected_session_draft,
-                    });
-                  }}>{text.deleteDraft}</button>
-              </div>
-            </dialog>
-          </section>
           </>}
         </> : <p className="panel empty">{text.empty}</p>}
       </main>

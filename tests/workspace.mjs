@@ -215,6 +215,8 @@ try {
   await consent.check();
   await inspectPlugin.press("Enter");
   const pluginDetails = provider.getByRole("region", {name:"Plugin component details"});
+  await pluginDetails.waitFor();
+  assert.ok(await pluginDetails.evaluate(region => region === document.activeElement));
   await pluginDetails.getByText("review:inspect", {exact:true}).waitFor();
   await pluginDetails.getByText("fixture-docs", {exact:true}).waitFor();
   await pluginDetails.getByText("preToolUse", {exact:true}).waitFor();
@@ -222,6 +224,19 @@ try {
   assert.ok(await inspectPlugin.isDisabled());
   await pluginDetails.screenshot({path: join(evidence, "provider-plugin-details-en.png")});
   await provider.screenshot({path: join(evidence, "provider-catalog-en.png")});
+  await page.keyboard.press("Tab");
+  const returnToConsent = pluginDetails.getByRole("button", { name: "Back to consent" });
+  assert.ok(await returnToConsent.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("Enter");
+  assert.ok(await consent.evaluate(input => input === document.activeElement && !input.checked));
+  assert.equal(await pluginDetails.count(), 0);
+  await provider.getByRole("button", {name: "All · 3"}).press("Enter");
+  await consent.check();
+  await provider.getByRole("button", {name: "Inspect plugin: notes@local"}).press("Enter");
+  await pluginDetails.getByRole("alert").waitFor();
+  assert.ok(await pluginDetails.evaluate(region => region === document.activeElement));
+  assert.ok(!(await pluginDetails.textContent()).includes("fixture-docs"));
+  assert.ok(!(await pluginDetails.textContent()).includes("fixture-private-marker"));
   await provider.getByRole("button", {name:"Clear observed catalog"}).press("Enter");
   await provider.getByText("No catalog has been observed.").waitFor();
   const remoteCatalog = provider.getByRole("button", {name: "Read curated remote catalog"});
@@ -229,7 +244,8 @@ try {
   await consent.check();
   await remoteCatalog.press("Enter");
   const curated = provider.getByRole("listitem").filter({hasText:"review@curated"});
-  await curated.getByText("Disabled by administrator", {exact:true}).waitFor();
+  await curated.getByText("Reported unavailable", {exact:true}).waitFor();
+  await curated.getByText("Required app unavailable", {exact:true}).waitFor({timeout: 5000});
   await curated.getByText("Reported not installed", {exact:true}).waitFor();
   await curated.getByText("Not installed", {exact:true}).waitFor();
   await provider.getByText("Curated remote catalog", {exact:true}).waitFor();
@@ -473,9 +489,21 @@ try {
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
+  const rules = pullIdentity.getByRole("region", { name: "Required checks in active rulesets" });
+  await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
+  const release = rules.getByRole("listitem").filter({ hasText: "Release verification" });
+  await release.getByText("GitHub App ID: 42").waitFor();
+  await release.getByText("Up-to-date branch required").waitFor();
+  assert.equal(await rules.getByText("Browser").count(), 0);
   const headChecks = pullIdentity.getByRole("region", { name: "Reported checks on PR head" });
-  for (const [name, outcome] of [["Build", "Completed · Succeeded"], ["Browser", "Completed · Skipped"], ["Formal", "In progress"]]) {
-    await headChecks.getByRole("listitem").filter({ hasText: name }).getByText(outcome, { exact: true }).waitFor();
+  for (const [name, reporter, outcome] of [
+    ["Build", "Reporting app ID: 9007199254740993", "Completed · Succeeded"],
+    ["Build", "Reporting app ID: 52", "Completed · Failed"],
+    ["Browser", "Reporting app unknown", "Completed · Skipped"],
+    ["Formal", "Reporting app unknown", "In progress"],
+  ]) {
+    const row = headChecks.getByRole("listitem").filter({ hasText: name }).filter({ hasText: reporter });
+    await row.getByText(outcome, { exact: true }).waitFor();
   }
 
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
@@ -484,6 +512,8 @@ try {
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
+  await rules.getByText("Could not read active rulesets.").waitFor();
+  assert.equal(await rules.getByRole("listitem").count(), 0);
   await headChecks.getByText("Check runs unavailable", { exact: true }).waitFor();
   assert.equal(await headChecks.getByRole("listitem").count(), 0);
   await pullIdentity.getByLabel("Pull request number").fill("3");
@@ -554,6 +584,16 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  const editor = page.getByLabel("Request draft");
+  const editRequest = page.getByRole("link", { name: "Edit request" });
+  const saveDraft = page.getByRole("button", { name: "Save draft", exact: true });
+  const editorBox = await documentBounds(editor);
+  const evidenceBox = await documentBounds(editRequest);
+  const saveBox = await documentBounds(saveDraft);
+  assert.ok(editorBox.x + editorBox.width <= evidenceBox.x);
+  assert.ok(saveBox.y + saveBox.height <= page.viewportSize().height);
+  await editRequest.press("Enter");
+  assert.ok(await editor.evaluate(input => document.activeElement === input));
   const orbitRailButton = worktreeRail.getByRole("button", { name: "orbit docs" });
   await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
@@ -752,6 +792,24 @@ try {
   await compact.getByRole("navigation", { name: "워크트리" })
     .getByRole("button", { name: "orbit docs" }).getByText("마지막 확인: 변경 4개", { exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
+  const compactDraft = compact.getByLabel("요청 초안");
+  const activeBox = await documentBounds(compact.getByRole("navigation", { name: "워크트리" })
+    .getByRole("button", { name: "orbit docs", pressed: true }));
+  assert.ok(activeBox.x >= 0 && activeBox.x + activeBox.width <= compact.viewportSize().width);
+  assert.equal(await compact.evaluate(() => window.scrollY), 0);
+  const compactBox = await documentBounds(compactDraft);
+  assert.ok(compactBox.y + compactBox.height <= compact.viewportSize().height);
+  const headerControls = compact.locator("header.bar button:enabled");
+  await headerControls.first().focus();
+  const focusBoxes = [];
+  for (let index = 0; index < await headerControls.count(); index++) {
+    focusBoxes.push(await compact.locator(":focus").boundingBox());
+    if (index + 1 < await headerControls.count()) await compact.keyboard.press("Tab");
+  }
+  assert.ok(focusBoxes.every((box, index) => index === 0 ||
+    box.y >= focusBoxes[index - 1].y - 2), "Toolbar keyboard navigation follows visual rows");
+  await compact.getByRole("link", { name: "요청 편집" }).press("Enter");
+  assert.ok(await compactDraft.evaluate(input => document.activeElement === input));
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
   await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
   await compact.getByRole("button", { name: "새로 고침" }).click();
@@ -776,8 +834,10 @@ try {
   await compactPull.getByLabel("풀 리퀘스트 번호").fill("1");
   await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
+  await compactPull.getByRole("region", { name: "활성 규칙 세트의 필수 검사" }).getByText("GitHub 앱 ID: 42").waitFor();
   await compactPull.getByRole("region", { name: "PR 헤드에 보고된 검사" }).getByText("완료 · 건너뜀", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPull.getByRole("listitem").filter({ hasText: "보고 앱 ID: 52" }).getByText("완료 · 실패").waitFor();
   await compactPull.screenshot({ path: join(evidence, "pull-identity-ko.png") });
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
@@ -1394,7 +1454,9 @@ try {
   await writeFile(join(sharedSkill, "scripts", "tool.sh"), '#!/bin/sh\nprintf ran > "$(dirname "$0")/executed"\n', { mode: 0o755 });
   const sharedFile = join(sharedSkill, "SKILL.md");
   await writeFile(sharedFile, "---\nname: sample-skill\ndescription: Inspect fictional changes\ncompatibility: Git\n---\n# Fictional first instructions\n<script>window.skillExecuted=true</script>\n");
-  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\n---\nDifferent fictional body.");
+  await mkdir(join(sharedSkill, "agents"));
+  await writeFile(join(sharedSkill, "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n");
+  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\nuser-invocable: false\n---\nDifferent fictional body.");
   await writeFile(join(invalidSkill, "SKILL.md"), "---\nname: wrong-name\ndescription: Invalid metadata fixture\n---\nInvalid body.");
   const outsideHardlink = join(fixture, "outside-hardlink.md");
   await writeFile(outsideHardlink, "---\nname: hardlink-skill\ndescription: Hardlink fixture must not be displayed\n---\nOutside body.");
@@ -1420,6 +1482,12 @@ try {
   const scanSkills = skillCatalog.getByRole("button", { name: "프로젝트 스킬 검색" });
   await scanSkills.press("Enter");
   await skillCatalog.getByText("Inspect fictional changes", { exact: true }).waitFor();
+  const sharedPolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Inspect fictional changes"});
+  const claudePolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Claude project variant"});
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
   await skillCatalog.getByText("잘못된 메타데이터", { exact: true }).waitFor();
   assert.equal(await skillCatalog.getByText("유효한 메타데이터", { exact: true }).count(), 2);
   assert.equal(await skillCatalog.getByText("Outside fixture must not be displayed", { exact: true }).count(), 0);
@@ -1451,6 +1519,7 @@ try {
   await afterDuplicate.getByRole("button", { name: "설정", exact: true }).click();
   await afterDuplicate.getByLabel("언어").selectOption("english");
   await afterDuplicate.getByLabel("Appearance").selectOption("light");
+  await afterDuplicate.waitForFunction(() => document.documentElement.dataset.appearance === "light");
   await afterDuplicate.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Done" }).click();
   await afterDuplicate.setViewportSize({ width: 1280, height: 800 });
   await afterDuplicate.getByRole("button", { name: "Skills", exact: true }).press("Enter");
@@ -1479,12 +1548,14 @@ try {
   await afterDuplicate.getByRole("button", { name: "Settings", exact: true }).click();
   await afterDuplicate.getByLabel("Language").selectOption("korean");
   await afterDuplicate.getByLabel("화면 모드").selectOption("dark");
+  await afterDuplicate.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   await afterDuplicate.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "완료" }).click();
   await afterDuplicate.setViewportSize({ width: 360, height: 640 });
   await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
   const compactProvider = afterDuplicate.getByRole("region", { name: "Codex 목록" });
   await compactProvider.getByLabel("로컬 서버 포트").fill(String(await host.providerPort));
-  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
+  const compactConsent = compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." });
+  await compactConsent.check();
   await compactProvider.getByRole("button", { name: "로컬 목록 읽기" }).press("Enter");
   await compactProvider.getByText("공급자 보고 메타데이터 · 유효 권한 및 런타임 미확인").waitFor();
   await compactProvider.getByText("일부 마켓플레이스를 불러오지 못했습니다.").waitFor();
@@ -1500,23 +1571,28 @@ try {
   await compactProvider.getByRole("button",{name:"다름 · 1"}).press("Enter");
   assert.equal(await compactProvider.getByRole("listitem").count(),1);
   const compactInspect = compactProvider.getByRole("button", {name:"플러그인 상세 조회: review@local"});
-  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
+  await compactConsent.check();
   await compactInspect.press("Enter");
   const compactDetails = compactProvider.getByRole("region", {name:"플러그인 구성 상세"});
   await compactDetails.getByRole("heading", {name:"선언된 MCP 서버"}).waitFor();
   await compactDetails.getByText("fixture-docs", {exact:true}).waitFor();
+  assert.ok(await compactDetails.evaluate(region => region === document.activeElement));
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactDetails.screenshot({path:join(evidence,"provider-plugin-details-ko.png")});
   await compactProvider.screenshot({ path: join(evidence, "provider-catalog-ko.png") });
+  await compactDetails.getByRole("button", {name:"동의 항목으로 돌아가기"}).press("Enter");
+  assert.ok(await compactConsent.evaluate(input => input === document.activeElement && !input.checked));
   const compactRemote = compactProvider.getByRole("button", {name:"원격 큐레이션 목록 읽기"});
   assert.ok(await compactRemote.isDisabled());
-  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
+  await compactConsent.check();
   await compactRemote.press("Enter");
-  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("관리자에 의해 비활성화됨", {exact:true}).waitFor();
+  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("사용 불가 보고됨", {exact:true}).waitFor();
+  await compactProvider.getByText("필수 앱을 사용할 수 없음", {exact:true}).waitFor();
   await compactProvider.getByText("원격 큐레이션 목록", {exact:true}).waitFor();
   assert.equal(await compactDetails.count(), 0);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactProvider.screenshot({path:join(evidence,"provider-remote-catalog-ko.png")});
-  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
+  await compactConsent.check();
   await compactProvider.getByRole("button", { name: "공급자 스킬 읽기" }).press("Enter");
   const compactSkills = compactProvider.getByRole("region", {name:"공급자 스킬 · 서버 기본 범위"});
   await compactSkills.getByText("일부 공급자 스킬을 불러오지 못했습니다.").waitFor();
