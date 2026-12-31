@@ -57,6 +57,12 @@ fn catalog_fixture() -> io::Result<u16> {
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
+                    },{
+                        "id":"notes@local","name":"notes","version":"3.0.0","localVersion":"3.0.0","installed":true,"enabled":true,
+                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
+                    },{
+                        "id":"unknown@local","name":"unknown","version":null,"localVersion":"1.3.0","installed":true,"enabled":false,
+                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
                     }
                 } else if request["method"] == "plugin/read" {

@@ -175,11 +175,19 @@ try {
   await readCatalog.press("Enter");
   await provider.getByText("Provider-reported metadata · effective authorization and runtime unverified").waitFor();
   await provider.getByText("Some marketplaces could not be loaded.").waitFor();
-  const providerEntry = provider.getByRole("listitem");
+  const providerEntry = provider.getByRole("listitem").filter({hasText:"review@local"});
   await providerEntry.getByText("2.0.0", { exact: true }).waitFor();
   await providerEntry.getByText("1.0.0", { exact: true }).waitFor();
   await providerEntry.getByText("Reported installed", { exact: true }).waitFor();
   await providerEntry.getByText("Reported disabled", { exact: true }).waitFor();
+  await providerEntry.getByText("Versions differ; update unverified", {exact:true}).waitFor();
+  await provider.getByRole("listitem").filter({hasText:"notes@local"}).getByText("Versions match", {exact:true}).waitFor();
+  await provider.getByRole("listitem").filter({hasText:"unknown@local"}).getByText("Version evidence unavailable", {exact:true}).waitFor();
+  await provider.screenshot({path:join(evidence,"provider-version-states-en.png")});
+  await provider.getByRole("button",{name:"Different · 1"}).press("Enter");
+  assert.equal(await provider.getByRole("listitem").count(),1);
+  await providerEntry.getByText("Versions differ; update unverified", {exact:true}).waitFor();
+
   assert.ok(!(await provider.textContent()).includes("fixture-private-marker"));
   assert.ok(await readCatalog.isDisabled());
   const inspectPlugin = provider.getByRole("button", {name:"Inspect plugin: review@local"});
@@ -203,6 +211,7 @@ try {
   const curated = provider.getByRole("listitem").filter({hasText:"review@curated"});
   await curated.getByText("Disabled by administrator", {exact:true}).waitFor();
   await curated.getByText("Reported not installed", {exact:true}).waitFor();
+  await curated.getByText("Not installed", {exact:true}).waitFor();
   await provider.getByText("Curated remote catalog", {exact:true}).waitFor();
   assert.equal(await provider.getByRole("button", {name:/Inspect plugin:/}).count(), 0);
   assert.ok(!(await provider.textContent()).includes("fixture-private-marker"));
@@ -1320,6 +1329,12 @@ try {
   await compactProvider.getByText("공급자 보고 메타데이터 · 유효 권한 및 런타임 미확인").waitFor();
   await compactProvider.getByText("일부 마켓플레이스를 불러오지 못했습니다.").waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const compactReview = compactProvider.getByRole("listitem").filter({hasText:"review@local"});
+  await compactReview.getByText("버전 다름 · 업데이트 미확인",{exact:true}).waitFor();
+  await compactProvider.getByRole("listitem").filter({hasText:"notes@local"}).getByText("버전 일치",{exact:true}).waitFor();
+  await compactProvider.getByRole("listitem").filter({hasText:"unknown@local"}).getByText("버전 정보 확인 불가",{exact:true}).waitFor();
+  await compactProvider.getByRole("button",{name:"다름 · 1"}).press("Enter");
+  assert.equal(await compactProvider.getByRole("listitem").count(),1);
   const compactInspect = compactProvider.getByRole("button", {name:"플러그인 상세 조회: review@local"});
   await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
   await compactInspect.press("Enter");
