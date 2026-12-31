@@ -106,7 +106,7 @@ function App() {
   const closedWorktrees = view?.closed_worktrees ?? [];
   const knownRoots = new Set([...(view?.workspaces ?? []), ...closedWorktrees].map(item => item.root));
   const linkedWorktrees = active?.linked_worktrees.filter(item => !knownRoots.has(item.root)) ?? [];
-  const preferences = view?.preferences ?? { language: "system", appearance: "system", hardware_acceleration: "on" };
+  const preferences = view?.preferences ?? { language: "system", appearance: "system", hardware_acceleration: "auto" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
   const launcherCheckDisabled = !view || busy || composing;
@@ -252,8 +252,8 @@ function App() {
         <label>{text.hardwareAcceleration}
           <select value={preferences.hardware_acceleration} disabled={!view || busy}
             onChange={event => void update({ kind: "set_preferences",
-              preferences: { ...preferences, hardware_acceleration: event.currentTarget.value === "on" ? "on" : "off" } })}>
-            <option value="on">{text.accelerationOn}</option><option value="off">{text.accelerationOff}</option>
+              preferences: { ...preferences, hardware_acceleration: event.currentTarget.value === "off" ? "off" : "auto" } })}>
+            <option value="auto">{text.accelerationAuto}</option><option value="off">{text.accelerationOff}</option>
           </select>
         </label>
       </div>
@@ -403,7 +403,7 @@ function App() {
           </Suspense> : <>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
-            hardwareAcceleration={preferences.hardware_acceleration === "on"} />
+            hardwareAcceleration={preferences.hardware_acceleration === "auto"} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
             pullIdentity={view.pull_identity}
             readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
