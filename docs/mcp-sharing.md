@@ -32,7 +32,14 @@ CODEGRAPH_BIN="$(command -v codegraph)" cargo test --locked --test mcp_worktrees
 
 The one-minute test creates two commits in disposable linked worktrees, indexes them under a temporary home and disables the daemon, watcher and telemetry. On macOS, using the first checkout as the shared working directory originally returned `alpine-copper` for **both** calls. With lease routing, concurrent queries for `checkoutReport` returned `alpine-copper` and `coastal-cedar` respectively, matching `git show HEAD:report.ts` in each checkout. The second lease still returned its own source after the first closed. A private agent could not override the checkout.
 
-CodeGraph serves STDIO. The HTTP leg used the MCP SDK's loopback HTTP service in front of a separate CodeGraph child with no default project. Both clients supplied the disposable `projectPath` explicitly and received the corresponding committed source. AgentDesk does not automatically send local checkout paths to HTTP servers.
+CodeGraph 1.6.7 serves STDIO. The HTTP test uses the MCP SDK's loopback HTTP service in front of a separate CodeGraph child with no default project.
+Before the HTTP fix, the second lease could request the first checkout and receive `alpine-copper`.
+Both direct and private agent calls now reject that argument and return `coastal-cedar` for the second checkout.
+Moving the checkout's index stops calls on both transports.
+
+For HTTP bridges exposing `codegraph_explore`, supply the exact checkout root as `projectPath` on each call.
+AgentDesk checks the argument against the lease and checks the local index before dispatch. It does not fill in missing paths for HTTP.
+Only use a trusted bridge with the same filesystem view and the tested tool contract. AgentDesk cannot verify which index a remote service actually opens.
 
 ## Calls and notifications
 
