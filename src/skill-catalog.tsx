@@ -48,6 +48,10 @@ export default function SkillCatalog({ inventory, text, unavailable, scan, read 
                   <p><bdi>{entry.metadata.description}</bdi></p>
                   <span>{text.skillValid}</span>
                   <p>{text.skillCompatibility}: <bdi>{entry.metadata.compatibility ?? text.skillCompatibilityUnknown}</bdi></p>
+                  <dl>
+                    <div><dt>{text.skillModelInvocation}</dt><dd>{entry.metadata.invocation.model_invocable ? text.skillInvocationAllowed : text.skillInvocationBlocked}</dd></div>
+                    <div><dt>{text.skillUserInvocation}</dt><dd>{entry.metadata.invocation.user_invocable ? text.skillInvocationAllowed : text.skillInvocationBlocked}</dd></div>
+                  </dl>
                   <button type="button" aria-pressed={preview?.row === row} aria-disabled={unavailable}
                     onClick={() => { if (!unavailable) read(row); }}>
                     {text.skillInspect} <bdi>{entry.directory}</bdi>

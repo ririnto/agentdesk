@@ -244,7 +244,8 @@ try {
   await consent.check();
   await remoteCatalog.press("Enter");
   const curated = provider.getByRole("listitem").filter({hasText:"review@curated"});
-  await curated.getByText("Disabled by administrator", {exact:true}).waitFor();
+  await curated.getByText("Reported unavailable", {exact:true}).waitFor();
+  await curated.getByText("Required app unavailable", {exact:true}).waitFor({timeout: 5000});
   await curated.getByText("Reported not installed", {exact:true}).waitFor();
   await curated.getByText("Not installed", {exact:true}).waitFor();
   await provider.getByText("Curated remote catalog", {exact:true}).waitFor();
@@ -495,8 +496,14 @@ try {
   await release.getByText("Up-to-date branch required").waitFor();
   assert.equal(await rules.getByText("Browser").count(), 0);
   const headChecks = pullIdentity.getByRole("region", { name: "Reported checks on PR head" });
-  for (const [name, outcome] of [["Build", "Completed · Succeeded"], ["Browser", "Completed · Skipped"], ["Formal", "In progress"]]) {
-    await headChecks.getByRole("listitem").filter({ hasText: name }).getByText(outcome, { exact: true }).waitFor();
+  for (const [name, reporter, outcome] of [
+    ["Build", "Reporting app ID: 9007199254740993", "Completed · Succeeded"],
+    ["Build", "Reporting app ID: 52", "Completed · Failed"],
+    ["Browser", "Reporting app unknown", "Completed · Skipped"],
+    ["Formal", "Reporting app unknown", "In progress"],
+  ]) {
+    const row = headChecks.getByRole("listitem").filter({ hasText: name }).filter({ hasText: reporter });
+    await row.getByText(outcome, { exact: true }).waitFor();
   }
 
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
@@ -577,6 +584,16 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  const editor = page.getByLabel("Request draft");
+  const editRequest = page.getByRole("link", { name: "Edit request" });
+  const saveDraft = page.getByRole("button", { name: "Save draft", exact: true });
+  const editorBox = await documentBounds(editor);
+  const evidenceBox = await documentBounds(editRequest);
+  const saveBox = await documentBounds(saveDraft);
+  assert.ok(editorBox.x + editorBox.width <= evidenceBox.x);
+  assert.ok(saveBox.y + saveBox.height <= page.viewportSize().height);
+  await editRequest.press("Enter");
+  assert.ok(await editor.evaluate(input => document.activeElement === input));
   const orbitRailButton = worktreeRail.getByRole("button", { name: "orbit docs" });
   await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
@@ -775,6 +792,24 @@ try {
   await compact.getByRole("navigation", { name: "워크트리" })
     .getByRole("button", { name: "orbit docs" }).getByText("마지막 확인: 변경 4개", { exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
+  const compactDraft = compact.getByLabel("요청 초안");
+  const activeBox = await documentBounds(compact.getByRole("navigation", { name: "워크트리" })
+    .getByRole("button", { name: "orbit docs", pressed: true }));
+  assert.ok(activeBox.x >= 0 && activeBox.x + activeBox.width <= compact.viewportSize().width);
+  assert.equal(await compact.evaluate(() => window.scrollY), 0);
+  const compactBox = await documentBounds(compactDraft);
+  assert.ok(compactBox.y + compactBox.height <= compact.viewportSize().height);
+  const headerControls = compact.locator("header.bar button:enabled");
+  await headerControls.first().focus();
+  const focusBoxes = [];
+  for (let index = 0; index < await headerControls.count(); index++) {
+    focusBoxes.push(await compact.locator(":focus").boundingBox());
+    if (index + 1 < await headerControls.count()) await compact.keyboard.press("Tab");
+  }
+  assert.ok(focusBoxes.every((box, index) => index === 0 ||
+    box.y >= focusBoxes[index - 1].y - 2), "Toolbar keyboard navigation follows visual rows");
+  await compact.getByRole("link", { name: "요청 편집" }).press("Enter");
+  assert.ok(await compactDraft.evaluate(input => document.activeElement === input));
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
   await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
   await compact.getByRole("button", { name: "새로 고침" }).click();
@@ -802,6 +837,7 @@ try {
   await compactPull.getByRole("region", { name: "활성 규칙 세트의 필수 검사" }).getByText("GitHub 앱 ID: 42").waitFor();
   await compactPull.getByRole("region", { name: "PR 헤드에 보고된 검사" }).getByText("완료 · 건너뜀", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPull.getByRole("listitem").filter({ hasText: "보고 앱 ID: 52" }).getByText("완료 · 실패").waitFor();
   await compactPull.screenshot({ path: join(evidence, "pull-identity-ko.png") });
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
@@ -1406,7 +1442,9 @@ try {
   await writeFile(join(sharedSkill, "scripts", "tool.sh"), '#!/bin/sh\nprintf ran > "$(dirname "$0")/executed"\n', { mode: 0o755 });
   const sharedFile = join(sharedSkill, "SKILL.md");
   await writeFile(sharedFile, "---\nname: sample-skill\ndescription: Inspect fictional changes\ncompatibility: Git\n---\n# Fictional first instructions\n<script>window.skillExecuted=true</script>\n");
-  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\n---\nDifferent fictional body.");
+  await mkdir(join(sharedSkill, "agents"));
+  await writeFile(join(sharedSkill, "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n");
+  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\nuser-invocable: false\n---\nDifferent fictional body.");
   await writeFile(join(invalidSkill, "SKILL.md"), "---\nname: wrong-name\ndescription: Invalid metadata fixture\n---\nInvalid body.");
   const outsideHardlink = join(fixture, "outside-hardlink.md");
   await writeFile(outsideHardlink, "---\nname: hardlink-skill\ndescription: Hardlink fixture must not be displayed\n---\nOutside body.");
@@ -1428,6 +1466,12 @@ try {
   const scanSkills = skillCatalog.getByRole("button", { name: "프로젝트 스킬 검색" });
   await scanSkills.press("Enter");
   await skillCatalog.getByText("Inspect fictional changes", { exact: true }).waitFor();
+  const sharedPolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Inspect fictional changes"});
+  const claudePolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Claude project variant"});
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
   await skillCatalog.getByText("잘못된 메타데이터", { exact: true }).waitFor();
   assert.equal(await skillCatalog.getByText("유효한 메타데이터", { exact: true }).count(), 2);
   assert.equal(await skillCatalog.getByText("Outside fixture must not be displayed", { exact: true }).count(), 0);
@@ -1516,7 +1560,8 @@ try {
   assert.ok(await compactRemote.isDisabled());
   await compactConsent.check();
   await compactRemote.press("Enter");
-  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("관리자에 의해 비활성화됨", {exact:true}).waitFor();
+  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("사용 불가 보고됨", {exact:true}).waitFor();
+  await compactProvider.getByText("필수 앱을 사용할 수 없음", {exact:true}).waitFor();
   await compactProvider.getByText("원격 큐레이션 목록", {exact:true}).waitFor();
   assert.equal(await compactDetails.count(), 0);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
