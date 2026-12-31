@@ -1,5 +1,6 @@
 const en = {
   workspaces: "Worktrees",
+  runningAgents: (count: number) => `${count} ${count === 1 ? "agent" : "agents"} running`,
   observedWorktreeState: (count: number) => count === 0 ? "Last checked: clean" : `Last checked: ${count} changed ${count === 1 ? "entry" : "entries"}`,
   folder: "Git worktree folder", open: "Open worktree",
   linkedWorktrees: "Linked worktrees", closedWorktrees: "Closed worktrees",
@@ -217,6 +218,7 @@ const en = {
 };
 const ko: typeof en = {
   workspaces: "워크트리",
+  runningAgents: (count: number) => `에이전트 ${count}개 실행 중`,
   observedWorktreeState: (count: number) => count === 0 ? "마지막 확인: 변경 없음" : `마지막 확인: 변경 ${count}개`,
   folder: "Git 워크트리 폴더", open: "워크트리 열기",
   linkedWorktrees: "연결된 워크트리", closedWorktrees: "닫힌 워크트리",

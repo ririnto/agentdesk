@@ -151,6 +151,7 @@ pub struct SessionView {
 #[derive(Clone, Debug, Serialize)]
 pub struct View {
     pub sessions: Vec<SessionView>,
+    pub running_by_worktree: HashMap<std::path::PathBuf, usize>,
     pub problem: Option<Problem>,
 }
 
@@ -176,22 +177,34 @@ impl Desktop {
         })
     }
     pub fn view(&self, root: &str) -> View {
+        let mut running_by_worktree = HashMap::new();
+        let mut sessions = Vec::new();
+        for session in &self.sessions {
+            let run = self.runs.get(&session.session).map(|run| run.view.borrow());
+            if run
+                .as_ref()
+                .is_some_and(|run| matches!(run.outcome, native::Outcome::Running))
+            {
+                *running_by_worktree
+                    .entry(session.workspace.clone())
+                    .or_default() += 1;
+            }
+            if session.workspace == Path::new(root) {
+                sessions.push(SessionView {
+                    id: session.session.clone(),
+                    agent: session.agent.clone(),
+                    servers: self.broker.list(session),
+                    run: run.as_deref().cloned(),
+                    call: self
+                        .calls
+                        .get(&session.session)
+                        .map(|call| call.borrow().clone()),
+                });
+            }
+        }
         View {
-            sessions: self
-                .sessions
-                .iter()
-                .filter(|s| s.workspace == Path::new(root))
-                .map(|s| SessionView {
-                    id: s.session.clone(),
-                    agent: s.agent.clone(),
-                    servers: self.broker.list(s),
-                    run: self
-                        .runs
-                        .get(&s.session)
-                        .map(|run| run.view.borrow().clone()),
-                    call: self.calls.get(&s.session).map(|call| call.borrow().clone()),
-                })
-                .collect(),
+            sessions,
+            running_by_worktree,
             problem: None,
         }
     }
