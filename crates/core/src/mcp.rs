@@ -1,3 +1,4 @@
+mod agent;
 mod desktop;
 mod invocation;
 use crate::{
@@ -5,6 +6,7 @@ use crate::{
     plugins::safe_identifier,
     skills::{open_root, root_identity},
 };
+pub use agent::Agent;
 use cap_std::fs::Dir;
 pub(crate) use desktop::Desktop;
 pub use desktop::{Action, Management, Operation, View};
@@ -63,7 +65,7 @@ impl ProcessKey {
 }
 struct Upstream {
     client: Client,
-    tools: BTreeSet<String>,
+    tools: BTreeMap<String, rmcp::model::Tool>,
     key: Option<ProcessKey>,
     protocol: String,
 }
@@ -328,7 +330,7 @@ impl Broker {
                     .find(|(_, l)| l.session == *s && l.name == *name)
                     .map(|(id, l)| Connection {
                         id: id.clone(),
-                        tools: l.upstream.tools.clone(),
+                        tools: l.upstream.tools.keys().cloned().collect(),
                         allowed: l.grants.keys().cloned().collect(),
                         closed: l.upstream.closed(),
                         protocol: l.upstream.protocol.clone(),
@@ -460,15 +462,17 @@ impl Broker {
                 if page.next_cursor.is_some() || page.tools.len() > 256 {
                     return Err(Problem::Limit);
                 }
-                let mut names = BTreeSet::new();
+                let mut tools = BTreeMap::new();
                 for tool in page.tools {
-                    if !safe_identifier(&tool.name) || !names.insert(tool.name.to_string()) {
+                    if !safe_identifier(&tool.name)
+                        || tools.insert(tool.name.to_string(), tool).is_some()
+                    {
                         return Err(Problem::Invalid);
                     }
                 }
                 Ok(Arc::new(Upstream {
                     client,
-                    tools: names,
+                    tools,
                     key,
                     protocol,
                 }))
@@ -497,7 +501,7 @@ impl Broker {
     }
     pub fn grant(&mut self, s: &Session, id: &str, tools: BTreeSet<String>) -> Result<(), Problem> {
         let lease = self.lease(s, id)?;
-        if !tools.is_subset(&lease.upstream.tools) || lease.upstream.closed() {
+        if !tools.iter().all(|t| lease.upstream.tools.contains_key(t)) || lease.upstream.closed() {
             return Err(Problem::Denied);
         }
         lease.grants.retain(|tool, grant| {
@@ -520,30 +524,29 @@ impl Broker {
         tool: &str,
         args: serde_json::Map<String, serde_json::Value>,
     ) -> Result<Invocation, Problem> {
+        let lease = self.authorized(s, id)?;
+        let grant = lease.grants.get(tool).ok_or(Problem::Denied)?;
+        Ok(lease.upstream.invoke(grant, tool, args))
+    }
+    fn authorized(&self, s: &Session, id: &str) -> Result<&Lease, Problem> {
         let lease = self
             .leases
             .get(id)
             .filter(|l| l.session == *s)
             .ok_or(Problem::Denied)?;
-        let grant = lease.grants.get(tool).ok_or(Problem::Denied)?;
         if lease.upstream.closed() {
             return Err(Problem::Stale);
         }
-        let client = &lease.upstream.client;
-        Ok(client.service().start(
-            client.peer().clone(),
-            grant.clone(),
-            CallToolRequestParams::new(tool.to_owned()).with_arguments(args),
-        ))
+        Ok(lease)
     }
     async fn release(&mut self, id: &str) {
-        let Some(mut lease) = self.leases.remove(id) else {
+        let Some(lease) = self.leases.remove(id) else {
             return;
         };
         for grant in lease.grants.values() {
             grant.cancel();
         }
-        if let Some(upstream) = Arc::get_mut(&mut lease.upstream) {
+        if let Some(mut upstream) = Arc::into_inner(lease.upstream) {
             let _ = upstream
                 .client
                 .close_with_timeout(Duration::from_secs(3))

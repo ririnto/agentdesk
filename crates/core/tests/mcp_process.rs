@@ -281,3 +281,96 @@ async fn replaced_working_directory_cannot_join_a_live_child() {
     f.broker.end(&f.a).await;
     f.broker.end(&f.b).await;
 }
+
+#[tokio::test]
+async fn private_agent_streams_reuse_one_child_but_not_ids_progress_or_grants() {
+    use rmcp::{
+        ClientHandler, RoleClient, ServiceExt,
+        model::{CallToolRequestParams, ClientRequest, ProgressNotificationParam, Request},
+        service::{NotificationContext, PeerRequestOptions},
+    };
+    use tokio::sync::mpsc;
+    struct Agent(mpsc::UnboundedSender<ProgressNotificationParam>);
+    impl ClientHandler for Agent {
+        async fn on_progress(
+            &self,
+            progress: ProgressNotificationParam,
+            _: NotificationContext<RoleClient>,
+        ) {
+            self.0.send(progress).unwrap();
+        }
+    }
+    let mut f = Fixture::new("modern", true).await;
+    let (a, b) = f.pair().await;
+    assert!(matches!(f.broker.agent(&f.b, &a), Err(Problem::Denied)));
+    let mut streams = Vec::new();
+    for (owner, lease) in [(&f.a, &a), (&f.b, &b)] {
+        let server = f.broker.agent(owner, lease).unwrap();
+        let (input, output) = tokio::io::duplex(8192);
+        let (events, progress) = mpsc::unbounded_channel();
+        let (server, client) = tokio::join!(server.serve(input), Agent(events).serve(output));
+        let client = client.unwrap();
+        let tools = client.list_tools(None).await.unwrap().tools;
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].name, "measure");
+        streams.push((server.unwrap(), client, progress));
+    }
+    let (_s1, first, mut updates1) = streams.remove(0);
+    let (_s2, second, mut updates2) = streams.remove(0);
+    let params = |action: &str| {
+        CallToolRequestParams::new("measure").with_arguments(serde_json::Map::from_iter([(
+            "action".into(),
+            json!(action),
+        )]))
+    };
+    let call = |action| ClientRequest::CallToolRequest(Request::new(params(action)));
+    let one = first
+        .send_cancellable_request(call("pair"), PeerRequestOptions::no_options())
+        .await
+        .unwrap();
+    let p = timeout(Duration::from_secs(3), updates1.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.progress_token, one.progress_token);
+    assert_eq!(p.progress, 31.);
+    let two = second
+        .send_cancellable_request(call("hold"), PeerRequestOptions::no_options())
+        .await
+        .unwrap();
+    assert_eq!(one.id, two.id);
+    let p = timeout(Duration::from_secs(3), updates2.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.progress_token, two.progress_token);
+    assert_eq!(p.progress, 72.);
+    let held = f.events("tools/call").pop().unwrap();
+    two.cancel(None).await.unwrap();
+    let text =
+        |result: rmcp::model::CallToolResult| result.content[0].as_text().unwrap().text.clone();
+    assert_eq!(
+        text(second.call_tool(params("cancelled")).await.unwrap()),
+        held["id"].to_string()
+    );
+    assert_eq!(
+        text(second.call_tool(params("release")).await.unwrap()),
+        "14"
+    );
+    let rmcp::model::ServerResult::CallToolResult(reply) = one.rx.await.unwrap().unwrap() else {
+        panic!("missing result")
+    };
+    assert_eq!(text(reply), "27");
+    assert!(updates1.try_recv().is_err() && updates2.try_recv().is_err());
+    f.broker.grant(&f.a, &a, Default::default()).unwrap();
+    f.broker.grant(&f.a, &a, ["measure".into()].into()).unwrap();
+    assert!(first.list_tools(None).await.unwrap().tools.is_empty());
+    assert!(first.call_tool(params("pid")).await.is_err());
+    assert_eq!(f.events("tools/call").len(), 4);
+    f.broker.end(&f.a).await;
+    assert!(second.call_tool(params("pid")).await.is_ok());
+    f.broker.end(&f.b).await;
+    assert_eq!(f.events("start").len(), 1);
+    assert_eq!(f.events("eof").len(), 1);
+    assert!(second.call_tool(params("pid")).await.is_err());
+}
