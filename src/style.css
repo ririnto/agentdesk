@@ -65,6 +65,11 @@ kbd { font: inherit; font-size: 0.85rem; color: var(--muted); }
   margin-inline-end: 6px; background: light-dark(#12804b, #54dc92);
 }
 .rail .worktree-observation[data-changed="true"]::before { background: light-dark(#b56000, #ffc24f); }
+.rail .worktree-running { color: var(--accent); font-weight: 600; margin-block-start: 4px; }
+.rail .worktree-running::before {
+  content: ""; display: inline-block; margin-inline-end: 6px; border-block: 4px solid transparent;
+  border-inline-start: 7px solid currentColor;
+}
 .desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 @media (min-width: 991px) {
   .desk { grid-template-columns: minmax(0, 1.7fr) minmax(20rem, 1fr); grid-template-rows: min-content min-content 1fr; }

@@ -64,7 +64,10 @@ try {
       `shift\nexec "${program}" exec -m gpt-5.4 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="${url}/v1",wire_api="responses"}' "$@"`;
     await writeFile(join(root,name),`#!/bin/sh\n${wrapper}\n`,{mode:0o700});
   }
-  const work=join(root,'work');execFileSync('git',['init','-q',work]);
+  const work=join(root,'work');
+  execFileSync('git',['init','-q','-b','main',work]);
+  execFileSync('git',['-C',work,'-c','user.name=Fixture','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture','--allow-empty']);
+  execFileSync('git',['-C',work,'worktree','add','-qb','review',join(root,'study')]);
   for (const source of ['.agents','.claude']) {
     const directory = join(work,source,'skills','manual-report');
     await mkdir(directory,{recursive:true});
@@ -178,8 +181,36 @@ Include repository totals in the result.
   })();
   await launch('claude','Wait for cancellation');
   await thirdCall;
+  const original = page.getByRole('navigation',{name:'Worktrees'}).getByRole('button',{name:'work main',exact:true});
+  const running = original.getByText('1 agent running',{exact:true});
+  await page.getByRole('region',{name:'Linked worktrees'}).getByRole('button',{name:/^review/}).press('Enter');
+  await page.getByRole('heading',{name:'study',exact:true}).waitFor();
+  await running.waitFor({timeout:4000});
+  const background = await dispatch({kind:'snapshot'});
+  assert.deepEqual(background.managed_mcp.sessions,[]);
+  assert.ok(!JSON.stringify(background).includes('Wait for cancellation'));
+  if(process.env.EVIDENCE_DIR) await page.screenshot({path:join(process.env.EVIDENCE_DIR,'running-worktree.png')});
+  await page.setViewportSize({width:360,height:700});
+  await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
+  await page.getByLabel('Appearance').selectOption('dark');
+  await page.getByLabel('Language').selectOption('korean');
+  await page.getByRole('dialog',{name:'설정'}).waitFor();
+  await page.keyboard.press('Escape');
+  const compactRun = page.getByRole('button',{name:'work main',exact:true});
+  await compactRun.focus();
+  const count = compactRun.getByText('에이전트 1개 실행 중',{exact:true});
+  await count.waitFor();
+  assert.ok(await count.evaluate(node => node.scrollWidth <= node.clientWidth));
+  if(process.env.EVIDENCE_DIR) await compactRun.screenshot({path:join(process.env.EVIDENCE_DIR,'running-worktree-ko.png')});
+  await page.getByRole('button',{name:'설정',exact:true}).press('Enter');
+  await page.getByLabel('언어').selectOption('english');
+  await page.getByRole('dialog',{name:'Settings'}).waitFor();
+  await page.keyboard.press('Escape');
+  await original.press('Enter');
+  await page.getByRole('heading',{name:'work',exact:true}).waitFor();
   await panel.getByRole('button',{name:'Stop run'}).press('Enter');
   await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  assert.equal(await running.count(),0);
   const stopped = panel.getByRole('article',{name:'Latest run'});
   assert.ok(await stopped.getByText('Wait for cancellation',{exact:true}).isVisible());
   assert.equal(await stopped.getByText('Measured.',{exact:true}).count(),0);
