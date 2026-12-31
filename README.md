@@ -63,7 +63,9 @@ local Codex app-server.
 Provider skills are scoped to the server’s default working directory, not the
 selected AgentDesk worktree.
 Only skill names, scopes, reported enablement and owning plugin IDs are shown.
-Marketplace installation, updates, and MCP remain separate work.
+The workspace MCP configuration and selected-thread connection evidence are separate reads.
+Selecting a configured server does not initiate an MCP connection or grant tool access.
+Marketplace installation, updates, and MCP tool invocation remain separate work.
 
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.

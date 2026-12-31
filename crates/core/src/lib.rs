@@ -11,9 +11,9 @@ pub mod synthetic_trials;
 pub use codex_catalog::{
     CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage, CodexMcpEntry,
     CodexSkillEntry, CodexSkillScope, CodexSubagentEntry, CodexSubagentObservation,
-    CodexWorkspaceCapacity, McpAuthentication, McpConnection, McpInspection, McpReadRequest,
-    McpTransport, SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
-    WorkspaceCapacityReadRequest,
+    CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, McpAuthentication, McpConfiguredEntry,
+    McpConnection, McpInspection, McpReadRequest, McpTransport, SubagentActiveFlag,
+    SubagentReadRequest, SubagentStatus, WorkspaceConfigReadRequest,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -78,8 +78,10 @@ pub enum Request {
     ClearCodexMcp,
     ObserveCodexSubagents { input: SubagentReadRequest },
     ClearCodexSubagents,
-    ObserveCodexWorkspaceCapacity { input: WorkspaceCapacityReadRequest },
+    ObserveCodexWorkspaceCapacity { input: WorkspaceConfigReadRequest },
     ClearCodexWorkspaceCapacity,
+    ObserveCodexMcpConfig { input: WorkspaceConfigReadRequest },
+    ClearCodexMcpConfig,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -169,6 +171,7 @@ pub struct Snapshot {
     pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     pub codex_subagents: Option<CodexSubagentObservation>,
     pub codex_workspace_capacity: Option<CodexWorkspaceCapacity>,
+    pub codex_mcp_config: Option<CodexWorkspaceMcpConfig>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -238,6 +241,7 @@ pub struct Desk {
     codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     codex_subagents: Option<CodexSubagentObservation>,
     codex_workspace_capacity: Option<CodexWorkspaceCapacity>,
+    codex_mcp_config: Option<CodexWorkspaceMcpConfig>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -268,6 +272,7 @@ impl Desk {
             codex_mcp: None,
             codex_subagents: None,
             codex_workspace_capacity: None,
+            codex_mcp_config: None,
             path,
             system_language,
             state,
@@ -337,16 +342,18 @@ impl Desk {
             self.codex_subagents = None;
             return Ok(self.snapshot());
         }
-        if let Request::ObserveCodexWorkspaceCapacity { input } = &request {
-            if self.state.active.as_ref() != Some(&input.root)
+        if let Request::ObserveCodexWorkspaceCapacity { input }
+        | Request::ObserveCodexMcpConfig { input } = &request
+            && (self.state.active.as_ref() != Some(&input.root)
                 || !self
                     .state
                     .workspaces
                     .iter()
-                    .any(|item| item.root == input.root && !item.closed)
-            {
-                return Err(Error::UnknownWorkspace);
-            }
+                    .any(|item| item.root == input.root && !item.closed))
+        {
+            return Err(Error::UnknownWorkspace);
+        }
+        if let Request::ObserveCodexWorkspaceCapacity { input } = &request {
             self.codex_workspace_capacity = Some(CodexWorkspaceCapacity {
                 workspace_root: input.root.clone(),
                 port: input.port,
@@ -360,6 +367,18 @@ impl Desk {
         }
         if matches!(request, Request::ClearCodexWorkspaceCapacity) {
             self.codex_workspace_capacity = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexMcpConfig { input } = &request {
+            self.codex_mcp_config = Some(CodexWorkspaceMcpConfig {
+                workspace_root: input.root.clone(),
+                port: input.port,
+                evidence: codex_catalog::observe_mcp_config(input.port, input.consent, &input.root),
+            });
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexMcpConfig) {
+            self.codex_mcp_config = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -453,6 +472,8 @@ impl Desk {
             | Request::ClearCodexSubagents
             | Request::ObserveCodexWorkspaceCapacity { .. }
             | Request::ClearCodexWorkspaceCapacity
+            | Request::ObserveCodexMcpConfig { .. }
+            | Request::ClearCodexMcpConfig
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -644,6 +665,13 @@ impl Desk {
                 .codex_workspace_capacity
                 .as_ref()
                 .filter(|capacity| self.state.active.as_ref() == Some(&capacity.workspace_root))
+                .cloned(),
+            codex_mcp_config: self
+                .codex_mcp_config
+                .as_ref()
+                .filter(|configuration| {
+                    self.state.active.as_ref() == Some(&configuration.workspace_root)
+                })
                 .cloned(),
             workspaces: self
                 .state
@@ -954,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_capacity_is_scoped_to_the_active_workspace_and_not_persisted() {
+    fn workspace_configuration_is_scoped_to_the_active_workspace_and_not_persisted() {
         let home = tempfile::tempdir().unwrap();
         let state = home.path().join("state");
         let atlas = worktree(home.path(), "atlas");
@@ -969,7 +997,7 @@ mod tests {
             .unwrap();
         let observation = desk
             .dispatch(Request::ObserveCodexWorkspaceCapacity {
-                input: WorkspaceCapacityReadRequest {
+                input: WorkspaceConfigReadRequest {
                     root: root.clone(),
                     port: 1,
                     consent: false,
@@ -986,33 +1014,49 @@ mod tests {
                 ..
             }
         ));
-        assert!(
-            desk.dispatch(Request::Open {
-                path: orbit.to_string_lossy().into()
-            })
-            .unwrap()
-            .codex_workspace_capacity
-            .is_none()
-        );
-        assert_eq!(
-            desk.dispatch(Request::ObserveCodexWorkspaceCapacity {
-                input: WorkspaceCapacityReadRequest {
+        let mcp = desk
+            .dispatch(Request::ObserveCodexMcpConfig {
+                input: WorkspaceConfigReadRequest {
                     root: root.clone(),
                     port: 1,
-                    consent: true
+                    consent: false,
                 },
             })
-            .unwrap_err(),
-            Error::UnknownWorkspace
-        );
-        assert!(
-            Desk::load(&state, "en")
-                .unwrap()
-                .dispatch(Request::Snapshot)
-                .unwrap()
-                .codex_workspace_capacity
-                .is_none()
-        );
+            .unwrap()
+            .codex_mcp_config
+            .unwrap();
+        assert_eq!(mcp.workspace_root, root);
+        assert!(matches!(
+            mcp.evidence,
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::ConsentRequired,
+                ..
+            }
+        ));
+        let switched = desk
+            .dispatch(Request::Open {
+                path: orbit.to_string_lossy().into(),
+            })
+            .unwrap();
+        assert!(switched.codex_workspace_capacity.is_none());
+        assert!(switched.codex_mcp_config.is_none());
+        let rejected = || WorkspaceConfigReadRequest {
+            root: root.clone(),
+            port: 1,
+            consent: true,
+        };
+        for request in [
+            Request::ObserveCodexWorkspaceCapacity { input: rejected() },
+            Request::ObserveCodexMcpConfig { input: rejected() },
+        ] {
+            assert_eq!(desk.dispatch(request).unwrap_err(), Error::UnknownWorkspace);
+        }
+        let reopened = Desk::load(&state, "en")
+            .unwrap()
+            .dispatch(Request::Snapshot)
+            .unwrap();
+        assert!(reopened.codex_workspace_capacity.is_none());
+        assert!(reopened.codex_mcp_config.is_none());
     }
 
     #[test]

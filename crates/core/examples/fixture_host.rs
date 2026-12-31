@@ -50,9 +50,10 @@ fn catalog_fixture() -> io::Result<u16> {
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
                 } else if request["method"] == "config/read" {
                     let root = request["params"]["cwd"].as_str().unwrap();
+                    let exclude_origins = request["params"]["excludeOrigins"].as_bool().unwrap();
                     assert_eq!(
                         request["params"],
-                        json!({"cwd":root,"includeLayers":false,"excludeOrigins":false})
+                        json!({"cwd":root,"includeLayers":false,"excludeOrigins":exclude_origins})
                     );
                     let configured = PathBuf::from(root)
                         .file_name()
@@ -62,10 +63,26 @@ fn catalog_fixture() -> io::Result<u16> {
                     } else {
                         json!({})
                     };
-                    socket.send(Message::Text(json!({"id":2,"result":{
-                        "config":{"agents":{"max_concurrent_threads_per_session":2},"token":"fixture-private-marker"},
-                        "origins":origins
-                    }}).to_string().into())).unwrap();
+                    let mut config = json!({"agents":{"max_concurrent_threads_per_session":2},"token":"fixture-private-marker"});
+                    if exclude_origins && configured {
+                        let mut servers = serde_json::Map::new();
+                        servers.insert("fixture-connected".into(), json!({"url":"https://fixture.invalid/mcp?token=fixture-private-marker","enabled":true,"environment_id":"fixture-env","http_headers":{"Authorization":"fixture-private-marker"}}));
+                        servers.insert("fixture-failed".into(), json!({"command":"/fixture-private-marker","enabled":false,"env":{"TOKEN":"fixture-private-marker"}}));
+                        for index in 0..19 {
+                            servers.insert(format!("fixture-z{index:02}"), json!({"enabled":null}));
+                        }
+                        config["mcp_servers"] = Value::Object(servers);
+                    }
+                    socket
+                        .send(Message::Text(
+                            json!({"id":2,"result":{
+                                "config":config,
+                                "origins":if exclude_origins { json!({}) } else { origins }
+                            }})
+                            .to_string()
+                            .into(),
+                        ))
+                        .unwrap();
                 } else if request["method"] == "thread/list" {
                     let parent = request["params"]["parentThreadId"].as_str().unwrap();
                     assert_eq!(
