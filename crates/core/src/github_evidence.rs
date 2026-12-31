@@ -286,6 +286,149 @@ fn valid_segment(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullIdentityRequest {
+    pub root: String,
+    pub repository: String,
+    pub number: String,
+    pub consent: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PullIdentityObservation {
+    Ready {
+        repository: String,
+        number: String,
+        account: String,
+        open: bool,
+        head: GitId,
+        base: GitId,
+        head_tree: GitId,
+    },
+    Unavailable {
+        problem: PullIdentityProblem,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullIdentityProblem {
+    ConsentRequired,
+    InvalidTarget,
+    Unavailable,
+    ChangedDuringRead,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Account {
+    id: NonZeroU64,
+    login: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct PullRepository {
+    full_name: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct PullBase {
+    sha: GitId,
+    repo: PullRepository,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct ObservedPull {
+    number: NonZeroU64,
+    head: Revision,
+    base: PullBase,
+    state: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ObservedCommit {
+    sha: GitId,
+    tree: Revision,
+}
+
+pub(crate) fn observe_pull_identity(input: &PullIdentityRequest) -> PullIdentityObservation {
+    observe_pull_identity_with(input, github_get)
+}
+
+fn observe_pull_identity_with(
+    input: &PullIdentityRequest,
+    mut get: impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+) -> PullIdentityObservation {
+    use PullIdentityObservation::{Ready, Unavailable};
+    use PullIdentityProblem as Problem;
+    if !input.consent {
+        return Unavailable {
+            problem: Problem::ConsentRequired,
+        };
+    }
+    let Some((owner, repository)) = input.repository.split_once('/') else {
+        return Unavailable {
+            problem: Problem::InvalidTarget,
+        };
+    };
+    let Ok(number) = input.number.parse::<NonZeroU64>() else {
+        return Unavailable {
+            problem: Problem::InvalidTarget,
+        };
+    };
+    if !valid_segment(owner) || !valid_segment(repository) {
+        return Unavailable {
+            problem: Problem::InvalidTarget,
+        };
+    }
+    let prefix = format!("repos/{owner}/{repository}");
+    let endpoint = format!("{prefix}/pulls/{number}");
+    let result = (|| {
+        let account: Account = read(&mut get, "user")?;
+        let pull: ObservedPull = read(&mut get, &endpoint)?;
+        if pull.number != number
+            || !pull
+                .base
+                .repo
+                .full_name
+                .eq_ignore_ascii_case(&input.repository)
+            || !matches!(pull.state.as_str(), "open" | "closed")
+            || !valid_segment(&account.login)
+        {
+            return Err(EvidenceError::InvalidResponse);
+        }
+        let commit: ObservedCommit = read(
+            &mut get,
+            &format!("{prefix}/git/commits/{}", pull.head.sha.as_str()),
+        )?;
+        if commit.sha != pull.head.sha {
+            return Err(EvidenceError::InvalidResponse);
+        }
+        if read::<ObservedPull>(&mut get, &endpoint)? != pull
+            || read::<Account>(&mut get, "user")? != account
+        {
+            return Err(EvidenceError::ChangedDuringRead);
+        }
+        Ok(Ready {
+            repository: pull.base.repo.full_name,
+            number: pull.number.to_string(),
+            account: account.login,
+            open: pull.state == "open",
+            head: pull.head.sha,
+            base: pull.base.sha,
+            head_tree: commit.tree.sha,
+        })
+    })();
+    result.unwrap_or_else(|error| Unavailable {
+        problem: if error == EvidenceError::ChangedDuringRead {
+            Problem::ChangedDuringRead
+        } else {
+            Problem::Unavailable
+        },
+    })
+}
+
 fn inspect_with(
     repository: &Path,
     target: &EvidenceTarget,
@@ -445,6 +588,47 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::{fs, process::Command};
+
+    #[test]
+    fn pull_identity_requires_explicit_consent_and_rejects_changed_pull() {
+        let mut request = PullIdentityRequest {
+            root: "fixture".into(),
+            repository: "fictional/atlas".into(),
+            number: "7".into(),
+            consent: false,
+        };
+        assert_eq!(
+            observe_pull_identity_with(&request, |_| panic!("read without consent")),
+            PullIdentityObservation::Unavailable {
+                problem: PullIdentityProblem::ConsentRequired,
+            }
+        );
+        request.consent = true;
+        let head = "a".repeat(40);
+        let base = "b".repeat(40);
+        let tree = "c".repeat(40);
+        let mut reads = 0;
+        let observed = observe_pull_identity_with(&request, |endpoint| {
+            let value = match endpoint {
+                "user" => json!({"id":1,"login":"fixture-account"}),
+                "repos/fictional/atlas/pulls/7" => {
+                    reads += 1;
+                    json!({"number":7,"head":{"sha":if reads == 1 { &head } else { &base }},"base":{"sha":base,"repo":{"full_name":"fictional/atlas"}},"state":"open"})
+                }
+                endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
+                    json!({"sha":head,"tree":{"sha":tree}})
+                }
+                _ => panic!("unexpected endpoint {endpoint}"),
+            };
+            Ok(serde_json::to_vec(&value).unwrap())
+        });
+        assert_eq!(
+            observed,
+            PullIdentityObservation::Unavailable {
+                problem: PullIdentityProblem::ChangedDuringRead
+            }
+        );
+    }
 
     fn git(path: &Path, arguments: &[&str]) -> String {
         let output = Command::new("git")
