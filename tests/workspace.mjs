@@ -784,6 +784,15 @@ try {
   assert.equal(await compact.evaluate(() => window.scrollY), 0);
   const compactBox = await documentBounds(compactDraft);
   assert.ok(compactBox.y + compactBox.height <= compact.viewportSize().height);
+  const headerControls = compact.locator("header.bar button:enabled");
+  await headerControls.first().focus();
+  const focusBoxes = [];
+  for (let index = 0; index < await headerControls.count(); index++) {
+    focusBoxes.push(await compact.locator(":focus").boundingBox());
+    if (index + 1 < await headerControls.count()) await compact.keyboard.press("Tab");
+  }
+  assert.ok(focusBoxes.every((box, index) => index === 0 ||
+    box.y >= focusBoxes[index - 1].y - 2), "Toolbar keyboard navigation follows visual rows");
   await compact.getByRole("link", { name: "요청 편집" }).press("Enter");
   assert.ok(await compactDraft.evaluate(input => document.activeElement === input));
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
