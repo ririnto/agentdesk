@@ -48,6 +48,37 @@ fn catalog_fixture() -> io::Result<u16> {
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                } else if request["method"] == "mcpServerStatus/list" {
+                    let name = request["params"]["serverName"].as_str().unwrap();
+                    assert_eq!(
+                        request["params"]["threadId"],
+                        "11111111-2222-4333-8444-555555555555"
+                    );
+                    assert_eq!(request["params"]["detail"], "full");
+                    assert_eq!(request["params"]["limit"], 1);
+                    let data = match name {
+                        "fixture-missing" => vec![],
+                        "fixture-connected" | "fixture-failed" => {
+                            let connected = name == "fixture-connected";
+                            vec![json!({"name":name,"environmentId":"fixture-env",
+                                "authStatus":if connected {"oAuth"} else {"notLoggedIn"},
+                                "runtimeStatus":if connected {"connected"} else {"failed"},
+                                "httpOrigin":"https://fixture-private-marker.invalid",
+                                "httpUrl":"https://fixture-private-marker.invalid/?token=fixture-private-marker",
+                                "serverCapabilities":if connected {json!({"tools":{}})} else {Value::Null},
+                                "tools":if connected {json!({"fixture-tool":{"description":"fixture-private-marker"}})} else {json!({})},
+                                "toolsError":if connected {Value::Null} else {json!("fixture-private-marker")},
+                                "resources":[],"resourceTemplates":[]})]
+                        }
+                        _ => panic!("unexpected fixture server"),
+                    };
+                    socket
+                        .send(Message::Text(
+                            json!({"id":2,"result":{"data":data,"nextCursor":null}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .unwrap();
                 } else if expected == "catalog" {
                     assert_eq!(request["method"], "skills/list");
                     assert_eq!(request["params"], json!({"cwds":[],"forceReload":false}));

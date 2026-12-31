@@ -160,7 +160,7 @@ try {
   const provider = page.getByRole("region", { name: "Local Codex catalog" });
   const readCatalog = provider.getByRole("button", { name: "Read local catalog" });
   const portInput = provider.getByLabel("Local server port");
-  const consent = provider.getByRole("checkbox");
+  const consent = provider.getByRole("checkbox", { name: "I trust this endpoint and understand the server may use its existing account, settings, and network access." });
   await readCatalog.waitFor();
   assert.ok(await readCatalog.isDisabled());
   await portInput.fill(String(await host.providerPort));
@@ -207,6 +207,39 @@ try {
   await providerSkills.screenshot({path: join(evidence, "provider-skills-en.png")});
   await providerSkills.getByRole("button", {name:"Clear observed skills"}).press("Enter");
   await providerSkills.waitFor({state:"hidden"});
+  const mcp = provider.getByRole("region", { name: "MCP connection diagnostics" });
+  const inspectMcp = mcp.getByRole("button", { name: "Read selected MCP status" });
+  const mcpConsent = mcp.getByRole("checkbox");
+  const serverInput = mcp.getByLabel("Server name");
+  assert.ok(await inspectMcp.isDisabled());
+  await mcp.getByLabel("Existing thread ID").fill("11111111-2222-4333-8444-555555555555");
+  await serverInput.fill("fixture-connected");
+  await mcp.getByLabel("Environment ID (optional)").fill("fixture-env");
+  assert.ok(await inspectMcp.isDisabled());
+  await mcpConsent.check();
+  await inspectMcp.press("Enter");
+  await mcp.getByText("Connected", {exact:true}).waitFor();
+  await mcp.getByText("OAuth", {exact:true}).waitFor();
+  assert.ok(!(await mcp.textContent()).includes("fixture-private-marker"));
+  await mcp.screenshot({path:join(evidence,"mcp-diagnostics-en.png")});
+  await page.setViewportSize({width:768,height:900});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mcp.screenshot({path:join(evidence,"mcp-diagnostics-tablet-en.png")});
+  await page.setViewportSize({width:1280,height:800});
+  await serverInput.fill("fixture-failed");
+  assert.ok(await inspectMcp.isDisabled());
+  await mcpConsent.check();
+  await inspectMcp.press("Enter");
+  await mcp.getByText("Failed", {exact:true}).waitFor();
+  await mcp.getByText("Not logged in", {exact:true}).waitFor();
+  assert.ok(!(await mcp.textContent()).includes("fixture-private-marker"));
+  await serverInput.fill("fixture-missing");
+  await mcpConsent.check();
+  await inspectMcp.press("Enter");
+  await mcp.getByText("The provider reported no matching server in the selected scope.").waitFor();
+  await mcp.getByRole("button", {name:"Clear MCP evidence"}).press("Enter");
+  await mcp.getByText("The provider reported no matching server in the selected scope.").waitFor({state:"hidden"});
+
   await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
 
   await selectInventory(page, chooseInventory, inventoryFile);
@@ -1118,13 +1151,13 @@ try {
   await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
   const compactProvider = afterDuplicate.getByRole("region", { name: "로컬 Codex 목록" });
   await compactProvider.getByLabel("로컬 서버 포트").fill(String(await host.providerPort));
-  await compactProvider.getByRole("checkbox").check();
+  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
   await compactProvider.getByRole("button", { name: "로컬 목록 읽기" }).press("Enter");
   await compactProvider.getByText("공급자 보고 메타데이터 · 유효 권한 및 런타임 미확인").waitFor();
   await compactProvider.getByText("일부 로컬 마켓플레이스를 불러오지 못했습니다.").waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactProvider.screenshot({ path: join(evidence, "provider-catalog-ko.png") });
-  await compactProvider.getByRole("checkbox").check();
+  await compactProvider.getByRole("checkbox", { name: "이 엔드포인트를 신뢰하며 서버가 기존 계정, 설정 및 네트워크를 사용할 수 있음을 이해합니다." }).check();
   await compactProvider.getByRole("button", { name: "공급자 스킬 읽기" }).press("Enter");
   const compactSkills = compactProvider.getByRole("region", {name:"공급자 스킬 · 서버 기본 범위"});
   await compactSkills.getByText("일부 공급자 스킬을 불러오지 못했습니다.").waitFor();
@@ -1132,6 +1165,16 @@ try {
   await compactSkills.getByRole("listitem").filter({hasText:"review@local"}).getByText("저장소", {exact:true}).waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSkills.screenshot({path: join(evidence, "provider-skills-ko.png")});
+  const compactMcp = compactProvider.getByRole("region", {name:"MCP 연결 진단"});
+  await compactMcp.getByLabel("기존 대화 ID").fill("11111111-2222-4333-8444-555555555555");
+  await compactMcp.getByLabel("서버 이름").fill("fixture-connected");
+  await compactMcp.getByRole("checkbox").check();
+  await compactMcp.getByRole("button", {name:"선택한 MCP 상태 읽기"}).press("Enter");
+  await compactMcp.getByText("연결됨", {exact:true}).waitFor();
+  await compactMcp.getByText("OAuth", {exact:true}).waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactMcp.screenshot({path:join(evidence,"mcp-diagnostics-ko.png")});
+
   await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
   await afterDuplicate.getByRole("button", { name: "플러그인", exact: true }).press("Enter");
@@ -1192,7 +1235,7 @@ try {
   const profileAfterPlugins = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!profileAfterPlugins.includes("fixture-market") && !profileAfterPlugins.includes("fixture-secret"));
   for (const launcher of launcherFiles) await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
-  console.log("Pass: explicit offline plugin inventory, scoped project skills, contextual topology inspection, last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
+  console.log("Pass: explicitly scoped MCP diagnostics, offline plugin inventory, scoped project skills, contextual topology inspection, last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();
   await browser.close();

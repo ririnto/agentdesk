@@ -72,6 +72,164 @@ pub enum CodexCatalogEvidence<T = CodexCatalogEntry> {
     },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpReadRequest {
+    pub port: u16,
+    pub consent: bool,
+    pub thread_id: String,
+    pub server_name: String,
+    pub environment_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodexMcpEntry {
+    pub thread_id: String,
+    pub server_name: String,
+    pub environment_id: Option<String>,
+    pub result: McpInspection,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase", serialize = "snake_case"))]
+pub enum McpConnection {
+    NotStarted,
+    Starting,
+    Connected,
+    AuthenticationRequired,
+    Failed,
+    Cancelled,
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase", serialize = "snake_case"))]
+pub enum McpAuthentication {
+    Unknown,
+    Unsupported,
+    NotLoggedIn,
+    BearerToken,
+    #[serde(rename(deserialize = "oAuth"))]
+    OAuth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransport {
+    Http,
+    Stdio,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum McpInspection {
+    Missing,
+    Observed {
+        connection: Option<McpConnection>,
+        authentication: McpAuthentication,
+        transport: McpTransport,
+        capabilities_reported: bool,
+        tools: Option<usize>,
+        resources: usize,
+        resource_templates: usize,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpResponse {
+    data: Vec<McpServer>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpServer {
+    name: String,
+    environment_id: Option<String>,
+    runtime_status: Option<McpConnection>,
+    auth_status: McpAuthentication,
+    #[serde(default, deserialize_with = "present_value")]
+    http_origin: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    tools_error: Option<Value>,
+    server_capabilities: Option<serde_json::Map<String, Value>>,
+    tools: serde_json::Map<String, Value>,
+    resources: Vec<Value>,
+    resource_templates: Vec<Value>,
+}
+
+fn valid_thread_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn decode_mcp(
+    value: Value,
+    thread_id: &str,
+    server_name: &str,
+    environment_id: Option<&str>,
+) -> CatalogEntries<CodexMcpEntry> {
+    let response: McpResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if response.data.len() > 1 || response.next_cursor.is_some() {
+        return Err(CodexCatalogProblem::Duplicate);
+    }
+    let (actual_environment, result) = match response.data.into_iter().next() {
+        None => (environment_id.map(str::to_owned), McpInspection::Missing),
+        Some(server) => {
+            if server.name != server_name
+                || server
+                    .environment_id
+                    .as_deref()
+                    .is_some_and(|id| !safe_identifier(id))
+                || environment_id.is_some_and(|id| server.environment_id.as_deref() != Some(id))
+            {
+                return Err(CodexCatalogProblem::InvalidProtocol);
+            }
+            let transport = match server.http_origin {
+                Some(Value::String(origin)) if !origin.is_empty() => McpTransport::Http,
+                Some(Value::Null) => McpTransport::Stdio,
+                None => McpTransport::Unknown,
+                _ => return Err(CodexCatalogProblem::InvalidProtocol),
+            };
+            let tools = match server.tools_error {
+                Some(Value::Null) => Some(server.tools.len()),
+                Some(Value::String(_)) | None => None,
+                _ => return Err(CodexCatalogProblem::InvalidProtocol),
+            };
+            (
+                server.environment_id,
+                McpInspection::Observed {
+                    connection: server.runtime_status,
+                    authentication: server.auth_status,
+                    transport,
+                    capabilities_reported: server.server_capabilities.is_some(),
+                    tools,
+                    resources: server.resources.len(),
+                    resource_templates: server.resource_templates.len(),
+                },
+            )
+        }
+    };
+    Ok((
+        vec![CodexMcpEntry {
+            thread_id: thread_id.to_owned(),
+            server_name: server_name.to_owned(),
+            environment_id: actual_environment,
+            result,
+        }],
+        false,
+    ))
+}
+
 struct DeadlineStream {
     stream: TcpStream,
     deadline: Instant,
@@ -468,6 +626,34 @@ pub(crate) fn observe_skills(port: u16, consent: bool) -> CodexCatalogEvidence<C
     })
 }
 
+pub(crate) fn observe_mcp(
+    port: u16,
+    consent: bool,
+    thread_id: &str,
+    server_name: &str,
+    environment_id: Option<&str>,
+) -> CodexCatalogEvidence<CodexMcpEntry> {
+    observe_read(port, consent, |port, budget| {
+        if !valid_thread_id(thread_id)
+            || !safe_identifier(server_name)
+            || environment_id.is_some_and(|id| !safe_identifier(id))
+        {
+            return Err((
+                CodexCatalogStage::Catalog,
+                CodexCatalogProblem::InvalidProtocol,
+            ));
+        }
+        let mut params =
+            json!({"threadId":thread_id,"serverName":server_name,"detail":"full","limit":1});
+        if let Some(id) = environment_id {
+            params["environmentId"] = json!(id);
+        }
+        read_provider(port, budget, "mcpServerStatus/list", params, |value| {
+            decode_mcp(value, thread_id, server_name, environment_id)
+        })
+    })
+}
+
 fn observe_read<T>(
     port: u16,
     consent: bool,
@@ -574,6 +760,109 @@ mod tests {
             "source":{"type":"git","url":"https://private-marker.invalid","path":"private-marker"},
             "installPolicy":"AVAILABLE","authPolicy":"ON_USE"
         })
+    }
+
+    #[test]
+    fn observes_only_the_selected_mcp_server_and_redacts_provider_payloads() {
+        let thread_id = "11111111-2222-4333-8444-555555555555";
+        let (port, worker) = server(move |mut socket| {
+            initialize_for(
+                &mut socket,
+                "mcpServerStatus/list",
+                json!({
+                    "threadId":thread_id,"serverName":"fixture","detail":"full","limit":1
+                }),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"nextCursor":null,"data":[{
+                    "name":"fixture", "runtimeStatus":"connected", "authStatus":"oAuth",
+                    "httpOrigin":"https://fixture.invalid", "httpUrl":"https://user:private-marker@fixture.invalid/?token=private-marker",
+                    "environmentId":null, "serverCapabilities":{"tools":{},"extensions":{"private-marker":true}},
+                    "tools":{"fixture-tool":{"description":"private-marker"}}, "toolsError":null,
+                    "resources":[{"uri":"file:///private-marker"}],"resourceTemplates":[],
+                    "serverInfo":{"description":"private-marker"},"pluginId":"private-marker"
+                }]}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_mcp(port, true, thread_id, "fixture", None);
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = evidence
+        else {
+            panic!("{evidence:?}")
+        };
+        assert!(!partial);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].thread_id, thread_id);
+        assert_eq!(
+            entries[0].result,
+            McpInspection::Observed {
+                connection: Some(McpConnection::Connected),
+                authentication: McpAuthentication::OAuth,
+                transport: McpTransport::Http,
+                capabilities_reported: true,
+                tools: Some(1),
+                resources: 1,
+                resource_templates: 0
+            }
+        );
+        let rendered = serde_json::to_string(&entries).unwrap();
+        assert!(!rendered.contains("private-marker"));
+        assert!(!rendered.contains("fixture.invalid"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn mcp_missing_and_wrong_scope_are_distinct_from_reported_empty_inventory() {
+        let thread = "11111111-2222-4333-8444-555555555555";
+        let requested = |data| {
+            decode_mcp(
+                json!({"data":data,"nextCursor":null}),
+                thread,
+                "fixture",
+                Some("local"),
+            )
+        };
+        let (missing, _) = requested(json!([])).unwrap();
+        assert_eq!(missing[0].result, McpInspection::Missing);
+        let row = |environment| {
+            json!({"name":"fixture","environmentId":environment,
+            "authStatus":"unknown","runtimeStatus":"failed","httpOrigin":null,
+            "tools":{},"toolsError":"private-marker","resources":[],"resourceTemplates":[]})
+        };
+        let (failed, _) = requested(json!([row("local")])).unwrap();
+        assert_eq!(
+            failed[0].result,
+            McpInspection::Observed {
+                connection: Some(McpConnection::Failed),
+                authentication: McpAuthentication::Unknown,
+                transport: McpTransport::Stdio,
+                capabilities_reported: false,
+                tools: None,
+                resources: 0,
+                resource_templates: 0
+            }
+        );
+        assert_eq!(
+            requested(json!([row("other")])).unwrap_err(),
+            CodexCatalogProblem::InvalidProtocol
+        );
+        assert!(matches!(
+            observe_mcp(1, false, thread, "fixture", None),
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::ConsentRequired,
+                ..
+            }
+        ));
+        assert!(matches!(
+            observe_mcp(1, true, "", "fixture", None),
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::InvalidProtocol,
+                ..
+            }
+        ));
     }
 
     #[test]

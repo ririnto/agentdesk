@@ -257,3 +257,9 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .provider-consent input { flex: none; min-height: auto; margin-inline: 0; }
 .provider-skills { display: grid; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
 .provider-skills h3 { margin: 0; }
+
+.mcp-scope-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 12px; min-width: 0; }
+.mcp-scope-fields > div { display: grid; gap: 4px; min-width: 0; }
+.mcp-thread-field { grid-column: 1 / -1; }
+.mcp-diagnostics-result { display: grid; gap: 8px; min-width: 0; }
+.mcp-diagnostics-result:empty { display: none; }
