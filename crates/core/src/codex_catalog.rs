@@ -63,6 +63,15 @@ pub struct PluginCatalogObservation {
     pub evidence: CodexCatalogEvidence,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all(deserialize = "SCREAMING_SNAKE_CASE", serialize = "snake_case"))]
+pub enum PluginInstallPolicySource {
+    WorkspaceSetting,
+    ImplicitCanonicalApp,
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CodexCatalogEntry {
     pub id: String,
@@ -73,9 +82,11 @@ pub struct CodexCatalogEntry {
     pub advertised_version: Option<String>,
     pub local_version: Option<String>,
     pub installed: bool,
+    pub installed_at: Option<i64>,
     pub enabled: bool,
     pub source: SourceKind,
     pub install_policy: InstallPolicy,
+    pub install_policy_source: Option<PluginInstallPolicySource>,
     pub auth_policy: AuthPolicy,
 }
 
@@ -582,9 +593,11 @@ struct ProviderPlugin {
     local_version: Option<String>,
     availability: Option<PluginAvailability>,
     installed: bool,
+    installed_at: Option<i64>,
     enabled: bool,
     source: ProviderSource,
     install_policy: InstallPolicy,
+    install_policy_source: Option<PluginInstallPolicySource>,
     auth_policy: AuthPolicy,
 }
 
@@ -660,9 +673,13 @@ fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexC
                 advertised_version: plugin.version,
                 local_version: plugin.local_version,
                 installed: plugin.installed,
+                installed_at: plugin.installed_at.filter(|timestamp| {
+                    (-8_640_000_000_000..=8_640_000_000_000).contains(timestamp)
+                }),
                 enabled: plugin.enabled,
                 source: plugin.source.kind()?,
                 install_policy: plugin.install_policy,
+                install_policy_source: plugin.install_policy_source,
                 auth_policy: plugin.auth_policy,
             });
         }
@@ -1211,9 +1228,9 @@ mod tests {
     fn entry() -> Value {
         json!({
             "id":"example@local","name":"example","version":"2.0.0","localVersion":"1.0.0",
-            "installed":true,"enabled":false,
+            "installed":true,"installedAt":1767225600,"enabled":false,
             "source":{"type":"git","url":"https://private-marker.invalid","path":"private-marker"},
-            "installPolicy":"AVAILABLE","authPolicy":"ON_USE"
+            "installPolicy":"AVAILABLE","installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"
         })
     }
 
@@ -1697,6 +1714,8 @@ mod tests {
             Some(PluginAvailability::DisabledByAdmin)
         );
         assert_eq!(entry.local_version, None);
+        assert_eq!(entry.installed_at, None);
+        assert_eq!(entry.install_policy_source, None);
         assert!(
             !serde_json::to_string(entry)
                 .unwrap()
@@ -1734,6 +1753,11 @@ mod tests {
         assert_eq!(entry.advertised_version.as_deref(), Some("2.0.0"));
         assert_eq!(entry.local_version.as_deref(), Some("1.0.0"));
         assert!(entry.installed && !entry.enabled);
+        assert_eq!(entry.installed_at, Some(1_767_225_600));
+        assert_eq!(
+            entry.install_policy_source,
+            Some(PluginInstallPolicySource::WorkspaceSetting)
+        );
         assert_eq!(entry.source, SourceKind::GitSubdir);
         assert!(
             !serde_json::to_string(&observed)
