@@ -44,9 +44,9 @@ export type SkillInventory = {
 };
 
 export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
-export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
+export type PluginImportProblem = "invalid_package" | "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
 export type PluginImportFormat = "codex" | "claude";
-export type PluginImportInput = { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
+export type PluginImportInput = { state: "directory"; root: string } | { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
 export type PluginEntry = {
   id: string;
   name: string;
@@ -59,7 +59,15 @@ export type PluginEntry = {
   auth_policy: "ON_INSTALL" | "ON_USE";
 };
 export type ClaudeManifest = { name: string; version: string | null; skills: number; commands: number; agents: number; hooks: number; mcp_servers: number };
+type PackageFeature = "skills" | "mcp" | "apps" | "hooks" | "onboarding" | "interface";
+type CodexOverlay = { source: "inline" | "legacy"; features: PackageFeature[] } | { source: "unavailable" };
+type PackageCounts = Record<"skills" | "mcp" | "hooks", { declared: number; skipped: number } | null>;
+export type PluginPackage = { name: string; version: string | null } & (
+  | { state: "codex"; features: PackageFeature[] }
+  | ({ state: "portable"; schema: "1.0.0" | "1.1.0"; ignored_fields: number; overlay: CodexOverlay | null } & PackageCounts)
+);
 export type PluginInventory =
+  | PluginPackage
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
   | { state: "marketplace"; name: string; entries: { source: "local" | "github" | "url" | "git_subdir" | "npm" | "archive" | "command"; manifest: ClaudeManifest }[] }
   | { state: "declared"; manifest: ClaudeManifest }

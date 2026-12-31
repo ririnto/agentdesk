@@ -1,4 +1,5 @@
 mod marketplace;
+mod package;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -48,6 +49,7 @@ pub struct PluginEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportProblem {
+    InvalidPackage,
     Invalid,
     TooLarge,
     ReadFailed,
@@ -58,6 +60,7 @@ pub enum ImportProblem {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginImportInput {
+    Directory { root: String },
     Ready { document: String },
     ClaudeManifest { document: String },
     TooLarge,
@@ -67,6 +70,8 @@ pub enum PluginImportInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginInventory {
+    Portable(package::Package),
+    Codex(package::Codex),
     Ready {
         imported_at: Option<u64>,
         entries: Vec<PluginEntry>,
@@ -489,6 +494,11 @@ impl ClaudeManifestInput {
 
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
+        PluginImportInput::Directory { root } => {
+            package::inspect(root).unwrap_or(PluginInventory::Invalid {
+                problem: ImportProblem::InvalidPackage,
+            })
+        }
         PluginImportInput::Ready { document } => import(document),
         PluginImportInput::ClaudeManifest { document } => {
             inspect_claude(document).unwrap_or_else(|problem| PluginInventory::Invalid { problem })
