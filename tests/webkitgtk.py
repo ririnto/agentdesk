@@ -4,7 +4,7 @@ import os
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
 from selenium.webdriver import Remote
 from selenium.webdriver.common.by import By
@@ -41,7 +41,7 @@ def launch(home):
         service.stop()
 
 
-def verify(root):
+def verify(root, profile):
     repository = root / 'coast'
     subprocess.run(['git', 'init', '-q', '-b', 'main', repository], check=True)
     subprocess.run(['git', '-C', repository, '-c', 'user.name=Fixture', '-c',
@@ -49,7 +49,7 @@ def verify(root):
     subprocess.run(['git', '-C', repository, 'worktree', 'add', '-qb', 'review', root / 'study'], check=True)
     draft = (By.ID, 'request-draft')
     message = 'Inspect the linked branch'
-    with launch(root) as wait:
+    with launch(profile) as wait:
         folder = wait.until(expected.element_to_be_clickable((By.ID, 'worktree-path')))
         folder.send_keys(str(repository))
         assert folder.get_property('value') == str(repository)
@@ -63,7 +63,7 @@ def verify(root):
         wait.until(expected.element_to_be_clickable(save)).click()
         wait.until(expected.visibility_of_element_located((By.XPATH, "//*[@role='status' and .='Draft saved locally']")))
 
-    with launch(root) as wait:
+    with launch(profile) as wait:
         restored = wait.until(expected.visibility_of_element_located(draft))
         assert restored.get_property('value') == message
         coast = (By.CSS_SELECTOR, "nav button[aria-label='coast main']")
@@ -75,4 +75,11 @@ def verify(root):
 
 if __name__ == '__main__':
     with TemporaryDirectory(prefix='agentdesk-webkit-') as folder:
-        verify(Path(folder))
+        root = Path(folder)
+        # WebKit helpers can flush profile data after WebDriver closes. On hosted
+        # runners let job teardown remove that profile, not the checkout fixture.
+        if os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted':
+            home = Path(mkdtemp(prefix='agentdesk-home-', dir=os.environ['RUNNER_TEMP']))
+        else:
+            home = root
+        verify(root, home)
