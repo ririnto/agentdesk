@@ -77,8 +77,8 @@ function startHost(locale) {
   };
 }
 
-async function newPage(host, viewport, withoutWebGL = false) {
-  const page = await browser.newPage({ viewport });
+async function newPage(host, viewport, withoutWebGL = false, deviceScaleFactor = 1) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor });
   await page.exposeFunction("agentDeskFixture", host.send);
   if (withoutWebGL) {
     await page.addInitScript(() => {
@@ -601,8 +601,18 @@ try {
     .screenshot({ path: join(evidence, "topology-compact-ko.png") });
   await compactScope.press("Enter");
 
-  const topology = await newPage(host, { width: 1280, height: 800 });
-  await topology.locator("canvas").waitFor();
+  const topology = await newPage(host, { width: 1280, height: 800 }, false, 3);
+  const gpu = topology.locator("canvas");
+  await gpu.waitFor();
+  const buffer = await gpu.evaluate(canvas => ({
+    width: canvas.width,
+    height: canvas.height,
+    cssWidth: canvas.parentElement.clientWidth,
+    cssHeight: canvas.parentElement.clientHeight
+  }));
+  assert.ok(buffer.width > 0 && buffer.height > 0);
+  assert.ok(buffer.width <= buffer.cssWidth * 2 && buffer.height <= buffer.cssHeight * 2);
+  assert.ok(buffer.width * buffer.height <= 4_194_304);
   const wideGraph = topology.getByRole("group", { name: "관계도 워크트리" });
   assert.equal(await wideGraph.getByRole("button").count(), 3);
   await topology.getByText("연결선은 같은 Git 저장소의 워크트리를 잇습니다.").waitFor();

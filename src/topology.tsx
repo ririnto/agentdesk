@@ -1,3 +1,4 @@
+import { visualizationDrawingBuffer } from "@schema-stage/web";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 
@@ -53,7 +54,6 @@ export default function Topology({ nodes, connections, active, choose, unavailab
 
     const canvas = renderer.domElement;
     host.append(canvas);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     const scene = new T.Scene();
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
     camera.position.z = 2;
@@ -70,6 +70,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       const height = host.clientHeight;
       if (!width || !height) return;
       material.color.set(getComputedStyle(host).getPropertyValue("--accent").trim());
+      renderer.setPixelRatio(visualizationDrawingBuffer(width, height, window.devicePixelRatio).pixelRatio);
       renderer.setSize(width, height, false);
       renderer.render(scene, camera);
     };
