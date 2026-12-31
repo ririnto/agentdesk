@@ -2,7 +2,7 @@
 
 AgentDesk is an experimental desktop workspace for coding agents and Git
 worktrees.
-Agent execution and remote automation are future milestones.
+Run Codex or Claude Code with approved MCP tools. Remote automation is not yet available.
 
 ## Work with repositories
 
@@ -32,7 +32,7 @@ Local history keeps the latest 40 events without storing draft text.
 Git patch previews are bounded to 32 KiB of raw output and stay in memory.
 
 **Check agent launchers** in Settings inspects the desktop process PATH for
-Codex, [OpenCode], and [Freehand].
+Codex, Claude Code, [OpenCode], and [Freehand].
 A found path is file metadata evidence, not proof of execution readiness.
 The check does not establish authentication, version, or model compatibility.
 AgentDesk does not start an agent during this check.
@@ -111,7 +111,7 @@ Marketplace installation and updates remain separate work.
 
 ### Sharing MCP servers
 
-Open a worktree and go to **Provider catalog → AgentDesk MCP connections**.
+Open a worktree and go to **Sessions**.
 Start a tool session, define a trusted server and choose who can discover it.
 Sharing a definition does not start the server. Each session must connect and
 approve its own tools before calling them. The panel reports whether a call
@@ -122,6 +122,19 @@ can safely share its state. To share a child between linked worktrees, use a
 project definition with a common working directory. Closing a worktree ends
 its sessions. Quitting clears definitions and grants. See [MCP sharing](docs/mcp-sharing.md)
 for inheritance, connection lifetimes and authentication boundaries.
+
+### Running a native agent
+
+Start AgentDesk with `CODEX_API_KEY` for Codex or `ANTHROPIC_API_KEY` for Claude Code.
+In **Sessions**, check the launcher, connect a trusted server and allow tools.
+Type a request or copy the current workspace draft with **Use workspace draft**.
+Review the executable, server and tool list before approving **Run agent**.
+This sends worktree context and tool output to the provider and can incur charges.
+
+Each request starts a new CLI process with a temporary profile.
+Switch sessions to monitor another run. **Stop run** leaves the session connected.
+**End session** stops the run and releases its leases. Neither action undoes prior tool effects.
+See [native transport and verification](docs/mcp-sharing.md#native-runs).
 
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.

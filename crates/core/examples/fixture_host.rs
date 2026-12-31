@@ -299,6 +299,9 @@ fn github_fixture(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if agentdesk_core::mcp::relay_if_requested()? {
+        return Ok(());
+    }
     let mut args = std::env::args_os().skip(1);
     let first = args.next().ok_or("fixture state directory required")?;
     if first == "api" {

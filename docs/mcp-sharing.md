@@ -20,10 +20,22 @@ The definition revision binds the executable, arguments and child environment. A
 
 The [MCP client](https://modelcontextprotocol.io/docs/2026-07-28/develop/build-client) tries discovery first and uses the SDK's compatibility handshake for older servers. One SDK peer allocates upstream request IDs and progress tokens. A caller receives only its result and numeric progress. Dropping a call or revoking a grant cancels the corresponding request, not other sessions. Cancellation cannot undo completed work.
 
-AgentDesk does not advertise sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Tool-list changes invalidate the connection so callers must review discovery and permissions again. A crash never restarts or replays a request. Release stale leases before reconnecting. Neither provider's native clients join these connections.
+AgentDesk does not advertise sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Tool-list changes invalidate the connection so callers must review discovery and permissions again. A crash never restarts or replays a request. Release stale leases before reconnecting. Independently launched clients do not join these connections.
 
 ## Attaching an agent
 
 The host can serve `Broker::agent` on a private MCP stream for a single lease. It must authenticate the caller before handing over the stream. There is no public listener or method for a client to choose a session. The client can list and call only tools granted when it attached. Revocation takes effect on existing streams, even for pending requests. A later grant requires a fresh attachment.
 
 Tool inputs and results cross this boundary. Connection settings, upstream request IDs and protocol metadata do not. The host owns the lease and must release it on session exit. Keeping an agent stream open cannot keep the child alive after the final lease closes.
+
+## Native runs
+
+AgentDesk launches the executable found by **Check agent launchers** in the selected worktree. Trust both before proceeding. Windows requires a native executable rather than a command script. The CLI receives only its provider API key, temporary profile paths, basic process environment and a one-use channel capability. The request travels on stdin. No user login, MCP token or provider settings file is copied.
+
+The CLI launches a copy of AgentDesk as a STDIO relay. The relay presents the capability on loopback before the host starts MCP. The listener closes on attachment. The capability is private to this launch, not a sandbox against other code running as the same OS user. Codex uses a read-only shell. Claude runs without built-in tools. Granted tools run with the upstream server’s authority, including writes.
+
+A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events. Only the final text answer (up to 64 KiB) appears in the session. The desktop keeps the last outcome in memory. Do not put credentials in prompts or tool results.
+
+### Consumer check
+
+On macOS or Linux with Codex and Claude Code on PATH, build the `fixture_host` example and start `pnpm dev`. Run `node tests/native-agents.mjs` with Playwright Chromium installed. The test uses temporary profiles, synthetic API keys and local streaming model endpoints. It checks both clients’ tool results against the upstream process, stops a pending call and verifies shutdown after the second release. It does not measure live model behavior.

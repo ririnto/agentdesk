@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chromium } from 'playwright';
+import { watch } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createInterface } from 'node:readline';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const root = await mkdtemp(join(tmpdir(), 'agentdesk-native-'));
+const trace = join(root,'upstream.jsonl');
+const events = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+const results = new Set();
+const api = createServer(async (req,res) => {
+  const codex = req.url === '/v1/responses';
+  if (!codex && !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
+  let raw='';
+  for await (const chunk of req) raw+=chunk;
+  const body=JSON.parse(raw);
+  const provider=codex?'codex':'claude';
+  const tool = codex ? 'mcp__agentdesk' : 'mcp__agentdesk__measure';
+  const history=codex?body.input:body.messages;
+  const result=codex ? history.find(item => item.type==='function_call_output')?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
+  const done=Boolean(result);
+  if (done) {
+    const [start]=await events();
+    if (result.some(block=>block.text===String(start.pid))) results.add(provider);
+  }
+  const hold=history.some(item=>item.role==='user' && JSON.stringify(item.content).includes('Wait for cancellation'));
+  const args=JSON.stringify({action:hold?'hold':'pid'});
+  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
+  const send=(type,payload={})=>res.write(`event: ${type}\ndata: ${JSON.stringify({type,...payload})}\n\n`);
+  if(codex){
+    send('response.created',{response:{id:'resp_'+done}});
+    const item=done?{type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:'Measured.'}]}:{type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
+    send('response.output_item.added',{item,output_index:0});
+    send('response.output_item.done',{item,output_index:0});
+    send('response.completed',{response:{id:'resp_'+done,output:[item],status:'completed'}});
+  }else{
+    send('message_start',{message:{type:'message',id:'msg_'+done,role:'assistant',model:body.model,content:[],usage:{input_tokens:10,output_tokens:0}}});
+    send('content_block_start',{index:0,content_block:done?{type:'text',text:''}:{type:'tool_use',id:'tool_1',name:tool,input:{}}});
+    send('content_block_delta',{index:0,delta:done?{type:'text_delta',text:'Measured.'}:{type:'input_json_delta',partial_json:args}});
+    send('content_block_stop',{index:0});
+    send('message_delta',{delta:{stop_reason:done?'end_turn':'tool_use'},usage:{output_tokens:10}});
+    send('message_stop');
+  }
+  res.end();
+});
+api.listen(0,'127.0.0.1');await once(api,'listening');
+const url=`http://127.0.0.1:${api.address().port}`;
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY});
+let host;
+try {
+  for(const name of ['codex','claude']){
+    const program = execFileSync('which',[name],{encoding:'utf8'}).trim();
+    assert.match(program,/^\/[a-zA-Z0-9_.+@ /-]+$/);
+    const wrapper=name==='claude'?`export ANTHROPIC_BASE_URL=${url}\nexec "${program}" "$@"`:
+      `shift\nexec "${program}" exec -m gpt-5.4 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="${url}/v1",wire_api="responses"}' "$@"`;
+    await writeFile(join(root,name),`#!/bin/sh\n${wrapper}\n`,{mode:0o700});
+  }
+  const work=join(root,'work');execFileSync('git',['init','-q',work]);
+  host=spawn('target/debug/examples/fixture_host',[join(root,'state'),'en'],{stdio:['pipe','pipe','inherit'],env:{PATH:`${root}:${process.env.PATH}`,HOME:root,CODEX_API_KEY:'synthetic',ANTHROPIC_API_KEY:'synthetic'}});
+  const output=createInterface({input:host.stdout})[Symbol.asyncIterator]();
+  await output.next();
+  async function dispatch(request){
+    host.stdin.write(JSON.stringify(request)+'\n');
+    const {value}=await output.next();
+    const snapshot=JSON.parse(value).Ok;
+    assert.ok(snapshot);
+    return snapshot;
+  }
+  const active=(await dispatch({kind:'open',path:work})).active;
+  await dispatch({kind:'check_launchers'});
+  const manage=async action=>{
+    const {managed_mcp:view}=await dispatch({kind:'manage_mcp',input:{root:active,action}});
+    assert.equal(view.problem,null);
+    return view.sessions;
+  };
+  const providers=['codex','claude'];
+  for(const provider of providers){
+    const {id:session}=(await manage({kind:'start',agent:provider})).at(-1);
+    const run=async operation=>(await manage({kind:'manage',session,operation})).find(item=>item.id===session);
+    if(provider==='codex') await run({kind:'define',scope:'workspace',name:'reports',definition:{transport:'stdio',program:process.execPath,args:[await realpath('tests/fixtures/mcp-server.mjs'),trace],process:{mode:'shared',directory:null}}});
+    const {revision}=(await dispatch({kind:'snapshot'})).managed_mcp.sessions.at(-1).servers[0];
+    const {id}=(await run({kind:'connect',name:'reports',revision,consent:true})).servers[0].connection;
+    await run({kind:'grant',id,tools:['measure']});
+  }
+  const page=await browser.newPage({viewport:{width:1536,height:1024},colorScheme:'dark'});
+  await page.exposeFunction('agentDeskFixture',dispatch);
+  await page.goto(process.env.AGENTDESK_FIXTURE_URL || 'http://127.0.0.1:1420/');
+  await page.getByRole('button',{name:'Sessions',exact:true}).press('Enter');
+  const panel=page.getByRole('region',{name:'AgentDesk MCP connections'});
+  const select=provider=>panel.getByRole('navigation').getByRole('button',{name:new RegExp('^'+provider+'\\b','i')}).press('Enter');
+  async function launch(provider,prompt){
+    await select(provider);
+    await panel.getByRole('combobox',{name:'Provider',exact:true}).selectOption(provider);
+    await panel.getByLabel('Agent request',{exact:true}).fill(prompt);
+    await panel.getByLabel(/I trust this worktree/).press('Space');
+    await panel.getByRole('button',{name:'Run agent'}).press('Enter');
+    await panel.getByRole('button',{name:'Stop run'}).waitFor();
+  }
+  for (const provider of providers) await launch(provider,'Measure this project.');
+  for (const provider of providers) {
+    await select(provider);
+    await panel.getByText('Measured.',{exact:true}).waitFor();
+  }
+  assert.deepEqual(results,new Set(['codex','claude']));
+  if(process.env.EVIDENCE_DIR) await page.screenshot({path:join(process.env.EVIDENCE_DIR,'native-complete.png')});
+  const changes=watch(trace,{signal:AbortSignal.timeout(20000)});
+  const thirdCall=(async()=>{
+    for await(const event of changes){
+      if(event.eventType==='change' && (await events()).filter(e=>e.event==='tools/call').length===3) return;
+    }
+  })();
+  await launch('claude','Wait for cancellation');
+  await thirdCall;
+  await panel.getByRole('button',{name:'Stop run'}).press('Enter');
+  await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  const end=()=>panel.getByRole('button',{name:'End session'}).press('Enter');
+  await end();
+  await panel.getByText('Sessions on this process: 1').waitFor();
+  assert.equal((await events()).some(e=>e.event==='eof'),false);
+  await end();
+  await panel.getByRole('button',{name:'End session'}).waitFor({state:'detached'});
+  const records=await events();
+  assert.equal(records.filter(e=>e.event==='start').length,1);
+  const calls=records.filter(e=>e.event==='tools/call');
+  assert.equal(new Set(calls.map(e=>e.id)).size,3);
+  assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,1);
+  assert.equal(records.at(-1).event,'eof');
+  console.log('Passed native Codex and Claude runs, shared PID, distinct requests, stop and final release.');
+} finally {
+  await browser.close();
+  host?.stdin.end();api.close();
+  if(host && host.exitCode===null)await once(host,'exit');
+  await rm(root,{recursive:true,force:true});
+}

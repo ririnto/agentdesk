@@ -1,4 +1,4 @@
-use super::{Broker, Definition, Invocation, Listing, Problem, Scope, Session};
+use super::{Broker, Definition, Invocation, Listing, Problem, Scope, Session, native};
 use crate::{Workspace, plugins::safe_identifier};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -70,6 +70,15 @@ pub enum Operation {
     Cancel {
         call: String,
     },
+    Launch {
+        id: String,
+        provider: native::Provider,
+        prompt: String,
+        consent: bool,
+    },
+    Stop {
+        run: String,
+    },
     End,
 }
 
@@ -137,6 +146,7 @@ pub struct SessionView {
     pub agent: String,
     pub servers: Vec<Listing>,
     pub call: Option<ToolCall>,
+    pub run: Option<native::RunView>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct View {
@@ -149,6 +159,7 @@ pub(crate) struct Desktop {
     broker: Broker,
     sessions: Vec<Session>,
     calls: HashMap<String, watch::Receiver<ToolCall>>,
+    runs: HashMap<String, native::Run>,
 }
 impl Desktop {
     pub fn new() -> std::io::Result<Self> {
@@ -161,6 +172,7 @@ impl Desktop {
             broker: Broker::default(),
             sessions: Vec::new(),
             calls: HashMap::new(),
+            runs: HashMap::new(),
         })
     }
     pub fn view(&self, root: &str) -> View {
@@ -173,13 +185,22 @@ impl Desktop {
                     id: s.session.clone(),
                     agent: s.agent.clone(),
                     servers: self.broker.list(s),
+                    run: self
+                        .runs
+                        .get(&s.session)
+                        .map(|run| run.view.borrow().clone()),
                     call: self.calls.get(&s.session).map(|call| call.borrow().clone()),
                 })
                 .collect(),
             problem: None,
         }
     }
-    pub fn apply(&mut self, workspace: &Workspace, action: Action) -> Result<(), Problem> {
+    pub fn apply(
+        &mut self,
+        workspace: &Workspace,
+        action: Action,
+        launchers: &[crate::LauncherEvidence],
+    ) -> Result<(), Problem> {
         let project = workspace
             .repository_observation
             .as_ref()
@@ -263,7 +284,40 @@ impl Desktop {
                 // Dropping the last receiver drops the pending SDK invocation.
                 *pending = watch::channel(current).1;
             }
+            Operation::Launch {
+                id: lease,
+                provider,
+                prompt,
+                consent,
+            } => {
+                if !consent {
+                    return Err(Problem::Denied);
+                }
+                if self.runs.get(&id).is_some_and(|run| {
+                    matches!(run.view.borrow().outcome, native::Outcome::Running)
+                }) {
+                    return Err(Problem::Limit);
+                }
+                let agent = broker.agent(session, &lease)?;
+                let run = runtime.block_on(native::launch(
+                    provider,
+                    launchers,
+                    &session.workspace,
+                    agent,
+                    prompt,
+                ))?;
+                self.runs.insert(id, run);
+            }
+            Operation::Stop { run } => {
+                let current = self
+                    .runs
+                    .get(&id)
+                    .filter(|current| current.view.borrow().id == run)
+                    .ok_or(Problem::Stale)?;
+                current.stop.cancel();
+            }
             Operation::End => {
+                self.runs.remove(&id);
                 self.calls.remove(&id);
                 runtime.block_on(broker.end(session));
                 self.sessions.retain(|s| s.session != id);
@@ -282,6 +336,7 @@ impl Desktop {
                             .map(|repo| Path::new(&repo.common_directory))
             });
             if !current {
+                self.runs.remove(&s.session);
                 self.calls.remove(&s.session);
                 self.runtime.block_on(self.broker.end(s));
             }

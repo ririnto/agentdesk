@@ -1,6 +1,7 @@
 mod agent;
 mod desktop;
 mod invocation;
+mod native;
 use crate::{
     McpTransport,
     plugins::safe_identifier,
@@ -12,6 +13,7 @@ pub(crate) use desktop::Desktop;
 pub use desktop::{Action, Management, Operation, View};
 use invocation::Routing;
 pub use invocation::{Invocation, Progress};
+pub use native::{Outcome, Provider, RunView, relay_if_requested};
 use rmcp::{
     ClientLifecycleMode, ClientServiceExt, RoleClient,
     model::{CallToolRequestParams, ProtocolVersion},
@@ -124,6 +126,7 @@ pub enum Definition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
+    MissingKey,
     Invalid,
     Stale,
     Denied,

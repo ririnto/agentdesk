@@ -16,7 +16,7 @@ const orbit = join(fixture, "orbit");
 const linked = join(fixture, "atlas-review");
 const launchers = join(fixture, "fixture-bin");
 const launcherFiles = [
-  ["Codex", "codex"], ["OpenCode", "opencode"], ["Freehand", "freehand"],
+  ["Codex", "codex"], ["Claude Code", "claude"], ["OpenCode", "opencode"], ["Freehand", "freehand"],
 ].map(([name, command]) => ({
   name, path: join(launchers, process.platform === "win32" ? command + ".cmd" : command),
 }));
@@ -129,7 +129,7 @@ try {
   const checkLaunchers = page.getByRole("button", { name: "Check agent launchers" }).and(page.locator('[aria-disabled="false"]'));
   const launcherEvidence = page.getByRole("list", { name: "Launcher evidence" });
   await checkLaunchers.waitFor();
-  assert.equal(await launcherEvidence.getByText("Not checked", { exact: true }).count(), 3);
+  assert.equal(await launcherEvidence.getByText("Not checked", { exact: true }).count(), launcherFiles.length);
   const beforeCheck = await checkLaunchers.boundingBox();
   assert.ok(beforeCheck);
   await checkLaunchers.press("Enter");
@@ -511,9 +511,10 @@ try {
   await input.fill(atlas);
   await input.press("Enter");
   await page.getByRole("heading", { name: "atlas" }).waitFor();
+  await page.getByRole("button", { name: "Sessions", exact: true }).press("Enter");
+  await exerciseManagedMcp(page, fixture, evidence);
   await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
   await portInput.fill(String(await host.providerPort));
-  await exerciseManagedMcp(provider, fixture, evidence);
   const capacity = provider.getByRole("region", { name: "Workspace configured concurrency" });
   const capacityRead = capacity.getByRole("button", { name: "Read configured concurrency" });
   const capacityConsent = capacity.getByRole("checkbox");
@@ -957,7 +958,7 @@ try {
   await compact.getByLabel("화면 모드").selectOption("dark");
   await compact.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   const compactLauncherEvidence = compact.getByRole("list", { name: "실행 파일 확인 결과" });
-  assert.equal(await compactLauncherEvidence.getByText("확인 전", { exact: true }).count(), 3);
+  assert.equal(await compactLauncherEvidence.getByText("확인 전", { exact: true }).count(), launcherFiles.length);
   await compact.getByRole("button", { name: "에이전트 실행 파일 확인" }).press("Enter");
   for (const launcher of launcherFiles) {
     const row = compactLauncherEvidence.getByRole("listitem").filter({ has: compact.getByText(launcher.name, { exact: true }) });
@@ -1714,7 +1715,10 @@ try {
   await compactSkills.getByRole("listitem").filter({hasText:"review@local"}).getByText("저장소", {exact:true}).waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSkills.screenshot({path: join(evidence, "provider-skills-ko.png")});
-  await exerciseCompactMcp(compactProvider, evidence);
+  await afterDuplicate.getByRole("button", { name: "세션", exact: true }).press("Enter");
+  await exerciseCompactMcp(afterDuplicate, evidence);
+  await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
+  await compactProvider.getByLabel("로컬 서버 포트").fill(String(await host.providerPort));
   const compactMcpConfig = compactProvider.getByRole("region", {name:"작업 공간 MCP 설정"});
   await compactMcpConfig.getByRole("checkbox").check();
   await compactMcpConfig.getByRole("button", {name:"설정된 MCP 서버 읽기"}).press("Enter");
