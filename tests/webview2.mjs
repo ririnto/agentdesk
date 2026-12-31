@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 
@@ -69,7 +69,7 @@ try {
   git('-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Initial fixture', '--allow-empty');
   git('-C', repository, 'worktree', 'add', '-qb', 'review', join(root, 'study'));
   const port = await freePort();
-  app = spawn(resolve('target/debug/agentdesk.exe'), [], {
+  app = spawn(process.argv[2], [], {
     env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
     stdio: 'inherit',
   });
