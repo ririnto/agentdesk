@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, watch } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 
 // WebView2's profile override does not redirect Tauri's app data directory.
@@ -11,14 +13,19 @@ assert.equal(process.platform, 'win32');
 assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
 assert.ok(!existsSync(join(process.env.APPDATA, 'com.ririnto.agentdesk', 'workspace-v1.json')));
 
-async function endpoint(profile, signal) {
-  for await (const event of watch(profile, { recursive: true, signal })) {
-    if (!event.filename?.endsWith('DevToolsActivePort')) continue;
-    const file = join(profile, event.filename);
-    const [port, path] = (await readFile(file, 'utf8')).trim().split(/\r?\n/);
-    if (path?.startsWith('/devtools/browser/')) return `ws://127.0.0.1:${Number(port)}${path}`;
-  }
-  throw new Error('WebView2 closed before startup');
+async function freePort() {
+  const listener = createServer().listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+async function connect(port) {
+  const endpoint = `http://127.0.0.1:${port}`;
+  await promisify(execFile)('curl.exe', ['-q', '--noproxy', '*', '--silent', '--show-error', '--fail',
+    '--retry-connrefused', '--retry', '20', '--retry-delay', '1', '--max-time', '2', `${endpoint}/json/version`], { timeout: 30_000 });
+  return chromium.connectOverCDP(endpoint, { timeout: 15_000 });
 }
 
 async function exercise(page, repository) {
@@ -61,13 +68,12 @@ try {
   git('init', '-q', '-b', 'main', repository);
   git('-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Initial fixture', '--allow-empty');
   git('-C', repository, 'worktree', 'add', '-qb', 'review', join(root, 'study'));
-  const ready = endpoint(profile, AbortSignal.timeout(30_000));
+  const port = await freePort();
   app = spawn(resolve('target/debug/agentdesk.exe'), [], {
-    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' },
+    env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
     stdio: 'inherit',
   });
-  const ws = await Promise.race([ready, once(app, 'exit').then(([code]) => { throw new Error(`AgentDesk exited during startup: ${code}`); })]);
-  browser = await chromium.connectOverCDP(ws, { timeout: 15_000 });
+  browser = await Promise.race([connect(port), once(app, 'exit').then(([code]) => { throw new Error(`AgentDesk exited during startup: ${code}`); })]);
   const [context] = browser.contexts();
   const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15_000 });
   await exercise(page, repository);
