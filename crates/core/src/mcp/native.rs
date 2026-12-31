@@ -106,6 +106,7 @@ impl Provider {
     fn command(
         self,
         launchers: &[LauncherEvidence],
+        workspace: &Path,
         home: &Path,
         tools: &[String],
     ) -> Result<Command, Problem> {
@@ -142,6 +143,17 @@ impl Provider {
         let relay = relay.to_str().ok_or(Problem::Invalid)?;
         match self {
             Self::Codex => {
+                let scan = crate::skills::scan(workspace.to_str().ok_or(Problem::Invalid)?);
+                let blocked = scan
+                    .inventory
+                    .blocked_model_skills()
+                    .ok_or(Problem::SkillPolicy)?;
+                // Hiding the catalog alone still expands $skill mentions in ordinary requests.
+                let exclusions = blocked
+                    .into_iter()
+                    .map(|name| format!("{{name={},enabled=false}}", json!(name)))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 let server = format!(
                     "mcp_servers.agentdesk={{command={},args=[\"{RELAY}\"],env_vars=[\"{CHANNEL}\"],required=true,default_tools_approval_mode=\"approve\"}}",
                     json!(relay)
@@ -156,6 +168,8 @@ impl Provider {
                     "--web-search",
                     "disabled",
                     "--no-subagents",
+                    "-c",
+                    &format!("skills.config=[{exclusions}]"),
                     "--disable",
                     "plugins",
                     "--disable",
@@ -173,6 +187,7 @@ impl Provider {
                     .env("CLAUDE_CONFIG_DIR", home)
                     .args([
                         "--bare",
+                        "--disable-slash-commands",
                         "-p",
                         "--output-format",
                         "json",
@@ -254,7 +269,7 @@ pub(super) async fn launch(
         return Err(Problem::Denied);
     }
     let home = tempfile::tempdir().map_err(|_| Problem::Unavailable)?;
-    let mut command = provider.command(launchers, home.path(), &tools)?;
+    let mut command = provider.command(launchers, workspace, home.path(), &tools)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| Problem::Unavailable)?;

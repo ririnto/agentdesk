@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { watch } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +13,8 @@ const root = await mkdtemp(join(tmpdir(), 'agentdesk-native-'));
 const trace = join(root,'upstream.jsonl');
 const events = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
 const results = new Set();
+const skillExposure = new Set();
+let allowedSkill = false;
 const api = createServer(async (req,res) => {
   const codex = req.url === '/v1/responses';
   if (!codex && !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
@@ -20,6 +22,8 @@ const api = createServer(async (req,res) => {
   for await (const chunk of req) raw+=chunk;
   const body=JSON.parse(raw);
   const provider=codex?'codex':'claude';
+  if (raw.includes('Hidden report instructions') || raw.includes('Only for explicit report requests') || raw.includes('Private audit instructions')) skillExposure.add(provider);
+  if (codex && raw.includes('Include repository totals in the result.')) allowedSkill = true;
   const tool = codex ? 'mcp__agentdesk' : 'mcp__agentdesk__measure';
   const history=codex?body.input:body.messages;
   const result=codex ? history.find(item => item.type==='function_call_output')?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
@@ -61,6 +65,34 @@ try {
     await writeFile(join(root,name),`#!/bin/sh\n${wrapper}\n`,{mode:0o700});
   }
   const work=join(root,'work');execFileSync('git',['init','-q',work]);
+  for (const source of ['.agents','.claude']) {
+    const directory = join(work,source,'skills','manual-report');
+    await mkdir(directory,{recursive:true});
+    await writeFile(join(directory,'SKILL.md'),`---
+name: manual-report
+description: Only for explicit report requests
+disable-model-invocation: ${source === '.claude'}
+---
+Hidden report instructions stay manual.
+`);
+  }
+  const audit = join(work,'.agents','skills','manual-audit');
+  await mkdir(audit,{recursive:true});
+  await writeFile(join(audit,'SKILL.md'),`---
+name: manual-audit
+description: Audit only when asked
+disable-model-invocation: true
+---
+Private audit instructions.
+`);
+  const totals = join(work,'.agents','skills','totals');
+  await mkdir(totals,{recursive:true});
+  await writeFile(join(totals,'SKILL.md'),`---
+name: totals
+description: Measure the project
+---
+Include repository totals in the result.
+`);
   host=spawn('target/debug/examples/fixture_host',[join(root,'state'),'en'],{stdio:['pipe','pipe','inherit'],env:{PATH:`${root}:${process.env.PATH}`,HOME:root,CODEX_API_KEY:'synthetic',ANTHROPIC_API_KEY:'synthetic'}});
   const output=createInterface({input:host.stdout})[Symbol.asyncIterator]();
   await output.next();
@@ -93,21 +125,30 @@ try {
   await page.getByRole('button',{name:'Sessions',exact:true}).press('Enter');
   const panel=page.getByRole('region',{name:'AgentDesk MCP connections'});
   const select=provider=>panel.getByRole('navigation').getByRole('button',{name:new RegExp('^'+provider+'\\b','i')}).press('Enter');
-  async function launch(provider,prompt){
+  async function submit(provider,prompt){
     await select(provider);
     await panel.getByRole('combobox',{name:'Provider',exact:true}).selectOption(provider);
     await panel.getByLabel('Agent request',{exact:true}).fill(prompt);
     await panel.getByLabel(/I trust this worktree/).press('Space');
     await panel.getByRole('button',{name:'Run agent'}).press('Enter');
+  }
+  async function launch(provider,prompt){
+    await submit(provider,prompt);
     await panel.getByRole('button',{name:'Stop run'}).waitFor();
   }
-  for (const provider of providers) await launch(provider,'Measure this project.');
+  for (const provider of providers) await launch(provider,'Measure this project with $totals. Do not run $manual-report or $manual-audit.');
   for (const provider of providers) {
     await select(provider);
     await panel.getByText('Measured.',{exact:true}).waitFor();
   }
   assert.deepEqual(results,new Set(['codex','claude']));
+  assert.deepEqual([...skillExposure],[]);
+  assert.ok(allowedSkill);
   if(process.env.EVIDENCE_DIR) await page.screenshot({path:join(process.env.EVIDENCE_DIR,'native-complete.png')});
+  await rm(join(audit,'SKILL.md'));
+  await submit('codex','Review the report.');
+  await panel.getByText(/Check Skills for invalid entries/).waitFor();
+  assert.ok(await panel.getByRole('button',{name:'Run agent'}).isDisabled());
   const changes=watch(trace,{signal:AbortSignal.timeout(20000)});
   const thirdCall=(async()=>{
     for await(const event of changes){

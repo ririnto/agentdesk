@@ -1,6 +1,6 @@
 use super::{
-    ScannedSkills, SkillBody, SkillEntry, SkillEvidence, SkillMetadata, SourceState, open_root,
-    root_identity, scan_directory,
+    ScannedSkills, SkillBody, SkillEntry, SkillEvidence, SkillMetadata, open_root, root_identity,
+    scan_directory,
 };
 use cap_std::fs::Dir;
 use std::{collections::BTreeMap, path::Path};
@@ -38,15 +38,7 @@ impl SkillRuntime {
             return None;
         }
         let current = scan_directory(&self.root, Ok(dir));
-        if current
-            .inventory
-            .sources
-            .iter()
-            .any(|s| matches!(s.state, SourceState::Partial | SourceState::Unavailable))
-        {
-            return None;
-        }
-        Some(current)
+        current.inventory.complete().then_some(current)
     }
 
     fn eligible<'a>(

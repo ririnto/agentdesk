@@ -32,6 +32,12 @@ Tool inputs and results cross this boundary. Connection settings, upstream reque
 
 AgentDesk launches the executable found by **Check agent launchers** in the selected worktree. Trust both before proceeding. Windows requires a native executable rather than a command script. The CLI receives only its provider API key, temporary profile paths, basic process environment and a one-use channel capability. The request travels on stdin. No user login, MCP token or provider settings file is copied.
 
+Codex can expand a `$skill` mention even when its automatic catalog is hidden.
+Before each launch, AgentDesk checks the project's immediate Agent Skills and Claude skill directories.
+It disables names that forbid model invocation in either source, including Codex's `allow_implicit_invocation: false` policy.
+An incomplete scan or invalid declaration blocks Codex launch. Inspect **Skills** to find the problem.
+Claude runs without slash commands. These controls cover skill invocation, not filesystem access or changes made after launch.
+
 The CLI launches a copy of AgentDesk as a STDIO relay. The relay presents the capability on loopback before the host starts MCP. The listener closes on attachment. The capability is private to this launch, not a sandbox against other code running as the same OS user. Codex uses a read-only shell. Claude runs without built-in tools. Granted tools run with the upstream server’s authority, including writes.
 
 A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events. Only the final text answer (up to 64 KiB) appears in the session. The desktop keeps the last outcome in memory. Do not put credentials in prompts or tool results.

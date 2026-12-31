@@ -131,6 +131,30 @@ pub struct SkillInventory {
     pub preview: Option<SkillPreview>,
 }
 
+impl SkillInventory {
+    pub(crate) fn complete(&self) -> bool {
+        self.sources
+            .iter()
+            .all(|source| matches!(source.state, SourceState::Absent | SourceState::Ready))
+    }
+
+    pub(crate) fn blocked_model_skills(&self) -> Option<std::collections::BTreeSet<&str>> {
+        if !self.complete() {
+            return None;
+        }
+        let mut blocked = std::collections::BTreeSet::new();
+        for entry in &self.entries {
+            let SkillEvidence::Valid { metadata } = &entry.evidence else {
+                return None;
+            };
+            if !metadata.invocation.model_invocable {
+                blocked.insert(metadata.name.as_str());
+            }
+        }
+        Some(blocked)
+    }
+}
+
 // Keep the scanned directory handle alive so its identity cannot be recycled
 // while the catalog is open. The handle is never serialized to the frontend.
 pub(crate) struct ScannedSkills {

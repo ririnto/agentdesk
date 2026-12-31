@@ -127,6 +127,7 @@ pub enum Definition {
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
     MissingKey,
+    SkillPolicy,
     Invalid,
     Stale,
     Denied,
