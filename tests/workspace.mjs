@@ -207,6 +207,32 @@ try {
   await providerSkills.screenshot({path: join(evidence, "provider-skills-en.png")});
   await providerSkills.getByRole("button", {name:"Clear observed skills"}).press("Enter");
   await providerSkills.waitFor({state:"hidden"});
+  const subagents = provider.getByRole("region", { name: "Observed subagents" });
+  const subagentRead = subagents.getByRole("button", { name: "Read direct children" });
+  const parentInput = subagents.getByLabel("Parent thread ID");
+  const subagentConsent = subagents.getByRole("checkbox");
+  assert.ok(await subagentRead.isDisabled());
+  await parentInput.fill("11111111-2222-4333-8444-555555555555");
+  assert.ok(await subagentRead.isDisabled());
+  await subagentConsent.check();
+  await subagentRead.press("Enter");
+  const reviewer = subagents.getByRole("listitem").filter({hasText:"Reviewer"});
+  const builder = subagents.getByRole("listitem").filter({hasText:"Builder"});
+  await reviewer.getByText("Waiting for approval", {exact:false}).waitFor();
+  await reviewer.getByText("fixture/model", {exact:true}).waitFor();
+  await builder.getByText("Not loaded", {exact:true}).waitFor();
+  await subagents.getByText("The result is partial. More direct children may exist.").waitFor();
+  assert.ok(!(await subagents.textContent()).includes("fixture-private-marker"));
+  await subagents.screenshot({path:join(evidence,"subagents-en.png")});
+  await parentInput.fill("44444444-2222-4333-8444-555555555555");
+  assert.ok(await subagentRead.isDisabled());
+  await subagentConsent.check();
+  await subagentRead.press("Enter");
+  await subagents.getByText("The provider returned no direct children in this scope.").waitFor();
+  assert.equal(await subagents.getByRole("listitem").count(), 0);
+  await subagents.getByRole("button",{name:"Clear child evidence"}).press("Enter");
+  await subagents.getByText("The provider returned no direct children in this scope.").waitFor({state:"hidden"});
+
   const mcp = provider.getByRole("region", { name: "MCP connection diagnostics" });
   const inspectMcp = mcp.getByRole("button", { name: "Read selected MCP status" });
   const mcpConsent = mcp.getByRole("checkbox");
@@ -1184,6 +1210,14 @@ try {
   await compactMcp.getByText("OAuth", {exact:true}).waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactMcp.screenshot({path:join(evidence,"mcp-diagnostics-ko.png")});
+  const compactSubagents = compactProvider.getByRole("region", {name:"관찰된 하위 에이전트"});
+  await compactSubagents.getByLabel("상위 스레드 ID").fill("11111111-2222-4333-8444-555555555555");
+  await compactSubagents.getByRole("checkbox").check();
+  await compactSubagents.getByRole("button", {name:"직접 하위 스레드 읽기"}).press("Enter");
+  await compactSubagents.getByText("승인 대기", {exact:false}).waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactSubagents.screenshot({path:join(evidence,"subagents-ko.png")});
+
 
   await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");

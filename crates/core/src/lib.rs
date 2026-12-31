@@ -10,8 +10,9 @@ pub mod synthetic_trials;
 
 pub use codex_catalog::{
     CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage, CodexMcpEntry,
-    CodexSkillEntry, CodexSkillScope, McpAuthentication, McpConnection, McpInspection,
-    McpReadRequest, McpTransport,
+    CodexSkillEntry, CodexSkillScope, CodexSubagentEntry, CodexSubagentObservation,
+    McpAuthentication, McpConnection, McpInspection, McpReadRequest, McpTransport,
+    SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -74,6 +75,8 @@ pub enum Request {
     ClearCodexSkills,
     ObserveCodexMcp { input: McpReadRequest },
     ClearCodexMcp,
+    ObserveCodexSubagents { input: SubagentReadRequest },
+    ClearCodexSubagents,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -161,6 +164,7 @@ pub struct Snapshot {
     pub codex_catalog: Option<CodexCatalogEvidence>,
     pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
+    pub codex_subagents: Option<CodexSubagentObservation>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -228,6 +232,7 @@ pub struct Desk {
     codex_catalog: Option<CodexCatalogEvidence>,
     codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
+    codex_subagents: Option<CodexSubagentObservation>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -256,6 +261,7 @@ impl Desk {
             codex_catalog: None,
             codex_skills: None,
             codex_mcp: None,
+            codex_subagents: None,
             path,
             system_language,
             state,
@@ -310,6 +316,19 @@ impl Desk {
         }
         if matches!(request, Request::ClearCodexMcp) {
             self.codex_mcp = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexSubagents { input } = &request {
+            let evidence = codex_catalog::observe_subagents(input);
+            self.codex_subagents = Some(CodexSubagentObservation {
+                parent_thread_id: matches!(&evidence, CodexCatalogEvidence::Ready { .. })
+                    .then(|| input.parent_thread_id.clone()),
+                evidence,
+            });
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexSubagents) {
+            self.codex_subagents = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -399,6 +418,8 @@ impl Desk {
             | Request::ClearCodexSkills
             | Request::ObserveCodexMcp { .. }
             | Request::ClearCodexMcp
+            | Request::ObserveCodexSubagents { .. }
+            | Request::ClearCodexSubagents
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -585,6 +606,7 @@ impl Desk {
             codex_catalog: self.codex_catalog.clone(),
             codex_skills: self.codex_skills.clone(),
             codex_mcp: self.codex_mcp.clone(),
+            codex_subagents: self.codex_subagents.clone(),
             workspaces: self
                 .state
                 .workspaces

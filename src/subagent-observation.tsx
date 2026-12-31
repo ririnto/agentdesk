@@ -1,0 +1,63 @@
+import { useId, useState } from "react";
+import type { Copy } from "./copy";
+import type { CodexSubagentObservation } from "./host";
+
+export default function SubagentObservation({ observation, text, language, port, validPort, unavailable, reading, read, clear }: {
+  observation: CodexSubagentObservation | null;
+  text: Copy;
+  language: "english" | "korean";
+  port: number;
+  validPort: boolean;
+  unavailable: boolean;
+  reading: boolean;
+  read: (port: number, parent: string) => void;
+  clear: () => void;
+}) {
+  const parentId = useId();
+  const [parent, setParent] = useState("");
+  const [consent, setConsent] = useState(false);
+  const validParent = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parent);
+  const canRead = validPort && validParent && consent && !unavailable;
+  const evidence = observation?.evidence;
+  return <section className="provider-skills" aria-label={text.subagentHeading}>
+    <h3>{text.subagentHeading}</h3>
+    <p>{text.subagentHelp}</p>
+    <div className="mcp-scope-fields">
+      <div className="mcp-thread-field"><label htmlFor={parentId}>{text.subagentParent}</label>
+        <input id={parentId} value={parent} maxLength={36} disabled={unavailable}
+          onChange={event => { setParent(event.currentTarget.value); setConsent(false); }} /></div>
+    </div>
+    <label className="provider-consent"><input type="checkbox" checked={consent} disabled={!validPort || !validParent || unavailable}
+      onChange={event => setConsent(event.currentTarget.checked)} />{text.subagentConsent}</label>
+    <div className="actions">
+      <button type="button" disabled={!canRead} onClick={() => { setConsent(false); read(port, parent); }}>{text.subagentRead}</button>
+      {observation && <button type="button" disabled={unavailable} onClick={clear}>{text.subagentClear}</button>}
+    </div>
+    <div className="mcp-diagnostics-result" aria-live="polite" aria-busy={reading}>
+      {evidence && !reading && (evidence.state === "unavailable" ?
+        <p role="alert">{text.providerStages[evidence.stage]}: {text.providerProblems[evidence.problem.kind]}</p> : <>
+        <div className="plugin-provenance">
+          <span>{text.subagentParent}: <bdi>{observation?.parent_thread_id}</bdi></span>
+          <span><bdi>ws://127.0.0.1:{evidence.port}/</bdi></span>
+          <span>{text.providerObservedAt}: {evidence.observed_at === null ? text.providerUnknownTime : new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(evidence.observed_at * 1000))}</span>
+        </div>
+        <p>{text.subagentCapacityUnknown}</p>
+        {evidence.partial && <p role="status">{text.subagentPartial}</p>}
+        {evidence.entries.length === 0 ? <p role="status">{text.subagentEmpty}</p> :
+          <ul className="plugin-results">{evidence.entries.map(entry => <li key={entry.id}>
+            <strong><bdi>{entry.agent_nickname ?? entry.id}</bdi></strong>
+            <dl>
+              <div><dt>{text.subagentStatus}</dt><dd>{text.subagentStatuses[entry.status.type]}{entry.status.type === "active" && entry.status.active_flags.map((flag, index) => <span key={index}> · {text.subagentFlags[flag]}</span>)}</dd></div>
+              <div><dt>{text.subagentRole}</dt><dd><bdi>{entry.agent_role ?? text.mcpUnknown}</bdi></dd></div>
+              <div><dt>{text.subagentProvider}</dt><dd><bdi>{entry.model_provider}</bdi></dd></div>
+              <div><dt>{text.subagentModel}</dt><dd><bdi>{entry.model ?? text.mcpUnknown}</bdi></dd></div>
+              <div><dt>{text.subagentEffort}</dt><dd><bdi>{entry.reasoning_effort ?? text.mcpUnknown}</bdi></dd></div>
+              <div><dt>{text.mcpThread}</dt><dd><bdi>{entry.id}</bdi></dd></div>
+              <div><dt>{text.subagentSession}</dt><dd><bdi>{entry.session_id}</bdi></dd></div>
+              <div><dt>{text.subagentStorage}</dt><dd>{entry.ephemeral ? text.subagentEphemeral : text.subagentPersisted}</dd></div>
+            </dl>
+          </li>)}</ul>}
+      </>)}
+    </div>
+  </section>;
+}

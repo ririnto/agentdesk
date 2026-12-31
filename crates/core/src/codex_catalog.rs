@@ -160,6 +160,104 @@ struct McpServer {
     resource_templates: Vec<Value>,
 }
 
+const SUBAGENT_LIMIT: usize = 32;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentReadRequest {
+    pub port: u16,
+    pub consent: bool,
+    pub parent_thread_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase", serialize = "snake_case"))]
+pub enum SubagentActiveFlag {
+    WaitingOnApproval,
+    WaitingOnUserInput,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all(deserialize = "camelCase", serialize = "snake_case")
+)]
+pub enum SubagentStatus {
+    NotLoaded,
+    Idle,
+    SystemError,
+    Active {
+        #[serde(rename(deserialize = "activeFlags", serialize = "active_flags"))]
+        active_flags: Vec<SubagentActiveFlag>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "camelCase", serialize = "snake_case"))]
+pub struct CodexSubagentEntry {
+    pub id: String,
+    pub parent_thread_id: String,
+    pub session_id: String,
+    pub agent_nickname: Option<String>,
+    pub agent_role: Option<String>,
+    pub model_provider: String,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub ephemeral: bool,
+    pub status: SubagentStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodexSubagentObservation {
+    pub parent_thread_id: Option<String>,
+    pub evidence: CodexCatalogEvidence<CodexSubagentEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SubagentResponse {
+    data: Vec<CodexSubagentEntry>,
+    next_cursor: Option<String>,
+}
+
+fn decode_subagents(value: Value, parent: &str) -> CatalogEntries<CodexSubagentEntry> {
+    let response: SubagentResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if response.data.len() > SUBAGENT_LIMIT {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    let mut ids = HashSet::new();
+    for child in &response.data {
+        if child.parent_thread_id != parent
+            || child.id == parent
+            || !valid_thread_id(&child.id)
+            || [
+                Some(child.session_id.as_str()),
+                Some(child.model_provider.as_str()),
+                child.model.as_deref(),
+                child.agent_nickname.as_deref(),
+                child.agent_role.as_deref(),
+                child.reasoning_effort.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| {
+                value.trim().is_empty() || value.len() > 128 || value.chars().any(char::is_control)
+            })
+        {
+            return Err(CodexCatalogProblem::InvalidProtocol);
+        }
+        if !ids.insert(&child.id) {
+            return Err(CodexCatalogProblem::Duplicate);
+        }
+    }
+    Ok((response.data, response.next_cursor.is_some()))
+}
+
 fn valid_thread_id(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(index, byte)| {
@@ -523,6 +621,7 @@ fn read_provider<T>(
     budget: Duration,
     method: &str,
     params: Value,
+    experimental: bool,
     decode: impl FnOnce(Value) -> CatalogEntries<T>,
 ) -> CatalogRead<T> {
     let deadline = Instant::now() + budget;
@@ -555,7 +654,7 @@ fn read_provider<T>(
             "method": "initialize",
             "params": {
                 "clientInfo": { "name": "agentdesk", "title": "AgentDesk", "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "experimentalApi": false }
+                "capabilities": { "experimentalApi": experimental }
             }
         }).to_string().into())).map_err(|error| (CodexCatalogStage::Initialize, ws_problem(error)))?;
         let initialized: Initialization = serde_json::from_value(
@@ -606,6 +705,7 @@ fn read_catalog(port: u16, budget: Duration) -> CatalogRead<CodexCatalogEntry> {
         budget,
         "plugin/list",
         json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        false,
         decode_catalog,
     )
 }
@@ -621,6 +721,7 @@ pub(crate) fn observe_skills(port: u16, consent: bool) -> CodexCatalogEvidence<C
             budget,
             "skills/list",
             json!({"cwds":[],"forceReload":false}),
+            false,
             decode_skills,
         )
     })
@@ -648,9 +749,35 @@ pub(crate) fn observe_mcp(
         if let Some(id) = environment_id {
             params["environmentId"] = json!(id);
         }
-        read_provider(port, budget, "mcpServerStatus/list", params, |value| {
-            decode_mcp(value, thread_id, server_name, environment_id)
-        })
+        read_provider(
+            port,
+            budget,
+            "mcpServerStatus/list",
+            params,
+            false,
+            |value| decode_mcp(value, thread_id, server_name, environment_id),
+        )
+    })
+}
+
+pub(crate) fn observe_subagents(
+    input: &SubagentReadRequest,
+) -> CodexCatalogEvidence<CodexSubagentEntry> {
+    observe_read(input.port, input.consent, |port, budget| {
+        if !valid_thread_id(&input.parent_thread_id) {
+            return Err((
+                CodexCatalogStage::Catalog,
+                CodexCatalogProblem::InvalidProtocol,
+            ));
+        }
+        read_provider(
+            port,
+            budget,
+            "thread/list",
+            json!({"parentThreadId": input.parent_thread_id, "limit": SUBAGENT_LIMIT, "useStateDbOnly": true, "sourceKinds": ["subAgentThreadSpawn"]}),
+            true,
+            |value| decode_subagents(value, &input.parent_thread_id),
+        )
     })
 }
 
@@ -732,7 +859,7 @@ mod tests {
                 "id": 1, "method": "initialize",
                 "params": {
                     "clientInfo": {"name":"agentdesk","title":"AgentDesk","version":env!("CARGO_PKG_VERSION")},
-                    "capabilities":{"experimentalApi":false}
+                    "capabilities":{"experimentalApi":method == "thread/list"}
                 }
             })
         );
@@ -760,6 +887,100 @@ mod tests {
             "source":{"type":"git","url":"https://private-marker.invalid","path":"private-marker"},
             "installPolicy":"AVAILABLE","authPolicy":"ON_USE"
         })
+    }
+
+    fn subagent(parent: &str, id: &str) -> Value {
+        json!({
+            "id": id,
+            "parentThreadId": parent,
+            "sessionId": parent,
+            "agentNickname": "fixture",
+            "agentRole": "reviewer",
+            "modelProvider": "fixture-provider",
+            "model": "fixture/model",
+            "reasoningEffort": "max",
+            "ephemeral": true,
+            "status": { "type": "active", "activeFlags": ["waitingOnApproval"] },
+            "preview": "private-marker",
+            "cwd": "/private-marker",
+            "turns": [{"message": "private-marker"}]
+        })
+    }
+
+    #[test]
+    fn observes_direct_children_without_loading_turns_or_mutating_provider() {
+        let parent = "11111111-2222-4333-8444-555555555555";
+        let child = "22222222-2222-4333-8444-555555555555";
+        let (port, worker) = server(move |mut socket| {
+            initialize_for(
+                &mut socket,
+                "thread/list",
+                json!({
+                    "parentThreadId": parent, "limit": SUBAGENT_LIMIT,
+                    "useStateDbOnly": true, "sourceKinds": ["subAgentThreadSpawn"]
+                }),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"data":[subagent(parent, child)],"nextCursor":"opaque"}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_subagents(&SubagentReadRequest {
+            port,
+            consent: true,
+            parent_thread_id: parent.into(),
+        });
+        worker.join().unwrap();
+        let CodexCatalogEvidence::Ready {
+            ref entries,
+            partial,
+            ..
+        } = evidence
+        else {
+            panic!("{evidence:?}")
+        };
+        assert!(partial);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, child);
+        assert_eq!(
+            entries[0].status,
+            SubagentStatus::Active {
+                active_flags: vec![SubagentActiveFlag::WaitingOnApproval]
+            }
+        );
+        assert!(
+            !serde_json::to_string(&evidence)
+                .unwrap()
+                .contains("private-marker")
+        );
+    }
+
+    #[test]
+    fn rejects_unscoped_children_and_duplicate_identity() {
+        let parent = "11111111-2222-4333-8444-555555555555";
+        let child = "22222222-2222-4333-8444-555555555555";
+        let other = "33333333-2222-4333-8444-555555555555";
+        assert_eq!(
+            decode_subagents(
+                json!({"data":[subagent(other, child)],"nextCursor":null}),
+                parent
+            ),
+            Err(CodexCatalogProblem::InvalidProtocol)
+        );
+        assert_eq!(
+            decode_subagents(
+                json!({"data":[subagent(parent, child),subagent(parent, child)],"nextCursor":null}),
+                parent
+            ),
+            Err(CodexCatalogProblem::Duplicate)
+        );
+        let mut future = subagent(parent, child);
+        future["status"] = json!({"type":"futureStatus"});
+        let (entries, partial) =
+            decode_subagents(json!({"data":[future],"nextCursor":null}), parent).unwrap();
+        assert!(!partial);
+        assert_eq!(entries[0].status, SubagentStatus::Unknown);
     }
 
     #[test]
