@@ -3,6 +3,6 @@ packages:
 allowBuilds:
   fsevents: true
 minimumReleaseAgeExclude:
-  - '@schema-stage/core@0.16.0'
-  - '@schema-stage/react@0.16.0'
-  - '@schema-stage/web@0.16.0'
+  - '@schema-stage/core'
+  - '@schema-stage/react'
+  - '@schema-stage/web'
