@@ -111,6 +111,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+]
+
+[[package]]
 name = "atk"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2781,10 +2792,13 @@ version = "3.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "futures",
  "http",
+ "http-body",
+ "http-body-util",
  "indexmap",
  "jiff",
  "libc",
@@ -2792,6 +2806,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "process-wrap",
+ "rand",
  "reqwest",
  "schemars 1.2.3",
  "serde",
@@ -2802,6 +2817,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",

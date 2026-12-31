@@ -1,4 +1,5 @@
 mod agent;
+mod codegraph;
 mod desktop;
 mod invocation;
 mod native;
@@ -9,6 +10,7 @@ use crate::{
 };
 pub use agent::Agent;
 use cap_std::fs::Dir;
+use codegraph::Checkout;
 pub(crate) use desktop::Desktop;
 pub use desktop::{Action, Management, Operation, View};
 use invocation::Routing;
@@ -68,6 +70,7 @@ impl ProcessKey {
 struct Upstream {
     client: Client,
     tools: BTreeMap<String, rmcp::model::Tool>,
+    bind_checkout: bool,
     key: Option<ProcessKey>,
     protocol: String,
 }
@@ -168,8 +171,10 @@ struct Lease {
     name: String,
     revision: String,
     upstream: Arc<Upstream>,
+    checkout: Option<Arc<Checkout>>,
     grants: BTreeMap<String, CancellationToken>,
 }
+
 #[derive(Default)]
 pub struct Broker {
     servers: HashMap<String, HashMap<Owner, Server>>,
@@ -467,7 +472,10 @@ impl Broker {
                     return Err(Problem::Limit);
                 }
                 let mut tools = BTreeMap::new();
-                for tool in page.tools {
+                let mut inventory = page.tools;
+                let bind_checkout =
+                    key.is_some() && codegraph::prepare(info.server_info.as_ref(), &mut inventory)?;
+                for tool in inventory {
                     if !safe_identifier(&tool.name)
                         || tools.insert(tool.name.to_string(), tool).is_some()
                     {
@@ -476,6 +484,7 @@ impl Broker {
                 }
                 Ok(Arc::new(Upstream {
                     client,
+                    bind_checkout,
                     tools,
                     key,
                     protocol,
@@ -484,6 +493,10 @@ impl Broker {
             .await
             .map_err(|_| Problem::Timeout)??
         };
+        let checkout = upstream
+            .bind_checkout
+            .then(|| Checkout::bind(&s.workspace).map(Arc::new))
+            .transpose()?;
         let id = Uuid::new_v4().to_string();
         self.leases.insert(
             id.clone(),
@@ -492,6 +505,7 @@ impl Broker {
                 name: name.into(),
                 revision: revision.into(),
                 upstream,
+                checkout,
                 grants: BTreeMap::new(),
             },
         );
@@ -530,7 +544,9 @@ impl Broker {
     ) -> Result<Invocation, Problem> {
         let lease = self.authorized(s, id)?;
         let grant = lease.grants.get(tool).ok_or(Problem::Denied)?;
-        Ok(lease.upstream.invoke(grant, tool, args))
+        lease
+            .upstream
+            .invoke(lease.checkout.as_deref(), grant, tool, args)
     }
     fn authorized(&self, s: &Session, id: &str) -> Result<&Lease, Problem> {
         let lease = self

@@ -17,12 +17,14 @@ for await (const line of createInterface({input:process.stdin})) {
   record({event:method ?? 'reply', id, error:error?.code, version:params?.protocolVersion ?? params?._meta?.['io.modelcontextprotocol/protocolVersion']});
   switch (method) {
     case 'server/discover':
-      if (era === 'legacy') send({id,error:{code:-32602,message:'Initialize first'}});
+      if (era === 'legacy' || era === 'cwd-only') send({id,error:{code:-32602,message:'Initialize first'}});
       else send({id,result:{...cached, capabilities, supportedVersions:[era === 'modern' ? version : '2099-01-01']}});
       break;
-    case 'initialize':
-      send({id,result:{protocolVersion:'2025-11-25', capabilities, serverInfo:{name:'fixture',version:'1'}}});
+    case 'initialize': {
+      const serverInfo = era === 'cwd-only' ? {name:'codegraph',version:'1.6.7'} : {name:'fixture',version:'1'};
+      send({id,result:{protocolVersion:'2025-11-25', capabilities, serverInfo}});
       break;
+    }
     case 'tools/list':
       send({id,result:{...cached, tools:[{name:'measure',inputSchema:{type:'object'}}]}});
       break;
@@ -49,7 +51,8 @@ for await (const line of createInterface({input:process.stdin})) {
       } else if (action === 'callback') {
         send({id:'callback',method:'sampling/createMessage',params:{messages:[],maxTokens:8}});
         pending=id;
-      } else complete(id,process.pid);
+      } else if (era === 'cwd-only') complete(id, process.cwd());
+      else complete(id,process.pid);
       break;
     }
     case 'notifications/cancelled':

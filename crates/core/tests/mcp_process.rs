@@ -374,3 +374,25 @@ async fn private_agent_streams_reuse_one_child_but_not_ids_progress_or_grants() 
     assert_eq!(f.events("eof").len(), 1);
     assert!(second.call_tool(params("pid")).await.is_err());
 }
+
+#[tokio::test]
+async fn a_cwd_only_codegraph_cannot_join_a_common_process() {
+    let mut f = Fixture::new("cwd-only", true).await;
+    let revision = f.broker.list(&f.b)[0].revision.clone();
+    assert_eq!(
+        f.broker.connect(&f.b, "fixture", &revision).await,
+        Err(Problem::Invalid)
+    );
+    assert!(f.events("tools/call").is_empty());
+    f.define("cwd-only", ProcessMode::Isolated).await;
+    let (a, b) = f.pair().await;
+    for (session, id) in [(&f.a, a), (&f.b, b)] {
+        let dir = text(f.call(session, &id, "directory")).await;
+        assert_eq!(
+            Path::new(&dir).canonicalize().unwrap(),
+            session.workspace.canonicalize().unwrap()
+        );
+    }
+    f.broker.end(&f.a).await;
+    f.broker.end(&f.b).await;
+}
