@@ -70,7 +70,7 @@ impl ProcessKey {
 struct Upstream {
     client: Client,
     tools: BTreeMap<String, rmcp::model::Tool>,
-    bind_checkout: bool,
+    checkout_selection: Option<codegraph::Selection>,
     key: Option<ProcessKey>,
     protocol: String,
 }
@@ -473,8 +473,11 @@ impl Broker {
                 }
                 let mut tools = BTreeMap::new();
                 let mut inventory = page.tools;
-                let bind_checkout =
-                    key.is_some() && codegraph::prepare(info.server_info.as_ref(), &mut inventory)?;
+                let checkout_selection = codegraph::prepare(
+                    &server.endpoint,
+                    info.server_info.as_ref(),
+                    &mut inventory,
+                )?;
                 for tool in inventory {
                     if !safe_identifier(&tool.name)
                         || tools.insert(tool.name.to_string(), tool).is_some()
@@ -484,7 +487,7 @@ impl Broker {
                 }
                 Ok(Arc::new(Upstream {
                     client,
-                    bind_checkout,
+                    checkout_selection,
                     tools,
                     key,
                     protocol,
@@ -494,8 +497,8 @@ impl Broker {
             .map_err(|_| Problem::Timeout)??
         };
         let checkout = upstream
-            .bind_checkout
-            .then(|| Checkout::bind(&s.workspace).map(Arc::new))
+            .checkout_selection
+            .map(|selection| Checkout::bind(&s.workspace, selection).map(Arc::new))
             .transpose()?;
         let id = Uuid::new_v4().to_string();
         self.leases.insert(
