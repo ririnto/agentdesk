@@ -9,6 +9,7 @@ import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
 import { send, type Appearance, type Language, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
+const ManagedConnections = lazy(() => import("./managed-connections"));
 const SkillCatalog = lazy(() => import("./skill-catalog"));
 const CodexCatalog = lazy(() => import("./codex-catalog"));
 const PluginCatalog = lazy(() => import("./plugin-catalog"));
@@ -81,7 +82,7 @@ async function readPluginFile(file: File, format: PluginImportFormat): Promise<P
 
 function App() {
   const [view, setView] = useState<Snapshot>();
-  const [workspaceView, setWorkspaceView] = useState<"workspace" | "skills" | "plugins" | "provider">("workspace");
+  const [workspaceView, setWorkspaceView] = useState<"workspace" | "sessions" | "skills" | "plugins" | "provider">("workspace");
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -89,7 +90,7 @@ function App() {
   const [draftName, setDraftName] = useState("");
   const draftNameImeKey = useRef(false);
   const [error, setError] = useState<string>();
-  const [pending, setPending] = useState<"workspace" | "plugin_import" | "provider_read" | null>(null);
+  const [pending, setPending] = useState<"workspace" | "sessions" | "plugin_import" | "provider_read" | null>(null);
   const busy = pending !== null;
   const [composing, setComposing] = useState(false);
   const inFlight = useRef(false);
@@ -230,7 +231,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (workspaceView !== "provider" || busy || !view?.managed_mcp?.sessions.some(session => session.call?.state === "running")) return;
+    if (workspaceView !== "sessions" || busy || !view?.managed_mcp?.sessions.some(session => session.call?.state === "running" || session.run?.state === "running")) return;
     const timer = window.setTimeout(() => {
       if (inFlight.current) return;
       send({ kind: "snapshot" }).then(next => {
@@ -262,6 +263,8 @@ function App() {
       <nav className="workspace-views actions" aria-label={text.workspaceViews}>
         <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
           onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
+        <button type="button" aria-pressed={workspaceView === "sessions"} disabled={!active || busy || composing}
+          onClick={() => setWorkspaceView("sessions")}>{text.managed.sessions}</button>
         <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
           onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
         <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
@@ -399,7 +402,7 @@ function App() {
         </details>}
       </aside>
       <main className="workspace">
-        {active && (workspaceView === "workspace" || workspaceView === "skills") && <div className="workspace-title">
+        {active && (workspaceView === "workspace" || workspaceView === "skills" || workspaceView === "sessions") && <div className="workspace-title">
           <div className="workspace-location">
             <svg className="workspace-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
               <path d="M2 19V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1ZM2 10h20" />
@@ -421,7 +424,7 @@ function App() {
           </div>
         </div>}
         {view && workspaceView === "provider" ? <Suspense fallback={null}>
-          <CodexCatalog managed={view.managed_mcp} manage={action => { if (active) void update({ kind: "manage_mcp", input: { root: active.root, action } }); }} observation={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+          <CodexCatalog observation={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
             read={(port, scope) => void update({ kind: "observe_codex_catalog", scope, port, consent: true })}
             clear={() => void update({ kind: "clear_codex_catalog" })}
             readPluginDetail={(port, plugin_id) => void update({ kind: "observe_codex_plugin_detail", input: { port, consent: true, plugin_id } })}
@@ -442,7 +445,11 @@ function App() {
             importFile={(file, format) => void update({ kind: "read_plugin_file", file, format })}
             clear={() => void update({ kind: "clear_plugin_inventory" })} />
         </Suspense> : active && view ? <>
-          {workspaceView === "skills" ? <Suspense fallback={null}>
+          {workspaceView === "sessions" ? <Suspense fallback={null}>
+            <ManagedConnections key={active.root} view={view.managed_mcp} text={text} busy={busy || composing} launchers={view.launchers}
+              check={() => void update({kind:"check_launchers"})} draft={draft}
+              send={action => void update({ kind: "manage_mcp", input: { root: active.root, action } })} />
+          </Suspense> : workspaceView === "skills" ? <Suspense fallback={null}>
             <SkillCatalog key={active.root} inventory={view.skills} text={text}
               unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}
               read={row => void update({ kind: "read_skill", root: active.root, row })} />

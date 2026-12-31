@@ -8,14 +8,16 @@ pub enum Launcher {
     Codex,
     OpenCode,
     Freehand,
+    Claude,
 }
 
 impl Launcher {
-    const ALL: [Self; 3] = [Self::Codex, Self::OpenCode, Self::Freehand];
+    const ALL: [Self; 4] = [Self::Codex, Self::OpenCode, Self::Freehand, Self::Claude];
 
     #[cfg(windows)]
     fn names(self) -> &'static [&'static str] {
         match self {
+            Self::Claude => &["claude.exe"],
             Self::Codex => &["codex.exe", "codex.cmd"],
             Self::OpenCode => &["opencode.exe", "opencode.cmd"],
             Self::Freehand => &["freehand.exe", "freehand.cmd"],
@@ -25,6 +27,7 @@ impl Launcher {
     #[cfg(not(windows))]
     fn names(self) -> &'static [&'static str] {
         match self {
+            Self::Claude => &["claude"],
             Self::Codex => &["codex"],
             Self::OpenCode => &["opencode"],
             Self::Freehand => &["freehand"],

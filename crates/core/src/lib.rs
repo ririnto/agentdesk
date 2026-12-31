@@ -334,11 +334,11 @@ impl Desk {
                 self.managed_mcp =
                     Some(mcp::Desktop::new().map_err(|_| Error::StorageUnavailable)?);
             }
-            let result = self
-                .managed_mcp
-                .as_mut()
-                .unwrap()
-                .apply(workspace, input.action);
+            let result =
+                self.managed_mcp
+                    .as_mut()
+                    .unwrap()
+                    .apply(workspace, input.action, &self.launchers);
             let mut snapshot = self.snapshot();
             if let Some(ref mut view) = snapshot.managed_mcp {
                 view.problem = result.err();

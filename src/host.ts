@@ -24,7 +24,7 @@ export type DiffPreview =
   | { state: "ready"; text: string; truncated: boolean }
   | { state: "unavailable" };
 
-export type LauncherEvidence = { launcher: "codex" | "open_code" | "freehand" } & (
+export type LauncherEvidence = { launcher: "codex" | "claude" | "open_code" | "freehand" } & (
   | { state: "unchecked" | "missing" }
   | { state: "found"; path: string }
 );
@@ -151,7 +151,14 @@ export type ManagedServer = {
   shared_process: boolean; fixed_directory: boolean;
   connection: { id: string; tools: string[]; allowed: string[]; closed: boolean; protocol: string; consumers: number } | null;
 };
+export type NativeProvider = "codex" | "claude";
+export type NativeRun = { id: string; provider: NativeProvider; server: string; attached: boolean } & (
+  | { state: "running" | "timed_out" | "failed" | "stopped" }
+  | { state: "completed"; answer: string }
+);
 export type McpOperation =
+  | { kind: "launch"; provider: NativeProvider; id: string; prompt: string; consent: boolean }
+  | { kind: "stop"; run: string }
   | { kind: "define"; name: string; scope: McpScope; definition: McpDefinition }
   | { kind: "remove"; name: string; revision: string }
   | { kind: "connect"; name: string; revision: string; consent: boolean }
@@ -168,8 +175,8 @@ export type ManagedCall = { id: string; tool: string } & (
   | { state: "cancel_requested" }
 );
 export type ManagedMcp = {
-  sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null }[];
-  problem: "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
+  sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null; run: NativeRun | null }[];
+  problem: "missing_key" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
 };
 export type Snapshot = {
   managed_mcp: ManagedMcp | null;

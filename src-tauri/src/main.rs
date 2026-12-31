@@ -19,6 +19,9 @@ async fn workspace(request: Request, host: State<'_, Host>) -> Result<Snapshot, 
 }
 
 fn main() {
+    if agentdesk_core::mcp::relay_if_requested().unwrap_or(true) {
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let path = app.path().app_data_dir()?;

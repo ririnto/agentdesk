@@ -1,8 +1,6 @@
 import { useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { CodexCatalogEntry, CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, PluginCatalogObservation, PluginCatalogScope } from "./host";
-import ManagedConnections from "./managed-connections";
-import type { ManagedMcp, McpAction } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
 import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
@@ -28,9 +26,7 @@ function ActionRequirements({ entry, text }: { entry: CodexCatalogEntry; text: C
   </details>;
 }
 
-export default function CodexCatalog({ managed, manage, observation, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
-  managed: ManagedMcp | null;
-  manage: (action: McpAction) => void;
+export default function CodexCatalog({ observation, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   observation: PluginCatalogObservation | null;
   pluginDetail: CodexCatalogEvidence<CodexPluginDetail> | null;
   skills: CodexCatalogEvidence<CodexSkillEntry> | null;
@@ -212,7 +208,6 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
     <WorkspaceCapacity key={JSON.stringify([portText, workspaceRoot])} observation={capacity} workspaceRoot={workspaceRoot}
       text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading}
       read={readCapacity} clear={clearCapacity} />
-    {workspaceRoot && <ManagedConnections key={workspaceRoot} view={managed} text={text} busy={unavailable} send={manage} />}
     <McpDiagnostics key={JSON.stringify(["mcp", portText, workspaceRoot])} evidence={mcp} configuration={mcpConfig} workspaceRoot={workspaceRoot} text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading} read={readMcp} clear={clearMcp} readConfig={readMcpConfig} clearConfig={clearMcpConfig} />
   </section>;
 }

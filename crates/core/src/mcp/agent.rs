@@ -16,13 +16,15 @@ use tokio_util::sync::CancellationToken;
 /// Attach to a host-owned, private transport. No downstream message selects a lease.
 pub struct Agent {
     upstream: Weak<Upstream>,
-    grants: BTreeMap<String, CancellationToken>,
+    pub(super) server: String,
+    pub(super) grants: BTreeMap<String, CancellationToken>,
 }
 
 impl Broker {
     pub fn agent(&self, session: &Session, id: &str) -> Result<Agent, Problem> {
         let lease = self.authorized(session, id)?;
         Ok(Agent {
+            server: lease.name.clone(),
             upstream: Arc::downgrade(&lease.upstream),
             grants: lease.grants.clone(),
         })
