@@ -73,7 +73,19 @@ try {
     env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
     stdio: 'inherit',
   });
-  browser = await Promise.race([connect(port), once(app, 'exit').then(([code]) => { throw new Error(`AgentDesk exited during startup: ${code}`); })]);
+  try {
+    browser = await Promise.race([connect(port), once(app, 'exit').then(([code]) => { throw new Error(`AgentDesk exited during startup: ${code}`); })]);
+  } catch (error) {
+    if (app.pid) execFileSync('pwsh', ['-NoProfile', '-Command', `
+      Get-Process -Id ${app.pid} | Select-Object Name,MainWindowTitle,Responding,CPU | Format-List
+      Get-CimInstance Win32_Process -Filter 'ParentProcessId=${app.pid}' | ForEach-Object {
+        [pscustomobject]@{ Child=$_.Name; HasTestPort=$_.CommandLine.Contains('--remote-debugging-port=${port}') }
+      } | Format-Table
+      Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess
+      exit 0
+    `], { stdio: 'inherit' });
+    throw error;
+  }
   const [context] = browser.contexts();
   const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15_000 });
   await exercise(page, repository);
