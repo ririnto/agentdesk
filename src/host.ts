@@ -177,7 +177,7 @@ export type ManagedCall = { id: string; tool: string } & (
 );
 export type ManagedMcp = {
   sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null; run: NativeRun | null }[];
-  problem: "missing_key" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
+  problem: "missing_key" | "skill_policy" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
 };
 export type Snapshot = {
   managed_mcp: ManagedMcp | null;
