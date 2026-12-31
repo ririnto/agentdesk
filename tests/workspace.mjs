@@ -1450,6 +1450,7 @@ try {
   await afterDuplicate.getByRole("button", { name: "설정", exact: true }).click();
   await afterDuplicate.getByLabel("언어").selectOption("english");
   await afterDuplicate.getByLabel("Appearance").selectOption("light");
+  await afterDuplicate.waitForFunction(() => document.documentElement.dataset.appearance === "light");
   await afterDuplicate.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Done" }).click();
   await afterDuplicate.setViewportSize({ width: 1280, height: 800 });
   await afterDuplicate.getByRole("button", { name: "Skills", exact: true }).press("Enter");
@@ -1468,6 +1469,7 @@ try {
   await afterDuplicate.getByRole("button", { name: "Settings", exact: true }).click();
   await afterDuplicate.getByLabel("Language").selectOption("korean");
   await afterDuplicate.getByLabel("화면 모드").selectOption("dark");
+  await afterDuplicate.waitForFunction(() => document.documentElement.dataset.appearance === "dark");
   await afterDuplicate.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "완료" }).click();
   await afterDuplicate.setViewportSize({ width: 360, height: 640 });
   await afterDuplicate.getByRole("button", { name: "공급자 목록", exact: true }).press("Enter");
