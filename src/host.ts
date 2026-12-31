@@ -65,6 +65,7 @@ export type PluginCatalogScope = "local" | "curated_remote";
 export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   local_marketplace: boolean;
   availability: "available" | "disabled_by_admin" | null;
+  disabled_reason: "disabled_by_admin" | "plan_not_eligible" | "required_app_unavailable" | "unknown" | null;
   advertised_version: string | null;
   local_version: string | null;
   installed_at: number | null;

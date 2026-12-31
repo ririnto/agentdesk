@@ -57,6 +57,16 @@ pub enum PluginAvailability {
     DisabledByAdmin,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginDisabledReason {
+    DisabledByAdmin,
+    PlanNotEligible,
+    RequiredAppUnavailable,
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginCatalogObservation {
     pub scope: PluginCatalogScope,
@@ -79,6 +89,7 @@ pub struct CodexCatalogEntry {
     pub marketplace: String,
     pub local_marketplace: bool,
     pub availability: Option<PluginAvailability>,
+    pub disabled_reason: Option<PluginDisabledReason>,
     pub advertised_version: Option<String>,
     pub local_version: Option<String>,
     pub installed: bool,
@@ -592,6 +603,7 @@ struct ProviderPlugin {
     version: Option<String>,
     local_version: Option<String>,
     availability: Option<PluginAvailability>,
+    disabled_reason: Option<PluginDisabledReason>,
     installed: bool,
     installed_at: Option<i64>,
     enabled: bool,
@@ -670,6 +682,7 @@ fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexC
                 marketplace: market.name.clone(),
                 local_marketplace: market.path.is_some(),
                 availability: plugin.availability,
+                disabled_reason: plugin.disabled_reason,
                 advertised_version: plugin.version,
                 local_version: plugin.local_version,
                 installed: plugin.installed,
@@ -1692,7 +1705,8 @@ mod tests {
                 &mut socket,
                 json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
                 "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                "source":{"type":"remote","id":"private-marker"},"remotePluginId":"private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+                "source":{"type":"remote","id":"private-marker"},"remotePluginId":"private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN",
+                "disabledReason":"private-marker","eligiblePlanTypes":["private-marker"]
             }]}],"marketplaceLoadErrors":[]}}),
             );
             assert!(matches!(socket.read().unwrap(), Message::Close(_)));
@@ -1713,6 +1727,7 @@ mod tests {
             entry.availability,
             Some(PluginAvailability::DisabledByAdmin)
         );
+        assert_eq!(entry.disabled_reason, Some(PluginDisabledReason::Unknown));
         assert_eq!(entry.local_version, None);
         assert_eq!(entry.installed_at, None);
         assert_eq!(entry.install_policy_source, None);
@@ -1753,6 +1768,7 @@ mod tests {
         assert_eq!(entry.advertised_version.as_deref(), Some("2.0.0"));
         assert_eq!(entry.local_version.as_deref(), Some("1.0.0"));
         assert!(entry.installed && !entry.enabled);
+        assert_eq!(entry.disabled_reason, None);
         assert_eq!(entry.installed_at, Some(1_767_225_600));
         assert_eq!(
             entry.install_policy_source,

@@ -47,7 +47,8 @@ fn catalog_fixture() -> io::Result<u16> {
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
                             "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN",
+                            "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]
                         }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
                     } else {
                         assert_eq!(
