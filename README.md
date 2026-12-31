@@ -27,6 +27,8 @@ If the graphics context is lost, the same repository buttons stay available in 2
 In Settings, **Auto** leaves WebGL device selection to the desktop webview.
 **On** requests high performance but cannot guarantee a hardware device.
 **Off** keeps the 2D list and draws connections with SVG instead of WebGL.
+After a WebGL failure, switch to **Off** and back to **On** or **Auto** to
+retry without changing the selected repository.
 
 ## Read local evidence
 

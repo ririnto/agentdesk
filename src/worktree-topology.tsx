@@ -179,7 +179,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
     <div className="topology-content">
       <div className="topology-graph">
         <Suspense fallback={null}>
-          <Topology nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
+          <Topology key={hardwareAcceleration} nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
             choose={overview ? drill : inspected ? setInspection : choose}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
             fallback={districts ? text.districtFallback : text.graphAccelerationUnavailable}

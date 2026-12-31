@@ -1111,8 +1111,15 @@ try {
   await topology.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
   assert.equal(await wideGraph.getByRole("button").count(), 2);
   await topology.getByRole("button", { name: "설정", exact: true }).click();
+  await topologyAcceleration.selectOption("off");
+  await topology.getByText("WebGL을 사용할 수 없어 소프트웨어로 연결선을 표시합니다.").waitFor({ state: "hidden" });
+  await topologyAcceleration.selectOption("on");
+  await gpu.waitFor({ timeout: 5000 });
+  assert.equal(await gpu.evaluate(canvas => canvas.getContext("webgl2").isContextLost()), false);
   await topologyAcceleration.selectOption("auto");
   await gpu.waitFor();
+  await topologySettings.getByRole("button", { name: "완료" }).press("Enter");
+  assert.equal(await wideGraph.getByRole("button").count(), 2);
   await topology.close();
   const compactCommits = compact.locator(".recent-commits");
   await compactCommits.getByText("활동 타임라인", { exact: true }).press("Enter");
