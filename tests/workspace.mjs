@@ -569,6 +569,16 @@ try {
   await input.fill(orbit);
   await open.click();
   await page.getByRole("heading", { name: "orbit" }).waitFor();
+  const editor = page.getByLabel("Request draft");
+  const editRequest = page.getByRole("link", { name: "Edit request" });
+  const saveDraft = page.getByRole("button", { name: "Save draft", exact: true });
+  const editorBox = await documentBounds(editor);
+  const evidenceBox = await documentBounds(editRequest);
+  const saveBox = await documentBounds(saveDraft);
+  assert.ok(editorBox.x + editorBox.width <= evidenceBox.x);
+  assert.ok(saveBox.y + saveBox.height <= page.viewportSize().height);
+  await editRequest.press("Enter");
+  assert.ok(await editor.evaluate(input => document.activeElement === input));
   const orbitRailButton = worktreeRail.getByRole("button", { name: "orbit docs" });
   await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
@@ -767,6 +777,15 @@ try {
   await compact.getByRole("navigation", { name: "워크트리" })
     .getByRole("button", { name: "orbit docs" }).getByText("마지막 확인: 변경 4개", { exact: true }).waitFor();
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Review the fictional guide.");
+  const compactDraft = compact.getByLabel("요청 초안");
+  const activeBox = await documentBounds(compact.getByRole("navigation", { name: "워크트리" })
+    .getByRole("button", { name: "orbit docs", pressed: true }));
+  assert.ok(activeBox.x >= 0 && activeBox.x + activeBox.width <= compact.viewportSize().width);
+  assert.equal(await compact.evaluate(() => window.scrollY), 0);
+  const compactBox = await documentBounds(compactDraft);
+  assert.ok(compactBox.y + compactBox.height <= compact.viewportSize().height);
+  await compact.getByRole("link", { name: "요청 편집" }).press("Enter");
+  assert.ok(await compactDraft.evaluate(input => document.activeElement === input));
   await compact.getByText("변경된 경로", { exact: true }).press("Enter");
   await compact.getByText("변경된 경로를 보려면 새로 고침하세요.").waitFor();
   await compact.getByRole("button", { name: "새로 고침" }).click();
