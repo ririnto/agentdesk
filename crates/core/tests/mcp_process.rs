@@ -82,13 +82,24 @@ impl Fixture {
             .filter(|e| e["event"] == method)
             .collect()
     }
+    fn startup_stage(&self) -> &'static str {
+        if !self.root.path().join("trace").is_file() {
+            "child did not start recording"
+        } else if self.events("server/discover").is_empty() {
+            "no discovery request"
+        } else if self.events("tools/list").is_empty() {
+            "no tool inventory request"
+        } else {
+            "inventory requested"
+        }
+    }
     async fn pair(&mut self) -> (String, String) {
         let revision = self.broker.list(&self.a)[0].revision.clone();
         let a = self
             .broker
             .connect(&self.a, "fixture", &revision)
             .await
-            .unwrap();
+            .unwrap_or_else(|error| panic!("{error:?}: {}", self.startup_stage()));
         let b = self
             .broker
             .connect(&self.b, "fixture", &revision)

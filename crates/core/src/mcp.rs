@@ -38,7 +38,7 @@ pub enum ProcessMode {
     Shared { directory: Option<PathBuf> },
 }
 
-// The immutable revision binds the executable, arguments, scope and empty child environment.
+// The immutable revision binds the executable, arguments, scope and child environment.
 struct ProcessKey {
     revision: String,
     directory: PathBuf,
@@ -147,6 +147,8 @@ pub struct Connection {
     pub consumers: usize,
 }
 struct Server {
+    #[cfg(windows)]
+    system_root: Option<std::ffi::OsString>,
     revision: String,
     scope: Scope,
     endpoint: Definition,
@@ -209,6 +211,8 @@ impl Server {
             }
         };
         Ok(Self {
+            #[cfg(windows)]
+            system_root: std::env::var_os("SystemRoot"),
             revision: Uuid::new_v4().to_string(),
             scope,
             endpoint,
@@ -279,6 +283,12 @@ impl Server {
                     .current_dir(key.map_or(&s.workspace, |k| &k.directory))
                     .args(args)
                     .kill_on_drop(true);
+                // Winsock initialization requires SystemRoot even for a local Node server.
+                #[cfg(windows)]
+                command.env(
+                    "SystemRoot",
+                    self.system_root.as_ref().ok_or(Problem::Unavailable)?,
+                );
                 let (transport, _) = TokioChildProcess::builder(command)
                     .stderr(Stdio::null())
                     .spawn()
