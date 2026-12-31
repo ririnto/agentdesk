@@ -119,8 +119,12 @@ export type HeadCheckObservation =
   | { state: "reported"; partial: boolean; checks: { id: string; app_id: string | null; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
   | { state: "unavailable" };
 
+export type RulesetChecks =
+  | { state: "reported"; checks: { context: string; app_id: string | null; strict: boolean }[] }
+  | { state: "unavailable" | "incomplete" };
+
 export type PullIdentityObservation =
-  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; head_tree: string; checks: HeadCheckObservation }
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: RulesetChecks }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
 export type Snapshot = {

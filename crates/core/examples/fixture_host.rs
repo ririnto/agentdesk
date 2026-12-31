@@ -238,11 +238,17 @@ fn github_fixture(
     let data = match endpoint {
         "user" => json!({"id":1,"login":"fixture-account","email":"fixture-private-marker"}),
         "repos/fictional/atlas/pulls/1" => {
-            json!({"number":1,"head":{"sha":head},"base":{"sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
+            json!({"number":1,"head":{"sha":head},"base":{"ref":"release/v1","sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
         }
         "repos/fictional/atlas/pulls/2" => {
-            json!({"number":2,"head":{"sha":other},"base":{"sha":head,"repo":{"full_name":"fictional/atlas"}},"state":"closed"})
+            json!({"number":2,"head":{"sha":other},"base":{"ref":"main","sha":head,"repo":{"full_name":"fictional/atlas"}},"state":"closed"})
         }
+        "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([
+            {"type":"deletion"},
+            {"type":"required_status_checks","parameters":{
+                "required_status_checks":[{"context":"Release verification","integration_id":42},{"context":"Build"}],
+                "strict_required_status_checks_policy":true},"ruleset_source":"fixture-private-marker"}
+        ]),
         endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
             json!({"sha":head,"tree":{"sha":tree}})
         }

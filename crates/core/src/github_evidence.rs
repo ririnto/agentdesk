@@ -1,6 +1,7 @@
 //! Read-only observations of one explicitly selected GitHub Actions run.
 
 use crate::integration::{GitId, PullRequest};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -298,19 +299,22 @@ pub struct PullIdentityRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PullIdentityObservation {
-    Ready {
-        repository: String,
-        number: String,
-        account: String,
-        open: bool,
-        head: GitId,
-        base: GitId,
-        head_tree: GitId,
-        checks: HeadCheckObservation,
-    },
-    Unavailable {
-        problem: PullIdentityProblem,
-    },
+    Ready(Box<PullIdentity>),
+    Unavailable { problem: PullIdentityProblem },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PullIdentity {
+    pub repository: String,
+    pub number: String,
+    pub account: String,
+    pub open: bool,
+    pub head: GitId,
+    pub base: GitId,
+    pub head_tree: GitId,
+    pub checks: HeadCheckObservation,
+    pub base_branch: String,
+    pub rules: RulesetChecks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -404,6 +408,85 @@ fn observe_head_checks(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RulesetChecks {
+    Reported { checks: Vec<RequiredCheck> },
+    Incomplete,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct RequiredCheck {
+    context: String,
+    app_id: Option<String>,
+    strict: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum BranchRule {
+    RequiredStatusChecks {
+        parameters: CheckParameters,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+struct CheckParameters {
+    required_status_checks: Vec<CheckContext>,
+    strict_required_status_checks_policy: bool,
+}
+
+#[derive(Deserialize)]
+struct CheckContext {
+    context: String,
+    integration_id: Option<NonZeroU64>,
+}
+
+fn observe_rules(
+    get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+    prefix: &str,
+    branch: &str,
+) -> RulesetChecks {
+    // A full page cannot establish that GitHub returned every applicable rule.
+    const PAGE_SIZE: usize = 100;
+    let branch = utf8_percent_encode(branch, NON_ALPHANUMERIC);
+    let endpoint = format!("{prefix}/rules/branches/{branch}?per_page={PAGE_SIZE}");
+    let Ok(rules) = read::<Vec<BranchRule>>(get, &endpoint) else {
+        return RulesetChecks::Unavailable;
+    };
+    if rules.len() >= PAGE_SIZE {
+        return RulesetChecks::Incomplete;
+    }
+    let mut checks = BTreeSet::new();
+    for rule in rules {
+        let BranchRule::RequiredStatusChecks { parameters } = rule else {
+            continue;
+        };
+        for check in parameters.required_status_checks {
+            if check.context.trim().is_empty()
+                || check.context.len() > 256
+                || check.context.chars().any(char::is_control)
+            {
+                return RulesetChecks::Unavailable;
+            }
+            checks.insert(RequiredCheck {
+                context: check.context,
+                app_id: check.integration_id.map(|id| id.to_string()),
+                strict: parameters.strict_required_status_checks_policy,
+            });
+            if checks.len() > MAX_JOBS {
+                return RulesetChecks::Incomplete;
+            }
+        }
+    }
+    RulesetChecks::Reported {
+        checks: checks.into_iter().collect(),
+    }
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct Account {
     id: NonZeroU64,
@@ -417,6 +500,8 @@ struct PullRepository {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct PullBase {
+    #[serde(rename = "ref")]
+    branch: String,
     sha: GitId,
     repo: PullRepository,
 }
@@ -471,6 +556,10 @@ fn observe_pull_identity_with(
         let account: Account = read(&mut get, "user")?;
         let pull: ObservedPull = read(&mut get, &endpoint)?;
         if pull.number != number
+            || pull.base.branch.is_empty()
+            || pull.base.branch.len() > 1024
+            || pull.base.branch.chars().any(char::is_control)
+            || matches!(pull.base.branch.as_str(), "." | "..")
             || !pull
                 .base
                 .repo
@@ -489,21 +578,24 @@ fn observe_pull_identity_with(
             return Err(EvidenceError::InvalidResponse);
         }
         let checks = observe_head_checks(&mut get, &prefix, &pull.head.sha);
+        let rules = observe_rules(&mut get, &prefix, &pull.base.branch);
         if read::<ObservedPull>(&mut get, &endpoint)? != pull
             || read::<Account>(&mut get, "user")? != account
         {
             return Err(EvidenceError::ChangedDuringRead);
         }
-        Ok(Ready {
+        Ok(Ready(Box::new(PullIdentity {
             repository: pull.base.repo.full_name,
             number: pull.number.to_string(),
             account: account.login,
             open: pull.state == "open",
             head: pull.head.sha,
             base: pull.base.sha,
+            base_branch: pull.base.branch,
+            rules,
             head_tree: commit.tree.sha,
             checks,
-        })
+        })))
     })();
     result.unwrap_or_else(|error| Unavailable {
         problem: if error == EvidenceError::ChangedDuringRead {
@@ -692,35 +784,67 @@ mod tests {
         let head = "a".repeat(40);
         let base = "b".repeat(40);
         let tree = "c".repeat(40);
-        let mut reads = 0;
-        let observed = observe_pull_identity_with(&request, |endpoint| {
-            let value = match endpoint {
-                "user" => json!({"id":1,"login":"fixture-account"}),
-                "repos/fictional/atlas/pulls/7" => {
-                    reads += 1;
-                    json!({"number":7,"head":{"sha":if reads == 1 { &head } else { &base }},"base":{"sha":base,"repo":{"full_name":"fictional/atlas"}},"state":"open"})
+        for retarget in [false, true] {
+            let mut reads = 0;
+            let observed = observe_pull_identity_with(&request, |endpoint| {
+                let value = match endpoint {
+                    "user" => json!({"id":1,"login":"fixture-account"}),
+                    "repos/fictional/atlas/pulls/7" => {
+                        reads += 1;
+                        json!({"number":7,"head":{"sha":if reads == 1 || retarget { &head } else { &base }},"base":{"ref":if reads == 1 || !retarget { "release/v1" } else { "main" },"sha":base,"repo":{"full_name":"fictional/atlas"}},"state":"open"})
+                    }
+                    endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
+                        json!({"sha":head,"tree":{"sha":tree}})
+                    }
+                    endpoint
+                        if endpoint
+                            == format!(
+                                "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
+                            ) =>
+                    {
+                        json!({"total_count":0,"check_runs":[]})
+                    }
+                    "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([]),
+                    _ => panic!("unexpected endpoint {endpoint}"),
+                };
+                Ok(serde_json::to_vec(&value).unwrap())
+            });
+            assert_eq!(
+                observed,
+                PullIdentityObservation::Unavailable {
+                    problem: PullIdentityProblem::ChangedDuringRead
                 }
-                endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
-                    json!({"sha":head,"tree":{"sha":tree}})
-                }
-                endpoint
-                    if endpoint
-                        == format!(
-                            "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
-                        ) =>
-                {
-                    json!({"total_count":0,"check_runs":[]})
-                }
-                _ => panic!("unexpected endpoint {endpoint}"),
-            };
-            Ok(serde_json::to_vec(&value).unwrap())
-        });
+            );
+        }
+    }
+
+    #[test]
+    fn ruleset_checks_distinguish_empty_incomplete_and_unusable_responses() {
+        let observe = |rules: Value| {
+            observe_rules(
+                &mut |_| Ok(serde_json::to_vec(&rules).unwrap()),
+                "repos/fictional/atlas",
+                "main",
+            )
+        };
         assert_eq!(
-            observed,
-            PullIdentityObservation::Unavailable {
-                problem: PullIdentityProblem::ChangedDuringRead
-            }
+            observe(json!([{"type":"pull_request"}])),
+            RulesetChecks::Reported { checks: vec![] }
         );
+        assert_eq!(
+            observe(json!(vec![json!({"type":"deletion"}); 100])),
+            RulesetChecks::Incomplete
+        );
+        for parameters in [
+            json!({}),
+            json!({"required_status_checks":[{"context":"\nbuild"}],"strict_required_status_checks_policy":false}),
+            json!({"required_status_checks":[{"context":"build","integration_id":0}],"strict_required_status_checks_policy":true}),
+        ] {
+            assert_eq!(
+                observe(json!([{"type":"required_status_checks","parameters":parameters}])),
+                RulesetChecks::Unavailable
+            );
+        }
     }
 
     #[test]

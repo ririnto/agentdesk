@@ -131,6 +131,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .upstream-status dt { color: var(--muted); }
 .upstream-status dd { margin: 0; font-weight: 600; }
 .checkout-ids { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin-block: 8px 0; }
+.pull-identity h3 { overflow-wrap: anywhere; }
 .pull-identity-form { display: grid; gap: 8px; margin-block: 8px; }
 .pull-identity-form label { display: grid; gap: 4px; }
 .checkout-ids dt { color: var(--muted); }

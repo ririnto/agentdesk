@@ -489,6 +489,12 @@ try {
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
+  const rules = pullIdentity.getByRole("region", { name: "Required checks in active rulesets" });
+  await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
+  const release = rules.getByRole("listitem").filter({ hasText: "Release verification" });
+  await release.getByText("GitHub App ID: 42").waitFor();
+  await release.getByText("Up-to-date branch required").waitFor();
+  assert.equal(await rules.getByText("Browser").count(), 0);
   const headChecks = pullIdentity.getByRole("region", { name: "Reported checks on PR head" });
   for (const [name, reporter, outcome] of [
     ["Build", "Reporting app ID: 9007199254740993", "Completed · Succeeded"],
@@ -506,6 +512,8 @@ try {
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
+  await rules.getByText("Could not read active rulesets.").waitFor();
+  assert.equal(await rules.getByRole("listitem").count(), 0);
   await headChecks.getByText("Check runs unavailable", { exact: true }).waitFor();
   assert.equal(await headChecks.getByRole("listitem").count(), 0);
   await pullIdentity.getByLabel("Pull request number").fill("3");
@@ -826,6 +834,7 @@ try {
   await compactPull.getByLabel("풀 리퀘스트 번호").fill("1");
   await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
+  await compactPull.getByRole("region", { name: "활성 규칙 세트의 필수 검사" }).getByText("GitHub 앱 ID: 42").waitFor();
   await compactPull.getByRole("region", { name: "PR 헤드에 보고된 검사" }).getByText("완료 · 건너뜀", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactPull.getByRole("listitem").filter({ hasText: "보고 앱 ID: 52" }).getByText("완료 · 실패").waitFor();

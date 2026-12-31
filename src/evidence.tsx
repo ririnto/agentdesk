@@ -102,6 +102,18 @@ function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
         <dt>{text.pullTree}</dt><dd><code>{observation.head_tree}</code></dd>
       </dl>
       <p>{!checkout ? text.pullNoCheckout : checkout.commit === observation.head && checkout.tree === observation.head_tree ? text.pullMatch : text.pullMismatch}</p>
+      <section aria-label={text.rulesHeading}>
+        <h3>{text.rulesHeading} · <bdi>{observation.base_branch}</bdi></h3>
+        {observation.rules.state !== "reported" ? <p>{observation.rules.state === "incomplete" ? text.rulesIncomplete : text.rulesUnavailable}</p>
+          : observation.rules.checks.length === 0 ? <p>{text.rulesEmpty}</p>
+          : <ul className="head-checks">
+            {observation.rules.checks.map(check => <li key={`${check.context}:${check.app_id}:${check.strict}`}>
+              <strong><bdi>{check.context}</bdi></strong>
+              {check.app_id && <span>{text.rulesApp}: {check.app_id}</span>}
+              {check.strict && <span>{text.rulesStrict}</span>}
+            </li>)}
+          </ul>}
+      </section>
       <section aria-label={text.headChecks}>
         <h3>{text.headChecks}</h3>
         {observation.checks.state === "unavailable" ? <p>{text.headChecksUnavailable}</p>
