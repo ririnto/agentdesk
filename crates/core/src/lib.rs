@@ -64,7 +64,8 @@ pub enum Appearance {
 #[serde(rename_all = "snake_case")]
 pub enum HardwareAcceleration {
     #[default]
-    On,
+    #[serde(alias = "on")]
+    Auto,
     Off,
 }
 
@@ -1341,21 +1342,35 @@ mod tests {
     }
 
     #[test]
-    fn restores_existing_preferences_without_an_acceleration_field() {
-        let profile = tempfile::tempdir().unwrap();
-        fs::write(
-            profile.path().join("workspace-v1.json"),
+    fn restores_legacy_preferences_as_automatic_acceleration() {
+        for legacy in [
             r#"{"preferences":{"language":"korean","appearance":"dark"}}"#,
-        )
-        .unwrap();
-        let mut desk = Desk::load(profile.path(), "en-US").unwrap();
-        let snapshot = desk.dispatch(Request::Snapshot).unwrap();
-        assert_eq!(snapshot.preferences.language, Language::Korean);
-        assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
-        assert_eq!(
-            snapshot.preferences.hardware_acceleration,
-            HardwareAcceleration::On
-        );
+            r#"{"preferences":{"language":"korean","appearance":"dark","hardware_acceleration":"on"}}"#,
+        ] {
+            let profile = tempfile::tempdir().unwrap();
+            fs::write(profile.path().join("workspace-v1.json"), legacy).unwrap();
+            let mut desk = Desk::load(profile.path(), "en-US").unwrap();
+            let snapshot = desk.dispatch(Request::Snapshot).unwrap();
+            assert_eq!(snapshot.preferences.language, Language::Korean);
+            assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+            assert_eq!(
+                snapshot.preferences.hardware_acceleration,
+                HardwareAcceleration::Auto
+            );
+            desk.dispatch(Request::SetPreferences {
+                preferences: snapshot.preferences,
+            })
+            .unwrap();
+            let mut reloaded = Desk::load(profile.path(), "en-US").unwrap();
+            assert_eq!(
+                reloaded
+                    .dispatch(Request::Snapshot)
+                    .unwrap()
+                    .preferences
+                    .hardware_acceleration,
+                HardwareAcceleration::Auto
+            );
+        }
     }
 
     #[test]

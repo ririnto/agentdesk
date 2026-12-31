@@ -88,15 +88,17 @@ function startHost(locale) {
 async function newPage(host, viewport, withoutWebGL = false, deviceScaleFactor = 1) {
   const page = await browser.newPage({ viewport, deviceScaleFactor });
   await page.exposeFunction("agentDeskFixture", host.send);
-  if (withoutWebGL) {
-    await page.addInitScript(() => {
-      const getContext = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
-        if (kind === "webgl2") return null;
-        return getContext.call(this, kind, ...args);
-      };
-    });
-  }
+  await page.addInitScript(({ withoutWebGL }) => {
+    window.agentDeskWebGLRequests = 0;
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      if (kind === "webgl2") {
+        window.agentDeskWebGLRequests += 1;
+        if (withoutWebGL) return null;
+      }
+      return getContext.call(this, kind, ...args);
+    };
+  }, { withoutWebGL });
   await page.goto(url);
   return page;
 }
@@ -685,7 +687,7 @@ try {
   const graph = page.getByRole("group", { name: "Topology worktrees" });
   await settings.click();
   const acceleration = settingsDialog.getByLabel("Hardware acceleration");
-  assert.equal(await acceleration.inputValue(), "on");
+  assert.equal(await acceleration.inputValue(), "auto");
   await acceleration.selectOption("off");
   await canvas.waitFor({ state: "detached" });
   assert.equal(await previousCanvas.evaluate(element => element.getContext("webgl2").isContextLost()), true);
@@ -694,11 +696,27 @@ try {
   await software.waitFor();
   assert.equal(await graph.getByRole("button", { name: "orbit docs" }).getAttribute("aria-pressed"), "true");
   await graph.screenshot({ path: join(evidence, "topology-software-en.png") });
+  const reopenedHost = startHost("fr-FR");
+  const reopenedPage = await newPage(reopenedHost, { width: 1280, height: 800 });
+  try {
+    const reopenedGraph = reopenedPage.getByRole("group", { name: "Topology worktrees" });
+    await reopenedGraph.locator("svg.topology-lines-software").waitFor();
+    assert.equal(await reopenedGraph.getByRole("button", { name: "orbit docs" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await reopenedPage.evaluate(() => window.agentDeskWebGLRequests), 0);
+    await reopenedPage.getByRole("button", { name: "Settings", exact: true }).click();
+    const reopenedSettings = reopenedPage.getByRole("dialog", { name: "Settings" });
+    assert.equal(await reopenedSettings.getByLabel("Hardware acceleration").inputValue(), "off");
+    await reopenedPage.screenshot({ path: join(evidence, "settings-off-reopened-en.png") });
+  } finally {
+    await reopenedPage.close();
+    reopenedHost.close();
+  }
+
   await graph.getByRole("button", { name: "atlas main" }).click();
   await page.getByRole("heading", { name: "atlas" }).waitFor();
   await settings.click();
   assert.equal(await acceleration.inputValue(), "off");
-  await acceleration.selectOption("on");
+  await acceleration.selectOption("auto");
   await canvas.waitFor();
   await settingsDialog.getByRole("button", { name: "Done" }).click();
   assert.equal(await graph.getByRole("button", { name: "atlas main" }).getAttribute("aria-pressed"), "true");
@@ -886,7 +904,7 @@ try {
   assert.equal(await wideGraph.getByRole("button").count(), 3);
   await topology.getByRole("region", { name: "워크트리 개요" }).screenshot({ path: join(evidence, "topology-software-ko.png") });
   await topology.getByRole("button", { name: "설정", exact: true }).click();
-  await topologyAcceleration.selectOption("on");
+  await topologyAcceleration.selectOption("auto");
   await gpu.waitFor();
   await topologySettings.getByRole("button", { name: "완료" }).click();
   await topology.close();
