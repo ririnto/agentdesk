@@ -29,8 +29,8 @@ pub use plugins::{
 };
 use serde::{Deserialize, Serialize};
 pub use skills::{
-    SkillBody, SkillEntry, SkillEvidence, SkillInventory, SkillInvocationPolicy, SkillMetadata,
-    SkillPreview, SkillProblem, SkillSource, SourceScan, SourceState,
+    SkillBody, SkillChannel, SkillEntry, SkillEvidence, SkillInventory, SkillInvocationPolicy,
+    SkillMetadata, SkillPreview, SkillProblem, SkillRuntime, SkillSource, SourceScan, SourceState,
 };
 use std::collections::HashMap;
 use std::fs;

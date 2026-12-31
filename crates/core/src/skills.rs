@@ -1,3 +1,6 @@
+mod runtime;
+pub use runtime::{SkillChannel, SkillRuntime};
+
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(unix)]
 use cap_fs_ext::{MetadataExt, OpenOptionsSyncExt};
@@ -460,6 +463,10 @@ pub(crate) fn scan(root: &str) -> ScannedSkills {
         root_identity(&dir)?;
         Ok(dir)
     });
+    scan_directory(root, dir)
+}
+
+fn scan_directory(root: &str, dir: io::Result<Dir>) -> ScannedSkills {
     let mut entries = Vec::new();
     let sources = [SkillSource::Shared, SkillSource::ClaudeProject]
         .into_iter()
