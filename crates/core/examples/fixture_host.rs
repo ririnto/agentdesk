@@ -47,7 +47,8 @@ fn catalog_fixture() -> io::Result<u16> {
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
                             "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN",
+                            "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]
                         }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
                     } else {
                         assert_eq!(
@@ -66,13 +67,21 @@ fn catalog_fixture() -> io::Result<u16> {
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
                     }
                 } else if request["method"] == "plugin/read" {
+                    let name = request["params"]["pluginName"].as_str().unwrap();
+                    assert!(matches!(name, "review" | "notes"));
+                    let path = std::env::temp_dir().join("fixture-private-marker");
                     assert_eq!(
                         request["params"],
-                        json!({"marketplacePath":std::env::temp_dir().join("fixture-private-marker"),"pluginName":"review"})
+                        json!({"marketplacePath":path,"pluginName":name})
                     );
+                    let reported = if name == "notes" {
+                        path.join("other")
+                    } else {
+                        path
+                    };
                     socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
-                        "marketplaceName":"local","marketplacePath":std::env::temp_dir().join("fixture-private-marker"),
-                        "summary":{"id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
+                        "marketplaceName":"local","marketplacePath":reported,
+                        "summary":{"id":format!("{name}@local"),"name":name,"version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
                         "skills":[{"name":"review:inspect","enabled":false,"description":"fixture-private-marker","path":"/fixture-private-marker"}],
                         "mcpServers":["fixture-docs"],"hooks":[{"eventName":"preToolUse","key":"fixture-private-marker"}],"description":"fixture-private-marker"
                     }}}).to_string().into())).unwrap();

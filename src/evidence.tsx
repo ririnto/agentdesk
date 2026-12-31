@@ -26,6 +26,10 @@ export function WorktreeEvidence({
   text: Copy;
 }) {
   return <section className="panel worktree-evidence" aria-label={text.evidence}>
+    <div className="evidence-heading">
+      <h2>{text.evidence}</h2>
+      <a href="#request-draft">{text.editDraft}</a>
+    </div>
     <details className="checkout-identity">
       <summary>{text.checkoutIdentity}</summary>
       {activeChanges === null ? <p>{text.checkoutNotChecked}</p>
