@@ -1,10 +1,17 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, PluginCatalogObservation, PluginCatalogScope } from "./host";
+import type { CodexCatalogEntry, CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, PluginCatalogObservation, PluginCatalogScope } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
 import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
 const PAGE_SIZE = 20;
+type VersionEvidence = "different" | "matching" | "unknown" | "not_installed";
+
+function versionEvidence(entry: CodexCatalogEntry): VersionEvidence {
+  if (!entry.installed) return "not_installed";
+  if (entry.advertised_version === null || entry.local_version === null) return "unknown";
+  return entry.advertised_version === entry.local_version ? "matching" : "different";
+}
 
 export default function CodexCatalog({ observation, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   observation: PluginCatalogObservation | null;
@@ -39,6 +46,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
   const [consent, setConsent] = useState(false);
   const [inspectedPlugin, setInspectedPlugin] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [versionFilter, setVersionFilter] = useState<VersionEvidence | "all">("all");
   const [page, setPage] = useState(0);
   const [skillQuery, setSkillQuery] = useState("");
   const [skillPage, setSkillPage] = useState(0);
@@ -47,7 +55,9 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
   const validPort = /^[0-9]{1,5}$/.test(portText) && port > 0 && port <= 65535;
   const evidence = observation?.evidence;
   const entries = evidence?.state === "ready" ? evidence.entries : [];
-  const visible = entries.filter(entry => [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const visible = entries.filter(entry =>
+    (versionFilter === "all" || versionEvidence(entry) === versionFilter) &&
+    [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const skillEntries = skills?.state === "ready" ? skills.entries : [];
   const visibleSkills = skillEntries.filter(entry => [entry.name, entry.scope, entry.plugin_id ?? ""].some(value => value.toLocaleLowerCase().includes(skillQuery.trim().toLocaleLowerCase())));
@@ -63,9 +73,9 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
       onChange={event => setConsent(event.currentTarget.checked)} />{text.providerConsent}</label>
     <div className="actions">
       <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port, "local"); }}>{text.providerRead}</button>
+        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setVersionFilter("all"); setPage(0); read(port, "local"); }}>{text.providerRead}</button>
       <button type="button" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port, "curated_remote"); }}>{text.providerReadRemote}</button>
+        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setVersionFilter("all"); setPage(0); read(port, "curated_remote"); }}>{text.providerReadRemote}</button>
       <button type="button" disabled={!validPort || !consent || unavailable}
         onClick={() => { setConsent(false); setSkillQuery(""); setSkillPage(0); readSkills(port); }}>{text.providerReadSkills}</button>
       {evidence && <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); clear(); }}>{text.providerClear}</button>}
@@ -81,6 +91,13 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
             new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(evidence.observed_at * 1000))}</span>
           {evidence.partial && <span role="status">{text.providerPartial}</span>}
         </div>
+        <div className="actions plugin-filters">
+          {(["all", "different", "matching", "unknown", "not_installed"] as const).map(state => {
+            const count = state === "all" ? entries.length : entries.filter(entry => versionEvidence(entry) === state).length;
+            const label = state === "all" ? text.pluginAll : text.providerVersionFilters[state];
+            return <button type="button" key={state} aria-pressed={versionFilter === state} onClick={() => { setVersionFilter(state); setPage(0); }}>{label} · {count}</button>;
+          })}
+        </div>
         <label htmlFor={searchId}>{text.pluginSearch}</label>
         <input id={searchId} type="search" value={query} onChange={event => { setQuery(event.currentTarget.value); setPage(0); }} />
         {visible.length === 0 ? <p role="status">{entries.length === 0 ? text.providerEmpty : text.pluginNoMatches}</p> : <>
@@ -93,6 +110,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
                 <div><dt>{text.providerAvailability}</dt><dd>{entry.availability === null ? text.providerAvailabilityUnknown : text.providerAvailabilityStates[entry.availability]}</dd></div>
                 <div><dt>{text.providerAdvertised}</dt><dd><bdi>{entry.advertised_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerLocal}</dt><dd><bdi>{entry.local_version ?? text.pluginUnknownVersion}</bdi></dd></div>
+                <div><dt>{text.providerVersionComparison}</dt><dd>{text.providerVersionStates[versionEvidence(entry)]}</dd></div>
                 <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>
                 <div><dt>{text.pluginInstallPolicy}</dt><dd>{text.pluginInstallPolicies[entry.install_policy]}</dd></div>
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
