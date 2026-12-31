@@ -132,7 +132,13 @@ async fn verify(
     check_source(reply, expected, other);
 }
 
-async fn private_stream(agent: Agent, wrong_checkout: &Path, expected: &str, other: &str) {
+async fn private_stream(
+    agent: Agent,
+    wrong_checkout: &Path,
+    explicit: Option<&Path>,
+    expected: &str,
+    other: &str,
+) {
     let (server, client) = tokio::io::duplex(8192);
     let (server, client) = tokio::join!(agent.serve(server), ().serve(client));
     let _server = server.unwrap();
@@ -141,8 +147,13 @@ async fn private_stream(agent: Agent, wrong_checkout: &Path, expected: &str, oth
     let mut wrong = query();
     wrong.insert("projectPath".into(), json!(wrong_checkout));
     assert!(client.call_tool(params(wrong)).await.is_err());
+    let mut args = query();
+    if let Some(path) = explicit {
+        assert!(client.call_tool(params(query())).await.is_err());
+        args.insert("projectPath".into(), json!(path));
+    }
     check_source(
-        client.call_tool(params(query())).await.unwrap(),
+        client.call_tool(params(args)).await.unwrap(),
         expected,
         other,
     );
@@ -182,17 +193,30 @@ async fn exercise(endpoint: Definition, sessions: &[Session; 2], markers: &[Stri
     ));
     broker.end(a).await;
     verify(&broker, b, &y, second, first, http).await;
-    if !http {
-        private_stream(broker.agent(b, &y).unwrap(), &a.workspace, second, first).await;
-        let index = b.workspace.join(".codegraph");
-        let moved = b.workspace.join("moved-index");
-        std::fs::rename(&index, &moved).unwrap();
-        assert!(matches!(
-            broker.call(b, &y, TOOL, query()),
-            Err(Problem::Stale)
-        ));
-        std::fs::rename(moved, index).unwrap();
-    }
+    let mut wrong = query();
+    wrong.insert("projectPath".into(), json!(a.workspace));
+    assert!(matches!(
+        broker.call(b, &y, TOOL, wrong),
+        Err(Problem::Denied)
+    ));
+    private_stream(
+        broker.agent(b, &y).unwrap(),
+        &a.workspace,
+        http.then_some(b.workspace.as_path()),
+        second,
+        first,
+    )
+    .await;
+    let index = b.workspace.join(".codegraph");
+    let moved = b.workspace.join("moved-index");
+    std::fs::rename(&index, &moved).unwrap();
+    let mut args = query();
+    args.insert("projectPath".into(), json!(b.workspace));
+    assert!(matches!(
+        broker.call(b, &y, TOOL, args),
+        Err(Problem::Stale)
+    ));
+    std::fs::rename(moved, index).unwrap();
     broker.end(b).await;
 }
 

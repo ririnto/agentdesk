@@ -41,7 +41,7 @@ impl Upstream {
         mut args: serde_json::Map<String, serde_json::Value>,
     ) -> Result<Invocation, Problem> {
         if let Some(checkout) = checkout {
-            checkout.route(&mut args)?;
+            checkout.route(tool, &mut args)?;
         }
         Ok(self.client.service().start(
             self.client.peer().clone(),
