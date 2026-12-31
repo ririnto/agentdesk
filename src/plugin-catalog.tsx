@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { Copy } from "./copy";
-import type { PluginInventory } from "./host";
+import type { PluginImportFormat, PluginInventory } from "./host";
 
 const PAGE_SIZE = 20;
 
@@ -10,11 +10,13 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
-  importFile: (file: File) => void;
+  importFile: (file: File, format: PluginImportFormat) => void;
   clear: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
+  const chooseClaudeButton = useRef<HTMLButtonElement>(null);
+  const format = useRef<PluginImportFormat>("codex");
   const wasReading = useRef(false);
   const searchId = useId();
   const [query, setQuery] = useState("");
@@ -29,7 +31,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const disabled = reading || unavailable;
 
   useEffect(() => {
-    if (wasReading.current && !reading) chooseButton.current?.focus();
+    if (wasReading.current && !reading) (format.current === "codex" ? chooseButton : chooseClaudeButton).current?.focus();
     wasReading.current = reading;
   }, [reading]);
 
@@ -40,7 +42,12 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     setPage(0);
     setQuery("");
     setFilter("all");
-    importFile(file);
+    importFile(file, format.current);
+  }
+
+  function selectFormat(selected: PluginImportFormat) {
+    format.current = selected;
+    fileInput.current?.click();
   }
 
   const date = inventory?.state === "ready" && inventory.imported_at !== null
@@ -52,14 +59,24 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     <p>{text.pluginHelp}</p>
     <div className="plugin-import">
       <input ref={fileInput} type="file" hidden aria-label={text.pluginImport} accept=".json,application/json" disabled={disabled} onChange={chooseFile} />
-      <button ref={chooseButton} type="button" className="primary" disabled={disabled} onClick={() => fileInput.current?.click()}>
+      <button ref={chooseButton} type="button" className="primary" disabled={disabled} onClick={() => selectFormat("codex")}>
         {text.pluginImport}
       </button>
+      <button ref={chooseClaudeButton} type="button" disabled={disabled} onClick={() => selectFormat("claude")}>{text.pluginClaudeImport}</button>
       {inventory && <button type="button" disabled={disabled} onClick={clear}>{text.pluginClear}</button>}
     </div>
     {reading ? <p role="status">{text.pluginReading}</p>
       : !inventory ? <p role="status">{text.pluginNotImported}</p>
-      : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : <>
+      : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : inventory.state === "declared" ? <>
+        <div className="plugin-provenance"><strong>{text.pluginClaudeProvenance}</strong><span>{text.pluginClaudeHelp}</span></div>
+        <ul className="plugin-results"><li>
+          <div className="plugin-row-heading"><strong><bdi>{inventory.manifest.name}</bdi></strong><span>{text.pluginInstallationUnknown}</span></div>
+          <dl>
+            <div><dt>{text.pluginVersion}</dt><dd><bdi>{inventory.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
+            {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{inventory.manifest[key]}</dd></div>)}
+          </dl>
+        </li></ul>
+      </> : <>
         <div className="plugin-provenance">
           <strong>{text.pluginProvenance}</strong>
           <span>{text.pluginImportedAt}: {date}</span>

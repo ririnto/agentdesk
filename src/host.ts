@@ -45,7 +45,8 @@ export type SkillInventory = {
 
 export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
 export type PluginImportProblem = "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
-export type PluginImportInput = { state: "ready"; document: string } | { state: "too_large" | "read_failed" };
+export type PluginImportFormat = "codex" | "claude";
+export type PluginImportInput = { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
 export type PluginEntry = {
   id: string;
   name: string;
@@ -57,8 +58,10 @@ export type PluginEntry = {
   install_policy: "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
   auth_policy: "ON_INSTALL" | "ON_USE";
 };
+export type ClaudeManifest = { name: string; version: string | null; skills: number; commands: number; agents: number; hooks: number; mcp_servers: number };
 export type PluginInventory =
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
+  | { state: "declared"; manifest: ClaudeManifest }
   | { state: "invalid"; problem: PluginImportProblem };
 
 export type PluginCatalogScope = "local" | "curated_remote";

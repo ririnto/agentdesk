@@ -57,6 +57,7 @@ pub enum ImportProblem {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginImportInput {
     Ready { document: String },
+    ClaudeManifest { document: String },
     TooLarge,
     ReadFailed,
 }
@@ -68,9 +69,23 @@ pub enum PluginInventory {
         imported_at: Option<u64>,
         entries: Vec<PluginEntry>,
     },
+    Declared {
+        manifest: ClaudeManifest,
+    },
     Invalid {
         problem: ImportProblem,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ClaudeManifest {
+    pub name: String,
+    pub version: Option<String>,
+    pub skills: usize,
+    pub commands: usize,
+    pub agents: usize,
+    pub hooks: usize,
+    pub mcp_servers: usize,
 }
 
 // Source URLs, identifiers, and paths are validated but never returned to the renderer.
@@ -118,6 +133,8 @@ struct ExportEntry {
 struct ExportInventory {
     installed: Vec<ExportEntry>,
     available: Vec<ExportEntry>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 pub(crate) fn safe_identifier(value: &str) -> bool {
@@ -143,6 +160,12 @@ fn parse(document: &str) -> Result<Vec<PluginEntry>, ImportProblem> {
     }
     let export: ExportInventory =
         serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)?;
+    if ["name", "plugins", "$schema"]
+        .iter()
+        .any(|key| export.other.contains_key(*key))
+    {
+        return Err(ImportProblem::Invalid);
+    }
     if export
         .installed
         .len()
@@ -185,9 +208,261 @@ fn parse(document: &str) -> Result<Vec<PluginEntry>, ImportProblem> {
     Ok(entries)
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PathDeclaration {
+    Path(String),
+    Paths(Vec<String>),
+}
+
+fn count_paths(
+    value: Option<PathDeclaration>,
+    valid: impl Fn(&str) -> bool,
+) -> Result<usize, ImportProblem> {
+    let paths = match value {
+        None => return Ok(0),
+        Some(PathDeclaration::Path(path)) => vec![path],
+        Some(PathDeclaration::Paths(paths)) => paths,
+    };
+    if paths.iter().any(|path| !valid(path)) {
+        return Err(ImportProblem::Invalid);
+    }
+    Ok(paths.len())
+}
+
+fn safe_path_declaration(path: &str) -> bool {
+    path.starts_with("./")
+        && path.len() <= 8192
+        && !path.chars().any(char::is_control)
+        && !path.split(['/', '\\']).any(|part| part == "..")
+        && !path.contains('\\')
+}
+
+struct UniqueDeclarations<V>(std::collections::BTreeMap<String, V>);
+
+impl<'de, V: Deserialize<'de>> Deserialize<'de> for UniqueDeclarations<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor<V>(std::marker::PhantomData<V>);
+        impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Visitor<V> {
+            type Value = UniqueDeclarations<V>;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("declarations with unique names")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut entries = std::collections::BTreeMap::new();
+                while let Some((key, value)) = map.next_entry::<String, V>()? {
+                    if entries.insert(key, value).is_some() {
+                        return Err(serde::de::Error::custom("duplicate declaration"));
+                    }
+                }
+                Ok(UniqueDeclarations(entries))
+            }
+        }
+        deserializer.deserialize_map(Visitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum InlineDeclaration {
+    Path(String),
+    Entries(UniqueDeclarations<serde_json::Value>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ComponentDeclaration {
+    Single(InlineDeclaration),
+    Multiple(Vec<InlineDeclaration>),
+}
+
+fn count_components(
+    value: Option<ComponentDeclaration>,
+    path_valid: impl Fn(&str) -> bool,
+    inline_entry_valid: impl Fn(&serde_json::Value) -> bool,
+) -> Result<usize, ImportProblem> {
+    let declarations = match value {
+        None => return Ok(0),
+        Some(ComponentDeclaration::Single(entry)) => vec![entry],
+        Some(ComponentDeclaration::Multiple(entries)) => entries,
+    };
+    declarations
+        .into_iter()
+        .try_fold(0usize, |count, entry| match entry {
+            InlineDeclaration::Path(path) if path_valid(&path) => Ok(count + 1),
+            InlineDeclaration::Entries(UniqueDeclarations(entries))
+                if entries
+                    .iter()
+                    .all(|(name, value)| safe_identifier(name) && inline_entry_valid(value)) =>
+            {
+                Ok(count + entries.len())
+            }
+            _ => Err(ImportProblem::Invalid),
+        })
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CommandDeclaration {
+    Paths(PathDeclaration),
+    Entries(UniqueDeclarations<InlineCommand>),
+}
+
+#[derive(Deserialize)]
+struct InlineCommand {
+    #[serde(default, deserialize_with = "optional_field")]
+    source: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    content: Option<String>,
+}
+
+fn count_commands(commands: Option<CommandDeclaration>) -> Result<usize, ImportProblem> {
+    match commands {
+        None => Ok(0),
+        Some(CommandDeclaration::Paths(paths)) => count_paths(Some(paths), safe_path_declaration),
+        Some(CommandDeclaration::Entries(UniqueDeclarations(entries))) => {
+            if entries.iter().any(|(name, entry)| {
+                !safe_identifier(name)
+                    || match (&entry.source, &entry.content) {
+                        (Some(source), None) => !safe_path_declaration(source),
+                        (None, Some(_)) => false,
+                        _ => true,
+                    }
+            }) {
+                return Err(ImportProblem::Invalid);
+            }
+            Ok(entries.len())
+        }
+    }
+}
+
+fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeManifestInput {
+    name: String,
+    #[serde(default, deserialize_with = "optional_field")]
+    version: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    skills: Option<PathDeclaration>,
+    #[serde(default, deserialize_with = "optional_field")]
+    commands: Option<CommandDeclaration>,
+    #[serde(default, deserialize_with = "optional_field")]
+    agents: Option<PathDeclaration>,
+    #[serde(default, deserialize_with = "optional_field")]
+    hooks: Option<ComponentDeclaration>,
+    #[serde(default, deserialize_with = "optional_field")]
+    mcp_servers: Option<ComponentDeclaration>,
+    #[serde(rename = "$schema", default, deserialize_with = "optional_field")]
+    schema: Option<String>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
+}
+
+fn parse_claude_manifest(document: &str) -> Result<ClaudeManifest, ImportProblem> {
+    if document.len() > MAX_IMPORT_BYTES {
+        return Err(ImportProblem::TooLarge);
+    }
+    let input: ClaudeManifestInput =
+        serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)?;
+    if !safe_identifier(&input.name)
+        || input
+            .version
+            .as_deref()
+            .is_some_and(|version| !safe_version(version))
+        || input
+            .schema
+            .as_deref()
+            .is_some_and(|schema| schema.contains("agent-plugins.org"))
+        || ["installed", "available", "plugins", "extensions"]
+            .iter()
+            .any(|key| input.other.contains_key(*key))
+    {
+        return Err(ImportProblem::Invalid);
+    }
+    let manifest = ClaudeManifest {
+        name: input.name,
+        version: input.version,
+        skills: count_paths(input.skills, |path| {
+            path == "." || safe_path_declaration(path)
+        })?,
+        commands: count_commands(input.commands)?,
+        agents: count_paths(input.agents, |path| {
+            safe_path_declaration(path) && path.ends_with(".md")
+        })?,
+        hooks: count_components(
+            input.hooks,
+            |path| safe_path_declaration(path) && path.ends_with(".json"),
+            |entry| {
+                entry.as_array().is_some_and(|items| {
+                    !items.is_empty()
+                        && items.iter().all(|group| {
+                            group
+                                .get("hooks")
+                                .and_then(serde_json::Value::as_array)
+                                .is_some_and(|handlers| {
+                                    !handlers.is_empty()
+                                        && handlers.iter().all(|handler| {
+                                            handler
+                                                .get("type")
+                                                .and_then(serde_json::Value::as_str)
+                                                .is_some_and(|kind| !kind.is_empty())
+                                        })
+                                })
+                        })
+                })
+            },
+        )?,
+        mcp_servers: count_components(
+            input.mcp_servers,
+            |path| {
+                (safe_path_declaration(path)
+                    && [".json", ".mcpb", ".dxt"]
+                        .iter()
+                        .any(|suffix| path.ends_with(suffix)))
+                    || (path.starts_with("https://")
+                        && path.len() <= 8192
+                        && !path.chars().any(char::is_control)
+                        && [".mcpb", ".dxt"]
+                            .iter()
+                            .any(|suffix| path.ends_with(suffix)))
+            },
+            |entry| entry.is_object(),
+        )?,
+    };
+    if [
+        manifest.skills,
+        manifest.commands,
+        manifest.agents,
+        manifest.hooks,
+        manifest.mcp_servers,
+    ]
+    .iter()
+    .sum::<usize>()
+        > MAX_ENTRIES
+    {
+        return Err(ImportProblem::TooMany);
+    }
+    Ok(manifest)
+}
+
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
         PluginImportInput::Ready { document } => import(document),
+        PluginImportInput::ClaudeManifest { document } => match parse_claude_manifest(document) {
+            Ok(manifest) => PluginInventory::Declared { manifest },
+            Err(problem) => PluginInventory::Invalid { problem },
+        },
         PluginImportInput::TooLarge => PluginInventory::Invalid {
             problem: ImportProblem::TooLarge,
         },
@@ -227,6 +502,63 @@ mod tests {
             "installPolicy": "AVAILABLE",
             "authPolicy": "ON_USE"
         })
+    }
+
+    #[test]
+    fn inspects_claude_manifest_without_disclosing_or_loading_components() {
+        let document = json!({
+            "name": "fixture-plugin", "version":"1.2.3",
+            "skills":["./fixture-private-skill", "./other-skill"],
+            "commands":{"status":{"source":"./fixture-private-command.md"}},
+            "agents":"./fixture-private-agent.md",
+            "hooks":["./fixture-private-hooks.json", {"PostToolUse":[{"hooks":[{"type":"command","command":"fixture-private-executable"}]}]}],
+            "mcpServers":{"server":{"command":"fixture-private-executable","env":{"SECRET":"fixture-private-token"}}}
+        });
+        let inventory = import_input(&PluginImportInput::ClaudeManifest {
+            document: document.to_string(),
+        });
+        assert_eq!(
+            inventory,
+            PluginInventory::Declared {
+                manifest: ClaudeManifest {
+                    name: "fixture-plugin".into(),
+                    version: Some("1.2.3".into()),
+                    skills: 2,
+                    commands: 1,
+                    agents: 1,
+                    hooks: 2,
+                    mcp_servers: 1,
+                }
+            }
+        );
+        let rendered = serde_json::to_string(&inventory).unwrap();
+        assert!(!rendered.contains("fixture-private"));
+        assert!(!rendered.contains("installed"));
+        assert!(!rendered.contains("enabled"));
+        for document in [
+            r#"{"name":"fixture","commands":{"a":{"source":"./a.md","content":"secret"}}}"#,
+            r#"{"name":"fixture","skills":false}"#,
+            r#"{"name":"fixture","skills":null}"#,
+            r#"{"name":"fixture","commands":{"status":{"content":"a"},"status":{"content":"b"}}}"#,
+            r#"{"name":"fixture","commands":{"status":{"content":"a","content":"b"}}}"#,
+            r#"{"name":"fixture","hooks":{"PostToolUse":[{}]}}"#,
+            r#"{"name":"fixture","hooks":{"PostToolUse":[{"hooks":[{"type":"command"}]}],"PostToolUse":[{"hooks":[{"type":"command"}]}]}}"#,
+            r#"{"name":"fixture","agents":"./../escape.md"}"#,
+            r#"{"name":"fixture","commands":[{"a":{"content":"x"}}]}"#,
+            r#"{"name":"fixture","installed":[],"available":[]}"#,
+            r#"{"name":"fixture","plugins":[]}"#,
+            r#"{"name":"fixture","$schema":"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"}"#,
+            r#"{"name":"fixture","name":"duplicate"}"#,
+        ] {
+            assert_eq!(
+                import_input(&PluginImportInput::ClaudeManifest {
+                    document: document.into()
+                }),
+                PluginInventory::Invalid {
+                    problem: ImportProblem::Invalid
+                }
+            );
+        }
     }
 
     #[test]
