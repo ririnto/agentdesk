@@ -52,7 +52,17 @@ See the [Agent Skills specification].
 
 ## Imported plugin inventory
 
-Open **Plugins** and choose a [Codex plugin list JSON export], a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
+In **Plugins**, enter an absolute folder path and choose **Inspect folder**.
+AgentDesk checks the root [Agent Plugins manifest](https://agent-plugins.org/specification)
+before reading skill metadata or counting MCP and hook declarations.
+An invalid or unsupported root stops inspection. Only an absent root permits
+a standalone Codex or Claude manifest. If both native manifests exist without
+a portable root, AgentDesk rejects the ambiguity.
+[Inline Codex settings](https://developers.openai.com/plugins/build/plugins)
+replace the legacy overlay as a whole. Neither changes portable discovery.
+Counts do not prove that a component can run. No plugin is activated.
+
+For single-file inspection choose a [Codex plugin list JSON export], a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
 AgentDesk reads only the selected file and does not start a provider.
 For Claude, the counts cover declarations in that file only.
 A marketplace entry can omit components declared in the plugin itself.

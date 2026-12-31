@@ -169,7 +169,25 @@ try {
   await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
   const plugins = page.getByRole("region", { name: "Plugin inventory" });
   const chooseInventory = plugins.getByRole("button", { name: "Choose Codex inventory JSON" });
-  await plugins.getByText("Choose a JSON file to inspect.", { exact: true }).waitFor();
+  await plugins.getByText("Choose a folder or JSON file to inspect.", { exact: true }).waitFor();
+  const packageRoot = join(await realpath(fixture), "package");
+  await mkdir(join(packageRoot, "skills", "report"), { recursive: true });
+  await writeFile(join(packageRoot, "skills", "report", "SKILL.md"), "---\nname: report\ndescription: Inspect a fixture\n---\nprivate-body");
+  await writeFile(join(packageRoot, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "reports", extensions: { "com.openai": { apps: "./private-app.json" } } }));
+  await writeFile(join(packageRoot, "mcp.json"), JSON.stringify({$schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json", mcpServers: { example: { type: "stdio", command: launcherFiles[0].path } }}));
+  const packageInput = plugins.getByRole("textbox", { name: "Plugin folder (absolute path)" });
+  await packageInput.fill(packageRoot);
+  await packageInput.press("Enter");
+  await plugins.getByText("Inline Codex settings").waitFor();
+  assert.deepEqual(await plugins.locator("dd").allTextContents(), ["1", "1", "0"]);
+  assert.ok(!(await plugins.textContent()).includes("private-"));
+  assert.equal(await packageInput.inputValue(), "");
+  await plugins.screenshot({ path: join(evidence, "portable-en.png") });
+  await packageInput.fill(join(packageRoot, "skills"));
+  await packageInput.press("Enter");
+  await plugins.getByRole("alert").waitFor();
+  assert.equal(await plugins.getByText("Inline Codex settings").count(), 0);
+
   await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
   const provider = page.getByRole("region", { name: "Codex catalog" });
   const readCatalog = provider.getByRole("button", { name: "Read local catalog" });
@@ -442,7 +460,7 @@ try {
   await plugins.getByText("Imported snapshot · runtime unverified", {exact:true}).waitFor();
   assert.equal(await plugins.getByText("fixture-plugin", {exact:true}).count(), 0);
   await plugins.getByRole("button", { name: "Clear imported inventory" }).press("Enter");
-  await plugins.getByText("Choose a JSON file to inspect.", { exact: true }).waitFor();
+  await plugins.getByText("Choose a folder or JSON file to inspect.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   const input = page.getByLabel("Git worktree folder");
   const open = page.getByRole("button", { name: "Open worktree" });
@@ -1694,6 +1712,15 @@ try {
   assert.equal(await compactPlugins.locator("dd").getByText("1", {exact:true}).count(), 5);
   assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
   await compactPlugins.screenshot({path:join(evidence,"claude-marketplace-ko.png")});
+  const compactPackage = compactPlugins.getByRole("textbox", {name:"플러그인 폴더(절대 경로)"});
+  await compactPackage.fill(packageRoot);
+  await compactPackage.press("Enter");
+  await compactPlugins.getByText("인라인 Codex 설정").waitFor();
+  assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
+  const metricRows = await compactPlugins.locator("dt").evaluateAll(labels => labels.map(label => label.getBoundingClientRect().top));
+  assert.equal(new Set(metricRows).size, 1);
+  await compactPlugins.screenshot({path:join(evidence,"portable-ko.png")});
+
   await selectInventory(afterDuplicate, compactChoose, inventoryFile);
   await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", {exact:true}).waitFor();
   const delayedInventory = join(fixture, "delayed-inventory.json");

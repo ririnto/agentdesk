@@ -189,7 +189,7 @@ function App() {
   async function update(operation: Request | { kind: "read_plugin_file"; file: File; format: PluginImportFormat }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_remote_catalog" || operation.kind === "observe_codex_plugin_detail" || operation.kind === "observe_codex_skills" || operation.kind === "observe_codex_mcp" || operation.kind === "observe_codex_subagents" || operation.kind === "observe_codex_workspace_capacity" || operation.kind === "observe_codex_mcp_config") ? "provider_read" : "workspace");
+    setPending(operation.kind === "read_plugin_file" || operation.kind === "import_plugin_inventory" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_remote_catalog" || operation.kind === "observe_codex_plugin_detail" || operation.kind === "observe_codex_skills" || operation.kind === "observe_codex_mcp" || operation.kind === "observe_codex_subagents" || operation.kind === "observe_codex_workspace_capacity" || operation.kind === "observe_codex_mcp_config") ? "provider_read" : "workspace");
     setError(undefined);
     try {
       const request: Request = operation.kind === "read_plugin_file"
@@ -416,6 +416,7 @@ function App() {
         </Suspense> : view && workspaceView === "plugins" ? <Suspense fallback={null}>
           <PluginCatalog inventory={view.plugins} text={text} language={language}
             unavailable={busy || composing} reading={pending === "plugin_import"}
+            inspect={root => void update({ kind: "import_plugin_inventory", input: { state: "directory", root } })}
             importFile={(file, format) => void update({ kind: "read_plugin_file", file, format })}
             clear={() => void update({ kind: "clear_plugin_inventory" })} />
         </Suspense> : active && view ? <>

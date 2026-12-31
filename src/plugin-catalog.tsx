@@ -1,21 +1,24 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { Copy } from "./copy";
-import type { PluginImportFormat, PluginInventory } from "./host";
+import type { PluginImportFormat, PluginInventory, PluginPackage } from "./host";
 
 const PAGE_SIZE = 20;
 
-export default function PluginCatalog({ inventory, text, language, unavailable, reading, importFile, clear }: {
+export default function PluginCatalog({ inventory, text, language, unavailable, reading, inspect, importFile, clear }: {
   inventory: PluginInventory | null;
   text: Copy;
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
+  inspect: (root: string) => void;
   importFile: (file: File, format: PluginImportFormat) => void;
   clear: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const chooseButton = useRef<HTMLButtonElement>(null);
   const chooseClaudeButton = useRef<HTMLButtonElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const focusAfterRead = useRef<HTMLElement | null>(null);
   const format = useRef<PluginImportFormat>("codex");
   const wasReading = useRef(false);
   const searchId = useId();
@@ -34,7 +37,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const disabled = reading || unavailable;
 
   useEffect(() => {
-    if (wasReading.current && !reading) (format.current === "codex" ? chooseButton : chooseClaudeButton).current?.focus();
+    if (wasReading.current && !reading) focusAfterRead.current?.focus();
     wasReading.current = reading;
   }, [reading]);
 
@@ -45,6 +48,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     setPage(0);
     setQuery("");
     setFilter("all");
+    focusAfterRead.current = (format.current === "codex" ? chooseButton : chooseClaudeButton).current;
     importFile(file, format.current);
   }
 
@@ -60,9 +64,19 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   return <section className="panel plugin-catalog" aria-label={text.pluginCatalog}>
     <h2>{text.pluginCatalog}</h2>
     <p>{text.pluginHelp}</p>
+    <form className="plugin-import" onSubmit={event => {
+      event.preventDefault();
+      if (!folder.current || disabled) return;
+      focusAfterRead.current = folder.current;
+      inspect(folder.current.value);
+      folder.current.value = "";
+    }}>
+      <input ref={folder} required autoComplete="off" spellCheck={false} aria-label={text.pluginFolder} placeholder={text.pluginFolder} disabled={disabled} />
+      <button type="submit" className="primary" disabled={disabled}>{text.pluginInspect}</button>
+    </form>
     <div className="plugin-import">
       <input ref={fileInput} type="file" hidden aria-label={text.pluginImport} accept=".json,application/json" disabled={disabled} onChange={chooseFile} />
-      <button ref={chooseButton} type="button" className="primary" disabled={disabled} onClick={() => selectFormat("codex")}>
+      <button ref={chooseButton} type="button" disabled={disabled} onClick={() => selectFormat("codex")}>
         {text.pluginImport}
       </button>
       <button ref={chooseClaudeButton} type="button" disabled={disabled} onClick={() => selectFormat("claude")}>{text.pluginClaudeImport}</button>
@@ -70,6 +84,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     </div>
     {reading ? <p role="status">{text.pluginReading}</p>
       : !inventory ? <p role="status">{text.pluginNotImported}</p>
+      : inventory.state === "portable" || inventory.state === "codex" ? <PackageDetails item={inventory} text={text} />
       : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : <>
         {inventory.state === "ready" ? <>
           <div className="plugin-provenance">
@@ -127,4 +142,30 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
         </>}
       </>}
   </section>;
+}
+
+function PackageDetails({ item, text }: { item: PluginPackage; text: Copy }) {
+  const overlay = item.state === "portable" ? item.overlay : null;
+  const features = item.state === "codex" ? item.features : overlay && "features" in overlay ? overlay.features : [];
+  return <div className="plugin-provenance" role="status">
+    <div className="plugin-row-heading">
+      <strong><bdi>{item.name}</bdi> · {item.state === "portable" ? `Agent Plugins ${item.schema}` : "Codex"}</strong>
+      <span>{text.pluginInstallationUnknown}</span>
+    </div>
+    {item.version && <span>{text.pluginVersion}: <bdi>{item.version}</bdi></span>}
+    {item.state === "portable" && <>
+      <dl className="subagent-summary">
+        {(["skills", "mcp", "hooks"] as const).map(key => {
+          const count = item[key];
+          return <div key={key}><dt>{text.packageFeatures[key]}</dt><dd>{count ? count.declared : text.packageUnavailable}
+            {count && count.skipped > 0 && <span> · {text.packageSkipped}: {count.skipped}</span>}
+          </dd></div>;
+        })}
+      </dl>
+      {item.ignored_fields > 0 && <span>{text.packageIgnored}: {item.ignored_fields}</span>}
+    </>}
+    {overlay && <strong>{text.packageOverlay[overlay.source]}</strong>}
+    {features.length > 0 && <span>{features.map(key => text.packageFeatures[key]).join(" · ")}</span>}
+    <p>{text.packageHelp}</p>
+  </div>;
 }

@@ -211,7 +211,7 @@ fn windows_link_count(file: &File) -> io::Result<u32> {
     Ok(unsafe { info.assume_init() }.NumberOfLinks)
 }
 
-fn open_root(root: &Path) -> io::Result<Dir> {
+pub(crate) fn open_root(root: &Path) -> io::Result<Dir> {
     if !root.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -270,7 +270,7 @@ fn open_skill(source: &Dir, directory: &str) -> Result<(Dir, BufReader<File>), S
     Ok((directory, BufReader::new(file)))
 }
 
-fn open_regular(directory: &Dir, name: &str) -> Result<File, SkillProblem> {
+pub(crate) fn open_regular(directory: &Dir, name: &str) -> Result<File, SkillProblem> {
     let metadata = directory.symlink_metadata(name).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             SkillProblem::MissingFile
@@ -403,7 +403,20 @@ fn read_openai_policy(skill_dir: &Dir) -> Result<bool, SkillProblem> {
 }
 
 fn scan_source(root: &Dir, source: SkillSource, entries: &mut Vec<SkillEntry>) -> SourceState {
-    let dir = match source_dir(root, source) {
+    visit_skills(source_dir(root, source), |directory, evidence| {
+        entries.push(SkillEntry {
+            source,
+            directory,
+            evidence,
+        })
+    })
+}
+
+pub(crate) fn visit_skills(
+    dir: io::Result<Dir>,
+    mut visit: impl FnMut(String, SkillEvidence),
+) -> SourceState {
+    let dir = match dir {
         Ok(dir) => dir,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return SourceState::Absent,
         Err(_) => return SourceState::Unavailable,
@@ -442,11 +455,7 @@ fn scan_source(root: &Dir, source: SkillSource, entries: &mut Vec<SkillEntry>) -
             Ok(metadata) => SkillEvidence::Valid { metadata },
             Err(problem) => SkillEvidence::Invalid { problem },
         };
-        entries.push(SkillEntry {
-            source,
-            directory: name,
-            evidence,
-        });
+        visit(name, evidence);
     }
     if partial {
         SourceState::Partial

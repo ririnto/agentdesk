@@ -305,6 +305,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .plugin-catalog { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .plugin-catalog p, .plugin-provenance span, .plugin-results dt { color: var(--muted); }
 .plugin-import { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .plugin-provenance { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
 .plugin-filters button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
 .plugin-results { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 8px; margin: 0; padding: 0; }
@@ -314,6 +315,8 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .plugin-results dl div { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 .plugin-results dd { margin: 0; }
 .subagent-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 12px; margin: 0; border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+.plugin-provenance .subagent-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 10px; background: var(--paper); font-size: .875rem; }
+.plugin-provenance .subagent-summary dd { font-size: 1.08rem; }
 .subagent-summary > div { min-width: 0; }
 .subagent-summary dt { color: var(--muted); }
 .subagent-summary dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
