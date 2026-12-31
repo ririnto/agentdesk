@@ -22,11 +22,14 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "installed" | "available">("all");
   const [page, setPage] = useState(0);
-  const entries = inventory?.state === "ready" ? inventory.entries : [];
-  const installed = entries.filter(entry => entry.installed).length;
-  const visible = entries.filter(entry =>
-    (filter === "all" || entry.installed === (filter === "installed"))
-    && [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const entries = inventory?.state === "ready" ? inventory.entries
+    : inventory?.state === "marketplace" ? inventory.entries
+    : inventory?.state === "declared" ? [{ manifest: inventory.manifest }] : [];
+  const installed = entries.filter(entry => "installed" in entry && entry.installed).length;
+  const search = query.trim().toLocaleLowerCase();
+  const visible = entries.filter(entry => "manifest" in entry
+    ? entry.manifest.name.toLocaleLowerCase().includes(search)
+    : (filter === "all" || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
 
@@ -67,35 +70,40 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     </div>
     {reading ? <p role="status">{text.pluginReading}</p>
       : !inventory ? <p role="status">{text.pluginNotImported}</p>
-      : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : inventory.state === "declared" ? <>
-        <div className="plugin-provenance"><strong>{text.pluginClaudeProvenance}</strong><span>{text.pluginClaudeHelp}</span></div>
-        <ul className="plugin-results"><li>
-          <div className="plugin-row-heading"><strong><bdi>{inventory.manifest.name}</bdi></strong><span>{text.pluginInstallationUnknown}</span></div>
-          <dl>
-            <div><dt>{text.pluginVersion}</dt><dd><bdi>{inventory.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
-            {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{inventory.manifest[key]}</dd></div>)}
-          </dl>
-        </li></ul>
-      </> : <>
-        <div className="plugin-provenance">
-          <strong>{text.pluginProvenance}</strong>
-          <span>{text.pluginImportedAt}: {date}</span>
-          <span>{text.pluginSourceTime}</span>
-        </div>
-        <div className="actions plugin-filters">
-          {(["all", "installed", "available"] as const).map(item => {
-            const label = item === "all" ? text.pluginAll : item === "installed" ? text.pluginInstalled : text.pluginAvailable;
-            const count = item === "all" ? entries.length : item === "installed" ? installed : entries.length - installed;
-            return <button key={item} type="button" aria-pressed={filter === item} onClick={() => { setFilter(item); setPage(0); }}>
-              {label} · {count}
-            </button>;
-          })}
-        </div>
-        <label htmlFor={searchId}>{text.pluginSearch}</label>
-        <input id={searchId} type="search" value={query} onChange={event => { setQuery(event.currentTarget.value); setPage(0); }} />
+      : inventory.state === "invalid" ? <p role="alert">{text.pluginImportProblems[inventory.problem]}</p> : <>
+        {inventory.state === "ready" ? <>
+          <div className="plugin-provenance">
+            <strong>{text.pluginProvenance}</strong>
+            <span>{text.pluginImportedAt}: {date}</span>
+            <span>{text.pluginSourceTime}</span>
+          </div>
+          <div className="actions plugin-filters">
+            {(["all", "installed", "available"] as const).map(item => {
+              const label = item === "all" ? text.pluginAll : item === "installed" ? text.pluginInstalled : text.pluginAvailable;
+              const count = item === "all" ? entries.length : item === "installed" ? installed : entries.length - installed;
+              return <button key={item} type="button" aria-pressed={filter === item} onClick={() => { setFilter(item); setPage(0); }}>
+                {label} · {count}
+              </button>;
+            })}
+          </div>
+        </> : <div className="plugin-provenance">
+          <strong>{inventory.state === "marketplace" ? <>{text.pluginMarketProvenance} · <bdi>{inventory.name}</bdi></> : text.pluginClaudeProvenance}</strong>
+          <span>{text.pluginClaudeHelp}</span>
+        </div>}
+        {inventory.state !== "declared" && <>
+          <label htmlFor={searchId}>{text.pluginSearch}</label>
+          <input id={searchId} type="search" value={query} onChange={event => { setQuery(event.currentTarget.value); setPage(0); }} />
+        </>}
         {visible.length === 0 ? <p role="status">{entries.length === 0 ? text.pluginEmpty : text.pluginNoMatches}</p> : <>
           <ul className="plugin-results">
-            {visible.slice(page * PAGE_SIZE, last).map(entry => <li key={entry.id}>
+            {visible.slice(page * PAGE_SIZE, last).map(entry => "manifest" in entry ? <li key={entry.manifest.name}>
+              <div className="plugin-row-heading"><strong><bdi>{entry.manifest.name}</bdi></strong><span>{text.pluginInstallationUnknown}</span></div>
+              <dl>
+                {"source" in entry && <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>}
+                <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
+                {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{entry.manifest[key]}</dd></div>)}
+              </dl>
+            </li> : <li key={entry.id}>
               <div className="plugin-row-heading">
                 <strong><bdi>{entry.name}</bdi></strong>
                 <span>{entry.installed ? text.pluginInstalled : text.pluginAvailable}</span>
