@@ -24,6 +24,7 @@ pub struct WorktreeEvidence {
     pub changes: Vec<Change>,
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub upstream: Option<Upstream>,
+    pub checkout: Option<CheckoutIdentity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -31,6 +32,12 @@ pub struct WorktreeEvidence {
 pub enum DiffPreview {
     Ready { text: String, truncated: bool },
     Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckoutIdentity {
+    pub commit: crate::integration::GitId,
+    pub tree: crate::integration::GitId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -160,6 +167,12 @@ impl Worktree {
                 // Keep history tied to the HEAD that produced the status snapshot.
                 recent_commits: head.and_then(|oid| recent_commits(Path::new(&root), oid)),
                 upstream: upstream.map(|name| Upstream { name, divergence }),
+                checkout: head
+                    .and_then(|oid| crate::integration::GitId::try_from(oid.to_owned()).ok())
+                    .and_then(|commit| {
+                        let (tree, _) = commit_identity(Path::new(&root), &commit)?;
+                        Some(CheckoutIdentity { commit, tree })
+                    }),
             },
             root,
             branch,

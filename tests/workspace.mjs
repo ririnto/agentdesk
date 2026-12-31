@@ -450,6 +450,13 @@ try {
   const upstream = page.locator(".upstream-status");
   await upstream.getByText("tracking", { exact: true }).waitFor();
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "0", "0"]);
+  const checkout = page.locator(".checkout-identity");
+  await checkout.getByText("Committed checkout", { exact: true }).press("Enter");
+  const gitIdentity = path => ["HEAD", "HEAD^{tree}"].map(ref =>
+    execFileSync("git", ["-C", path, "rev-parse", ref], { encoding: "utf8" }).trim());
+  const initialIdentity = gitIdentity(atlas);
+  assert.deepEqual(await checkout.locator("dd code").allTextContents(), initialIdentity);
+  await checkout.screenshot({ path: join(evidence, "checkout-identity-en.png") });
   await page.getByLabel("Request draft").fill("Explain the sample parser.");
   await page.keyboard.press("Control+k");
   const initialSwitcher = page.getByRole("dialog", { name: "Switch worktree" });
@@ -489,6 +496,9 @@ try {
   await recentCommits.getByText("Update the fictional guide", { exact: true }).waitFor();
   assert.equal(await recentCommits.locator(".row-patch").count(), 0);
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "1", "0"]);
+  const refreshedIdentity = gitIdentity(atlas);
+  assert.notEqual(refreshedIdentity[0], initialIdentity[0]);
+  assert.deepEqual(await checkout.locator("dd code").allTextContents(), refreshedIdentity);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
   const beforeSettingsWorkspace = await documentBounds(page.locator(".layout"));
   await settings.click();
@@ -510,6 +520,8 @@ try {
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await upstream.waitFor({ state: "hidden" });
   await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
+  await checkout.getByText("No committed checkout could be read.").waitFor();
+  assert.equal(await checkout.locator("dd").count(), 0);
   await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
   await portInput.fill(String(await host.providerPort));
   assert.equal(await configMcp.getByRole("listitem").count(), 0);
@@ -679,6 +691,11 @@ try {
   assert.equal(await compact.getByLabel("요청 초안").inputValue(), "Explain the sample parser.");
   await compact.getByRole("button", { name: "새로 고침" }).click();
   await compact.getByText("업스트림 브랜치", { exact: true }).waitFor();
+  const compactCheckout = compact.locator(".checkout-identity");
+  await compactCheckout.getByText("커밋된 체크아웃", { exact: true }).press("Enter");
+  assert.deepEqual(await compactCheckout.locator("dd code").allTextContents(), gitIdentity(atlas));
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
   const [upstreamRow, aheadRow, behindRow] = await compact.locator(".upstream-status > div").evaluateAll(
     groups => groups.map(group => group.getBoundingClientRect().top)
@@ -705,6 +722,7 @@ try {
   await compactSettings.getByRole("button", { name: "완료" }).click();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
+  await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko-dark.png") });
   await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
   const links = compact.getByRole("region", { name: "연결된 워크트리" });
   await links.getByRole("button", { name: /review/ }).waitFor();
@@ -719,6 +737,8 @@ try {
   await linkedSearch.press("Enter");
   await linkedSwitcher.waitFor({ state: "hidden" });
   await compact.getByRole("heading", { name: "atlas-review" }).waitFor();
+  assert.deepEqual(await compactCheckout.locator("dd code").allTextContents(), gitIdentity(linked));
+  assert.notEqual(gitIdentity(linked)[1], refreshedIdentity[1]);
   const linkedButton = compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas-review/ });
   await compact.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
   assert.equal(await linkedButton.getAttribute("aria-pressed"), "true");

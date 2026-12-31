@@ -138,6 +138,7 @@ export type Snapshot = {
   staged_diff: DiffPreview | null;
   staged_path_diff: { row: number; patch: DiffPreview } | null;
   commit_diff: { id: string; patch: DiffPreview } | null;
+  active_checkout: { commit: string; tree: string } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
