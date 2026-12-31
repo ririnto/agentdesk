@@ -139,7 +139,7 @@ pub(crate) struct ScannedSkills {
 }
 
 #[cfg(unix)]
-fn root_identity(dir: &Dir) -> io::Result<(u64, u64)> {
+pub(crate) fn root_identity(dir: &Dir) -> io::Result<(u64, u64)> {
     let metadata = dir.dir_metadata()?;
     let inode = MetadataExt::ino(&metadata);
     if inode == 0 {
@@ -149,7 +149,7 @@ fn root_identity(dir: &Dir) -> io::Result<(u64, u64)> {
 }
 
 #[cfg(windows)]
-fn root_identity(dir: &Dir) -> io::Result<(u64, [u8; 16])> {
+pub(crate) fn root_identity(dir: &Dir) -> io::Result<(u64, [u8; 16])> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
