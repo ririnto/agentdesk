@@ -471,11 +471,26 @@ fn git_command(path: &Path, args: &[&str]) -> Command {
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(path)
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
         .env("GIT_NO_LAZY_FETCH", "1");
+    for name in [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+    ] {
+        command.env_remove(name);
+    }
     command
 }
 
@@ -672,6 +687,81 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn checkout_evidence_ignores_external_git_object_storage() {
+        use crate::integration::GitId;
+
+        if let Some(root) = std::env::var_os("AGENTDESK_TEST_SELECTED_REPOSITORY") {
+            let root = Path::new(&root);
+            let foreign =
+                GitId::try_from(std::env::var("AGENTDESK_TEST_FOREIGN_COMMIT").unwrap()).unwrap();
+            let local =
+                GitId::try_from(std::env::var("AGENTDESK_TEST_LOCAL_COMMIT").unwrap()).unwrap();
+            assert!(commit_identity(root, &foreign).is_none());
+            assert!(commit_identity(root, &local).is_some());
+            fs::write(root.join("verified"), []).unwrap();
+            return;
+        }
+
+        let selected = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        for (repo, content) in [(&selected, "selected"), (&external, "external")] {
+            setup_git(repo.path(), &["init", "-q", "-b", "main", "--template="]);
+            fs::write(repo.path().join("fixture.txt"), content).unwrap();
+            setup_git(repo.path(), &["add", "fixture.txt"]);
+            setup_git(
+                repo.path(),
+                &[
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--no-gpg-sign",
+                    "-qm",
+                    "fixture",
+                ],
+            );
+        }
+        let head = |repo: &tempfile::TempDir| {
+            String::from_utf8(git(repo.path(), &["rev-parse", "HEAD"]).unwrap().stdout)
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        let local = head(&selected);
+        let foreign = head(&external);
+        assert_ne!(local, foreign);
+        assert!(
+            commit_identity(selected.path(), &GitId::try_from(local.clone()).unwrap()).is_some()
+        );
+        assert!(
+            commit_identity(selected.path(), &GitId::try_from(foreign.clone()).unwrap()).is_none()
+        );
+
+        let objects = external.path().join(".git/objects");
+        for name in ["GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"] {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "git::tests::checkout_evidence_ignores_external_git_object_storage",
+                    "--nocapture",
+                ])
+                .env("AGENTDESK_TEST_SELECTED_REPOSITORY", selected.path())
+                .env("AGENTDESK_TEST_LOCAL_COMMIT", &local)
+                .env("AGENTDESK_TEST_FOREIGN_COMMIT", &foreign)
+                .env(name, &objects)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            fs::remove_file(selected.path().join("verified")).unwrap();
+        }
     }
 
     #[test]
