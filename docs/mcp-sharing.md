@@ -30,12 +30,15 @@ With that release already installed on Unix, run:
 CODEGRAPH_BIN="$(command -v codegraph)" cargo test --locked --test mcp_worktrees -- --ignored
 ```
 
-The one-minute test creates two commits in disposable linked worktrees, indexes them under a temporary home and disables the daemon, watcher and telemetry. On macOS, using the first checkout as the shared working directory originally returned `alpine-copper` for **both** calls. With lease routing, concurrent queries for `checkoutReport` returned `alpine-copper` and `coastal-cedar` respectively, matching `git show HEAD:report.ts` in each checkout. The second lease still returned its own source after the first closed. A private agent could not override the checkout.
+The test has a one-minute deadline. It creates two commits in disposable linked worktrees, indexes them under a temporary home and disables the daemon, watcher and telemetry. It first checks isolated STDIO: one child per checkout, with no path argument. Both concurrent queries for `checkoutReport` must match `git show HEAD:report.ts` in their respective checkouts.
+
+On macOS, using the first checkout as the shared working directory originally returned `alpine-copper` for **both** calls. With lease routing, shared STDIO returned the same source as isolated STDIO: `alpine-copper` and `coastal-cedar` respectively. The second lease still returned its own source after the first closed. A private agent could not override the shared checkout selection.
 
 CodeGraph 1.6.7 serves STDIO. The HTTP test uses the MCP SDK's loopback HTTP service in front of a separate CodeGraph child with no default project.
 Before the HTTP fix, the second lease could request the first checkout and receive `alpine-copper`.
 Both direct and private agent calls now reject that argument and return `coastal-cedar` for the second checkout.
 Moving the checkout's index stops calls on both transports.
+The permission checks use the same arguments as successful calls, including the explicit HTTP path, so a routing error cannot stand in for a denied grant.
 
 For HTTP bridges exposing `codegraph_explore`, supply the exact checkout root as `projectPath` on each call.
 AgentDesk checks the argument against the lease and checks the local index before dispatch. It does not fill in missing paths for HTTP.

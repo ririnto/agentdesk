@@ -94,8 +94,12 @@ async fn connect(b: &mut Broker, s: &Session) -> String {
     b.connect(s, &row.name, &row.revision).await.unwrap()
 }
 
-fn query() -> Map<String, Value> {
-    Map::from_iter([("query".into(), json!("checkoutReport"))])
+fn query(path: Option<&Path>) -> Map<String, Value> {
+    let mut args = Map::from_iter([("query".into(), json!("checkoutReport"))]);
+    if let Some(path) = path {
+        args.insert("projectPath".into(), json!(path));
+    }
+    args
 }
 
 fn check_source(reply: CallToolResult, expected: &str, other: &str) {
@@ -117,12 +121,8 @@ async fn verify(
     lease: &str,
     expected: &str,
     other: &str,
-    http: bool,
+    args: Map<String, Value>,
 ) {
-    let mut args = query();
-    if http {
-        args.insert("projectPath".into(), json!(s.workspace));
-    }
     let reply = broker
         .call(s, lease, TOOL, args)
         .unwrap()
@@ -144,16 +144,17 @@ async fn private_stream(
     let _server = server.unwrap();
     let client = client.unwrap();
     let params = |args| CallToolRequestParams::new(TOOL).with_arguments(args);
-    let mut wrong = query();
-    wrong.insert("projectPath".into(), json!(wrong_checkout));
-    assert!(client.call_tool(params(wrong)).await.is_err());
-    let mut args = query();
-    if let Some(path) = explicit {
-        assert!(client.call_tool(params(query())).await.is_err());
-        args.insert("projectPath".into(), json!(path));
+    assert!(
+        client
+            .call_tool(params(query(Some(wrong_checkout))))
+            .await
+            .is_err()
+    );
+    if explicit.is_some() {
+        assert!(client.call_tool(params(query(None))).await.is_err());
     }
     check_source(
-        client.call_tool(params(args)).await.unwrap(),
+        client.call_tool(params(query(explicit))).await.unwrap(),
         expected,
         other,
     );
@@ -162,7 +163,16 @@ async fn private_stream(
 async fn exercise(endpoint: Definition, sessions: &[Session; 2], markers: &[String; 2]) {
     let [a, b] = sessions;
     let [first, second] = markers;
+    let isolated = matches!(
+        endpoint,
+        Definition::Stdio {
+            process: ProcessMode::Isolated,
+            ..
+        }
+    );
     let http = matches!(endpoint, Definition::Http { .. });
+    let first_query = || query(http.then_some(a.workspace.as_path()));
+    let second_query = || query(http.then_some(b.workspace.as_path()));
     let mut broker = Broker::default();
     broker
         .configure(a, Scope::Project, "index", Some(endpoint))
@@ -172,31 +182,37 @@ async fn exercise(endpoint: Definition, sessions: &[Session; 2], markers: &[Stri
     let y = connect(&mut broker, b).await;
     let allow = || [TOOL.to_owned()].into();
     broker.grant(a, &x, allow()).unwrap();
-    for lease in [&x, &y] {
+    // Each request would route correctly for the lease owner with a grant.
+    for (lease, args) in [(&x, first_query()), (&y, second_query())] {
         assert!(matches!(
-            broker.call(b, lease, TOOL, query()),
+            broker.call(b, lease, TOOL, args),
             Err(Problem::Denied)
         ));
     }
     broker.grant(b, &y, allow()).unwrap();
     if !http {
-        assert_eq!(broker.list(a)[0].connection.as_ref().unwrap().consumers, 2);
+        assert_eq!(
+            broker.list(a)[0].connection.as_ref().unwrap().consumers,
+            if isolated { 1 } else { 2 }
+        );
     }
     tokio::join!(
-        verify(&broker, a, &x, first, second, http),
-        verify(&broker, b, &y, second, first, http)
+        verify(&broker, a, &x, first, second, first_query()),
+        verify(&broker, b, &y, second, first, second_query())
     );
     broker.grant(a, &x, Default::default()).unwrap();
     assert!(matches!(
-        broker.call(a, &x, TOOL, query()),
+        broker.call(a, &x, TOOL, first_query()),
         Err(Problem::Denied)
     ));
     broker.end(a).await;
-    verify(&broker, b, &y, second, first, http).await;
-    let mut wrong = query();
-    wrong.insert("projectPath".into(), json!(a.workspace));
+    verify(&broker, b, &y, second, first, second_query()).await;
+    if isolated {
+        broker.end(b).await;
+        return;
+    }
     assert!(matches!(
-        broker.call(b, &y, TOOL, wrong),
+        broker.call(b, &y, TOOL, query(Some(&a.workspace))),
         Err(Problem::Denied)
     ));
     private_stream(
@@ -210,10 +226,8 @@ async fn exercise(endpoint: Definition, sessions: &[Session; 2], markers: &[Stri
     let index = b.workspace.join(".codegraph");
     let moved = b.workspace.join("moved-index");
     std::fs::rename(&index, &moved).unwrap();
-    let mut args = query();
-    args.insert("projectPath".into(), json!(b.workspace));
     assert!(matches!(
-        broker.call(b, &y, TOOL, args),
+        broker.call(b, &y, TOOL, second_query()),
         Err(Problem::Stale)
     ));
     std::fs::rename(moved, index).unwrap();
@@ -264,6 +278,12 @@ async fn acceptance() {
         session: uuid::Uuid::new_v4().to_string(),
     });
     let markers = [one, two];
+    exercise(
+        stdio(&home, &bin, ProcessMode::Isolated),
+        &sessions,
+        &markers,
+    )
+    .await;
     exercise(
         stdio(
             &home,
