@@ -48,6 +48,24 @@ fn catalog_fixture() -> io::Result<u16> {
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                } else if request["method"] == "config/read" {
+                    let root = request["params"]["cwd"].as_str().unwrap();
+                    assert_eq!(
+                        request["params"],
+                        json!({"cwd":root,"includeLayers":false,"excludeOrigins":false})
+                    );
+                    let configured = PathBuf::from(root)
+                        .file_name()
+                        .is_some_and(|name| name != "orbit");
+                    let origins = if configured {
+                        json!({"agents.max_concurrent_threads_per_session":{"name":{"type":"user","file":"/fixture-private-marker"},"version":"fixture"}})
+                    } else {
+                        json!({})
+                    };
+                    socket.send(Message::Text(json!({"id":2,"result":{
+                        "config":{"agents":{"max_concurrent_threads_per_session":2},"token":"fixture-private-marker"},
+                        "origins":origins
+                    }}).to_string().into())).unwrap();
                 } else if request["method"] == "thread/list" {
                     let parent = request["params"]["parentThreadId"].as_str().unwrap();
                     assert_eq!(

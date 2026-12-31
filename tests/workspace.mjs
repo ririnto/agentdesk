@@ -231,7 +231,7 @@ try {
   assert.equal(await lifecycleCount("Not loaded"), "1");
   assert.equal(await lifecycleCount("System error"), "1");
   assert.equal(await lifecycleCount("Unknown"), "1");
-  assert.equal(await lifecycleCount("Configured concurrency"), "Not reported");
+  assert.equal(await lifecycleCount("Session runtime limit"), "Not reported");
   assert.equal(await lifecycleCount("Terminal outcome"), "Not reported");
 
   assert.ok(!(await subagents.textContent()).includes("fixture-private-marker"));
@@ -343,6 +343,25 @@ try {
   await input.fill(atlas);
   await input.press("Enter");
   await page.getByRole("heading", { name: "atlas" }).waitFor();
+  await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
+  await portInput.fill(String(await host.providerPort));
+  const capacity = provider.getByRole("region", { name: "Workspace configured concurrency" });
+  const capacityRead = capacity.getByRole("button", { name: "Read configured concurrency" });
+  const capacityConsent = capacity.getByRole("checkbox");
+  assert.ok(await capacityRead.isDisabled());
+  await capacityConsent.press("Space");
+  assert.ok(await capacityRead.isEnabled());
+  await portInput.fill("0");
+  assert.ok(await capacityRead.isDisabled());
+  await portInput.fill(String(await host.providerPort));
+  assert.ok(!(await capacityConsent.isChecked()));
+  await capacityConsent.press("Space");
+  await capacityRead.press("Enter");
+  await capacity.locator("dd").getByText("2", { exact: true }).waitFor();
+  assert.ok(!(await capacity.textContent()).includes("fixture-private-marker"));
+  assert.ok(await capacityRead.isDisabled());
+  await capacity.screenshot({ path: join(evidence, "workspace-capacity-en.png") });
+  await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   const worktreeRail = page.getByRole("navigation", { name: "Worktrees" });
   const atlasRailButton = worktreeRail.getByRole("button", { name: "atlas main" });
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
@@ -409,6 +428,16 @@ try {
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await upstream.waitFor({ state: "hidden" });
   await recentCommits.getByText("No commits yet.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
+  await portInput.fill(String(await host.providerPort));
+  assert.equal(await capacity.locator("dd").count(), 0);
+  assert.ok(await capacityRead.isDisabled());
+  await capacityConsent.check();
+  await capacityRead.press("Enter");
+  await capacity.locator("dd").getByText("Not reported", { exact: true }).waitFor();
+  await capacity.getByRole("button", { name: "Clear configured concurrency" }).press("Enter");
+  await capacity.locator("dd").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   await page.getByLabel("Request draft").fill("Review the fictional guide.");
   const repositoryOverview = page.getByRole("button", { name: "Repositories", exact: true });
   await repositoryOverview.press("Enter");
@@ -1250,6 +1279,13 @@ try {
   assert.equal(await compactLifecycle.getByText("승인 대기", {exact:true}).locator("..").locator("dd").textContent(), "1");
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSubagents.screenshot({path:join(evidence,"subagents-ko.png")});
+  const compactCapacity = compactProvider.getByRole("region", { name: "작업공간 설정 병렬도" });
+  await compactCapacity.getByRole("checkbox").check();
+  await compactCapacity.getByRole("button", { name: "설정 병렬도 읽기" }).press("Enter");
+  await compactCapacity.locator("dd").waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactCapacity.screenshot({ path: join(evidence, "workspace-capacity-ko.png") });
+
 
 
   await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");

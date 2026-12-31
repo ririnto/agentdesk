@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexSubagentEntry, CodexSubagentObservation } from "./host";
+import type { CodexSubagentEntry, CodexSubagentObservation, CodexWorkspaceCapacity } from "./host";
 
 function LifecycleSummary({ entries, partial, text }: { entries: CodexSubagentEntry[]; partial: boolean; text: Copy }) {
   const active = entries.filter(entry => entry.status.type === "active");
@@ -94,5 +94,46 @@ export default function SubagentObservation({ observation, text, language, port,
           </li>)}</ul>}
       </>)}
     </div>
+  </section>;
+}
+
+export function WorkspaceCapacity({ observation, workspaceRoot, text, language, port, validPort, unavailable, reading, read, clear }: {
+  observation: CodexWorkspaceCapacity | null;
+  workspaceRoot: string | undefined;
+  text: Copy;
+  language: "english" | "korean";
+  port: number;
+  validPort: boolean;
+  unavailable: boolean;
+  reading: boolean;
+  read: (port: number, root: string) => void;
+  clear: () => void;
+}) {
+  const helpId = useId();
+  const [consent, setConsent] = useState(false);
+  const evidence = observation?.port === port ? observation.evidence : undefined;
+  return <section className="provider-skills" aria-label={text.capacityHeading}>
+    <h3>{text.capacityHeading}</h3>
+    <p id={helpId}>{text.capacityHelp}</p>
+    {workspaceRoot ? <>
+      <p className="path"><bdi>{workspaceRoot}</bdi></p>
+      <label className="provider-consent"><input type="checkbox" checked={consent} aria-describedby={helpId}
+        disabled={!validPort || unavailable} onChange={event => setConsent(event.currentTarget.checked)} />{text.capacityConsent}</label>
+      <div className="actions">
+        <button type="button" disabled={!validPort || !consent || unavailable}
+          onClick={() => { setConsent(false); read(port, workspaceRoot); }}>{text.capacityRead}</button>
+        {observation && <button type="button" disabled={unavailable} onClick={clear}>{text.capacityClear}</button>}
+      </div>
+      <div className="mcp-diagnostics-result" aria-live="polite" aria-busy={reading}>
+        {evidence && !reading && (evidence.state === "unavailable" ?
+          <p role="alert">{text.providerStages[evidence.stage]}: {text.providerProblems[evidence.problem.kind]}</p> : <>
+          <dl className="subagent-summary"><div><dt>{text.capacityHeading}</dt><dd>{evidence.entries[0] ?? text.mcpUnknown}</dd></div></dl>
+          <div className="plugin-provenance">
+            <span><bdi>ws://127.0.0.1:{evidence.port}/</bdi></span>
+            <span>{text.providerObservedAt}: {evidence.observed_at === null ? text.providerUnknownTime : new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(evidence.observed_at * 1000))}</span>
+          </div>
+        </>)}
+      </div>
+    </> : <p>{text.capacityNoWorkspace}</p>}
   </section>;
 }

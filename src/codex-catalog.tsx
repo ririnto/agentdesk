@@ -1,16 +1,18 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence, CodexMcpEntry, CodexSkillEntry, CodexSubagentObservation } from "./host";
+import type { CodexCatalogEvidence, CodexMcpEntry, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
-import SubagentObservation from "./subagent-observation";
+import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
 const PAGE_SIZE = 20;
 
-export default function CodexCatalog({ evidence, skills, mcp, subagents, text, language, unavailable, reading, read, clear, readSkills, clearSkills, readMcp, clearMcp, readSubagents, clearSubagents }: {
+export default function CodexCatalog({ evidence, skills, mcp, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readSkills, clearSkills, readMcp, clearMcp, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   evidence: CodexCatalogEvidence | null;
   skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
   subagents: CodexSubagentObservation | null;
+  capacity: CodexWorkspaceCapacity | null;
+  workspaceRoot: string | undefined;
   text: Copy;
   language: "english" | "korean";
   unavailable: boolean;
@@ -23,6 +25,8 @@ export default function CodexCatalog({ evidence, skills, mcp, subagents, text, l
   clearMcp: () => void;
   readSubagents: (port: number, parent: string) => void;
   clearSubagents: () => void;
+  readCapacity: (port: number, root: string) => void;
+  clearCapacity: () => void;
 }) {
   const portId = useId();
   const searchId = useId();
@@ -123,6 +127,9 @@ export default function CodexCatalog({ evidence, skills, mcp, subagents, text, l
       </>}
     </section>}
     <SubagentObservation key={portText + "-subagents"} observation={subagents} text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading} read={readSubagents} clear={clearSubagents} />
+    <WorkspaceCapacity key={JSON.stringify([portText, workspaceRoot])} observation={capacity} workspaceRoot={workspaceRoot}
+      text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading}
+      read={readCapacity} clear={clearCapacity} />
     <McpDiagnostics key={portText} evidence={mcp} text={text} language={language} port={port} validPort={validPort} unavailable={unavailable} reading={reading} read={readMcp} clear={clearMcp} />
   </section>;
 }
