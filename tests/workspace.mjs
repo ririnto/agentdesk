@@ -1426,7 +1426,9 @@ try {
   await writeFile(join(sharedSkill, "scripts", "tool.sh"), '#!/bin/sh\nprintf ran > "$(dirname "$0")/executed"\n', { mode: 0o755 });
   const sharedFile = join(sharedSkill, "SKILL.md");
   await writeFile(sharedFile, "---\nname: sample-skill\ndescription: Inspect fictional changes\ncompatibility: Git\n---\n# Fictional first instructions\n<script>window.skillExecuted=true</script>\n");
-  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\n---\nDifferent fictional body.");
+  await mkdir(join(sharedSkill, "agents"));
+  await writeFile(join(sharedSkill, "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n");
+  await writeFile(join(claudeSkill, "SKILL.md"), "---\nname: sample-skill\ndescription: Claude project variant\nuser-invocable: false\n---\nDifferent fictional body.");
   await writeFile(join(invalidSkill, "SKILL.md"), "---\nname: wrong-name\ndescription: Invalid metadata fixture\n---\nInvalid body.");
   const outsideHardlink = join(fixture, "outside-hardlink.md");
   await writeFile(outsideHardlink, "---\nname: hardlink-skill\ndescription: Hardlink fixture must not be displayed\n---\nOutside body.");
@@ -1448,6 +1450,12 @@ try {
   const scanSkills = skillCatalog.getByRole("button", { name: "프로젝트 스킬 검색" });
   await scanSkills.press("Enter");
   await skillCatalog.getByText("Inspect fictional changes", { exact: true }).waitFor();
+  const sharedPolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Inspect fictional changes"});
+  const claudePolicyRow = skillCatalog.getByRole("listitem").filter({hasText:"Claude project variant"});
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
+  await sharedPolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"모델 자동 호출"}).getByText("메타데이터상 허용", {exact:true}).waitFor();
+  await claudePolicyRow.locator("dl > div").filter({hasText:"사용자 호출"}).getByText("메타데이터상 비활성화", {exact:true}).waitFor();
   await skillCatalog.getByText("잘못된 메타데이터", { exact: true }).waitFor();
   assert.equal(await skillCatalog.getByText("유효한 메타데이터", { exact: true }).count(), 2);
   assert.equal(await skillCatalog.getByText("Outside fixture must not be displayed", { exact: true }).count(), 0);

@@ -33,7 +33,7 @@ export type SkillSource = "shared" | "claude_project";
 export type SkillSourceState = "absent" | "ready" | "partial" | "unavailable";
 export type SkillProblem = "missing_file" | "unavailable" | "invalid_metadata" | "too_large";
 export type SkillEntry = { source: SkillSource; directory: string } & (
-  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null } }
+  | { state: "valid"; metadata: { name: string; description: string; compatibility: string | null; invocation: { model_invocable: boolean; user_invocable: boolean } } }
   | { state: "invalid"; problem: SkillProblem }
 );
 export type SkillInventory = {
