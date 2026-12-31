@@ -41,8 +41,11 @@ through real disposable Git worktrees and independent Rust compiler tests.
 The bug and feature verifiers exercise changed and existing behavior.
 The performance fixture checks a comparator-call bound, not model speed.
 Each baseline must fail the relevant test before the candidate can pass.
-The two fake arms deliberately perform the same local edit; they do not
-exercise Bash or a structured provider.
+Each arm gets the same trusted replacement. The structured arm writes the file
+directly. The shell arm launches Bash without profiles or inherited startup
+files and passes the replacement as data to a fixed `printf` command.
+It uses `/bin/bash` on Unix and Git for Windows' `bin/bash.exe` under
+`Program Files`. Missing Bash stops the batch rather than changing the arm.
 No live model, provider credential or network operation is used.
 
 The coordinator holds the assignment and sends an opaque artifact ID, task
@@ -58,15 +61,29 @@ Interrupted batches fail closed; durable partial receipts remain future work.
 Model usage, cost, tool calls and peak memory are unavailable, not zero.
 The synthetic policy label identifies the local fixture workflow, not an
 enforced production sandbox or memory budget.
-The runner removes inherited Git-specific environment variables only from
-its Git subprocesses before setting fixture configuration.
-The deadline governs the compiler and verifier processes using elapsed
+The runner removes `BASH_ENV` from its subprocesses, including toolchain
+wrappers. It also removes inherited Git-specific variables from its Git
+subprocesses before setting fixture configuration.
+The deadline governs Bash, the compiler and the verifier using elapsed
 time from the start of each slot; local Git commands are not interrupted
 by this deadline.
 This is not a hard process-tree or production sandbox timeout.
 The runner accepts only fixed synthetic revisions and trusted source.
 Its report cannot produce a qualification, even if all local tests pass.
 The live shared execution boundary and provider adapters remain separate.
+
+Run a matched block per fixture and retain the JSON output locally:
+
+```sh
+cargo run --locked -p agentdesk-core --example measure_edits
+```
+
+The coordinator randomly assigns Bash to A or B before dispatch. It releases
+the assignment and timings only after grading all twelve blinded artifacts.
+Compare `edit_ns` within a fixture to see the cost of starting Bash and
+writing the file. `elapsed_ns` also includes worktree setup and independent
+compilation and testing. These times measure fixed operations, not how well
+a model would choose or use tools. Missing resource measurements are `null`.
 
 Run the fixture and fault tests locally:
 
