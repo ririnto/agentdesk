@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { CodexCatalogEntry, CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, PluginCatalogObservation, PluginCatalogScope } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
@@ -44,6 +44,8 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
   const searchId = useId();
   const [portText, setPortText] = useState("");
   const [consent, setConsent] = useState(false);
+  const consentInput = useRef<HTMLInputElement>(null);
+  const focusInspection = useRef(false);
   const [inspectedPlugin, setInspectedPlugin] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [versionFilter, setVersionFilter] = useState<VersionEvidence | "all">("all");
@@ -69,7 +71,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
     <input id={portId} inputMode="numeric" maxLength={5} value={portText} disabled={unavailable}
       onChange={event => { setPortText(event.currentTarget.value); setConsent(false); setInspectedPlugin(null); }} />
     <p><bdi>ws://127.0.0.1:{validPort ? port : "…"}/</bdi></p>
-    <label className="provider-consent"><input type="checkbox" checked={consent} disabled={!validPort || unavailable}
+    <label className="provider-consent"><input ref={consentInput} type="checkbox" checked={consent} disabled={!validPort || unavailable}
       onChange={event => setConsent(event.currentTarget.checked)} />{text.providerConsent}</label>
     <div className="actions">
       <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
@@ -119,7 +121,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
-              {observation?.scope === "local" && entry.local_marketplace && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
+              {observation?.scope === "local" && entry.local_marketplace && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">
@@ -129,8 +131,17 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
           </div>}
         </>}
       </>}
-    {inspectedPlugin && pluginDetail && !reading && <section className="provider-skills" aria-label={text.providerDetails}>
-      <h3>{text.providerDetails}</h3>
+    {inspectedPlugin && pluginDetail && !reading && <section className="provider-skills" aria-label={text.providerDetails} tabIndex={-1}
+      ref={region => {
+        if (region && focusInspection.current) {
+          focusInspection.current = false;
+          if (document.activeElement === document.body) region.focus();
+        }
+      }}>
+      <div className="plugin-row-heading">
+        <h3>{text.providerDetails}</h3>
+        <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); consentInput.current?.focus(); }}>{text.providerBackToConsent}</button>
+      </div>
       <p><bdi>{inspectedPlugin}</bdi></p>
       {pluginDetail.state === "unavailable" ? <p role="alert">{text.providerStages[pluginDetail.stage]}: {text.providerProblems[pluginDetail.problem.kind]}</p>
         : pluginDetail.port === port && <>
