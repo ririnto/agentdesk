@@ -67,6 +67,8 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   availability: "available" | "disabled_by_admin" | null;
   advertised_version: string | null;
   local_version: string | null;
+  installed_at: number | null;
+  install_policy_source: "workspace_setting" | "implicit_canonical_app" | "unknown" | null;
 };
 export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[] };
 export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };

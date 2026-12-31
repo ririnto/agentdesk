@@ -112,7 +112,10 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
                 <div><dt>{text.providerLocal}</dt><dd><bdi>{entry.local_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerVersionComparison}</dt><dd>{text.providerVersionStates[versionEvidence(entry)]}</dd></div>
                 <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>
+                <div><dt>{text.providerInstalledAt}</dt><dd>{entry.installed_at === null ? text.providerAvailabilityUnknown :
+                  <time dateTime={new Date(entry.installed_at * 1000).toISOString()}>{new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(entry.installed_at * 1000))}</time>}</dd></div>
                 <div><dt>{text.pluginInstallPolicy}</dt><dd>{text.pluginInstallPolicies[entry.install_policy]}</dd></div>
+                <div><dt>{text.providerInstallPolicySource}</dt><dd>{entry.install_policy_source === null ? text.providerAvailabilityUnknown : text.providerInstallPolicySources[entry.install_policy_source]}</dd></div>
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
