@@ -48,6 +48,39 @@ fn catalog_fixture() -> io::Result<u16> {
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                } else if request["method"] == "thread/list" {
+                    let parent = request["params"]["parentThreadId"].as_str().unwrap();
+                    assert_eq!(
+                        request["params"],
+                        json!({"parentThreadId":parent,"limit":32,"useStateDbOnly":true,"sourceKinds":["subAgentThreadSpawn"]})
+                    );
+                    let (data, cursor) = match parent {
+                        "11111111-2222-4333-8444-555555555555" => (
+                            vec![
+                                json!({
+                                    "id":"22222222-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
+                                    "agentNickname":"Reviewer", "agentRole":"reviewer", "modelProvider":"fixture", "model":"fixture/model",
+                                    "reasoningEffort":"max", "ephemeral":true, "status":{"type":"active","activeFlags":["waitingOnApproval"]},
+                                    "preview":"fixture-private-marker","cwd":"/fixture-private-marker"
+                                }),
+                                json!({
+                                    "id":"33333333-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
+                                    "agentNickname":"Builder", "agentRole":"builder", "modelProvider":"fixture", "model":null,
+                                    "reasoningEffort":null, "ephemeral":false, "status":{"type":"notLoaded"}
+                                }),
+                            ],
+                            json!("opaque-cursor"),
+                        ),
+                        "44444444-2222-4333-8444-555555555555" => (vec![], Value::Null),
+                        _ => panic!("unexpected parent"),
+                    };
+                    socket
+                        .send(Message::Text(
+                            json!({"id":2,"result":{"data":data,"nextCursor":cursor}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .unwrap();
                 } else if request["method"] == "mcpServerStatus/list" {
                     let name = request["params"]["serverName"].as_str().unwrap();
                     assert_eq!(

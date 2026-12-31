@@ -79,10 +79,32 @@ export type CodexMcpEntry = { thread_id: string; server_name: string; environmen
   | { state: "observed"; connection: McpConnection | null; authentication: McpAuthentication; transport: McpTransport; capabilities_reported: boolean; tools: number | null; resources: number; resource_templates: number };
 };
 
+export type SubagentFlag = "waiting_on_approval" | "waiting_on_user_input" | "unknown";
+export type SubagentStatus =
+  | { type: "not_loaded" | "idle" | "system_error" | "unknown" }
+  | { type: "active"; active_flags: SubagentFlag[] };
+export type CodexSubagentEntry = {
+  id: string;
+  parent_thread_id: string;
+  session_id: string;
+  agent_nickname: string | null;
+  agent_role: string | null;
+  model_provider: string;
+  model: string | null;
+  reasoning_effort: string | null;
+  ephemeral: boolean;
+  status: SubagentStatus;
+};
+export type CodexSubagentObservation = {
+  parent_thread_id: string | null;
+  evidence: CodexCatalogEvidence<CodexSubagentEntry>;
+};
+
 export type Snapshot = {
   codex_catalog: CodexCatalogEvidence | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   codex_mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
+  codex_subagents: CodexSubagentObservation | null;
   launchers: LauncherEvidence[];
   skills: SkillInventory | null;
   plugins: PluginInventory | null;
@@ -105,8 +127,9 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" }
   | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_subagents"; input: { port: number; consent: boolean; parent_thread_id: string } }
   | { kind: "observe_codex_mcp"; input: { port: number; consent: boolean; thread_id: string; server_name: string; environment_id: string | null } }
   | { kind: "import_plugin_inventory"; input: PluginImportInput }
   | { kind: "scan_skills"; root: string }
