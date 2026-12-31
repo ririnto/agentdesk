@@ -5,6 +5,7 @@ pub mod github_evidence;
 use github_evidence::{PullIdentityObservation, PullIdentityRequest};
 pub mod integration;
 mod launchers;
+pub mod mcp;
 mod plugins;
 mod skills;
 pub mod synthetic_trials;

@@ -13,8 +13,13 @@ serde_json = "1"
 tempfile = "3"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 percent-encoding = "2"
-rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1.55.1", features = ["rt", "macros"] }
+rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-child-process", "transport-io", "transport-streamable-http-client-reqwest"] }
+tokio = { version = "1.55.1", features = ["rt", "macros", "rt-multi-thread", "time"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["native-tls"] }
+uuid = { version = "1.30.1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+axum = "0.8.9"
