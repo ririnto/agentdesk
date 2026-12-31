@@ -172,6 +172,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .schema-stage .topology-inspector button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .topology { position: relative; }
 .topology-lines { position: absolute; inset: 0; pointer-events: none; }
+.topology-lines-software { width: 100%; height: 100%; stroke: var(--accent); stroke-width: 1; }
 .schema-stage .topology-node {
   position: absolute;
   transform: translate(-50%, -50%);

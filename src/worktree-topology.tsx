@@ -27,13 +27,14 @@ function observedLinks(workspaces: Workspace[]) {
   };
 }
 
-export function WorktreeTopology({ active, workspaces, choose, unavailable, text, selectionRevision }: {
+export function WorktreeTopology({ active, workspaces, choose, unavailable, text, selectionRevision, hardwareAcceleration }: {
   active: Workspace;
   workspaces: Workspace[];
   choose: (root: string) => void;
   unavailable: boolean;
   text: Copy;
   selectionRevision: number;
+  hardwareAcceleration: boolean;
 }) {
   const [scope, setScope] = useState<Scope>({ kind: "all" });
   const [navigation, setNavigation] = useState<{ root: string; page: number }>();
@@ -175,7 +176,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
           <Topology nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
             choose={overview ? drill : inspected ? setInspection : choose}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
-            fallback={text.graphUnavailable} drawConnections={!overview} />
+            fallback={text.graphAccelerationUnavailable} drawConnections={!overview} hardwareAcceleration={hardwareAcceleration} />
         </Suspense>
         {total > MAX_VISIBLE && <div className="topology-toolbar">
           <button type="button" aria-disabled={page === 0}

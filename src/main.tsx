@@ -13,7 +13,7 @@ const SkillCatalog = lazy(() => import("./skill-catalog"));
 const CodexCatalog = lazy(() => import("./codex-catalog"));
 const PluginCatalog = lazy(() => import("./plugin-catalog"));
 
-function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision }: {
+function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision, hardwareAcceleration }: {
   active: Workspace;
   workspaces: Workspace[];
   upstream: Snapshot["active_upstream"];
@@ -21,6 +21,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   choose: (root: string) => void;
   unavailable: boolean;
   selectionRevision: number;
+  hardwareAcceleration: boolean;
 }) {
   const document = parseStageDocument({
     version: 1, id: "worktree-overview", events: [],
@@ -45,7 +46,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   const slots = {
     documentId: document.id,
     content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces}
-      choose={choose} unavailable={unavailable} text={text} selectionRevision={selectionRevision} />]]),
+      choose={choose} unavailable={unavailable} text={text} selectionRevision={selectionRevision} hardwareAcceleration={hardwareAcceleration} />]]),
   };
   return <section className="panel overview" aria-label={text.topology}>
     <h2>{text.topology}</h2>
@@ -105,7 +106,7 @@ function App() {
   const closedWorktrees = view?.closed_worktrees ?? [];
   const knownRoots = new Set([...(view?.workspaces ?? []), ...closedWorktrees].map(item => item.root));
   const linkedWorktrees = active?.linked_worktrees.filter(item => !knownRoots.has(item.root)) ?? [];
-  const preferences = view?.preferences ?? { language: "system", appearance: "system" };
+  const preferences = view?.preferences ?? { language: "system", appearance: "system", hardware_acceleration: "on" };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
   const launcherCheckDisabled = !view || busy || composing;
@@ -246,6 +247,13 @@ function App() {
             onChange={event => void update({ kind: "set_preferences",
               preferences: { ...preferences, appearance: event.currentTarget.value as Appearance } })}>
             <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
+          </select>
+        </label>
+        <label>{text.hardwareAcceleration}
+          <select value={preferences.hardware_acceleration} disabled={!view || busy}
+            onChange={event => void update({ kind: "set_preferences",
+              preferences: { ...preferences, hardware_acceleration: event.currentTarget.value === "on" ? "on" : "off" } })}>
+            <option value="on">{text.accelerationOn}</option><option value="off">{text.accelerationOff}</option>
           </select>
         </label>
       </div>
@@ -394,7 +402,8 @@ function App() {
               read={row => void update({ kind: "read_skill", root: active.root, row })} />
           </Suspense> : <>
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
-            text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
+            text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
+            hardwareAcceleration={preferences.hardware_acceleration === "on"} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
             pullIdentity={view.pull_identity}
             readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
