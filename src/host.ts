@@ -77,7 +77,7 @@ export type PluginInventory =
   | { state: "declared"; manifest: ClaudeManifest }
   | { state: "invalid"; problem: PluginImportProblem };
 
-export type PluginCatalogScope = "local" | "curated_remote";
+export type PluginCatalogScope = "local" | "curated_remote" | "default_remote";
 export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   availability: "available" | "disabled_by_admin" | null;
   disabled_reason: "disabled_by_admin" | "plan_not_eligible" | "required_app_unavailable" | "unknown" | null;
@@ -87,7 +87,7 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   must_show_installation_interstitial: boolean | null;
   install_policy_source: "workspace_setting" | "implicit_canonical_app" | "unknown" | null;
 };
-export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[] };
+export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[]; local_version: string | null };
 export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
 export type CodexSkillEntry = { name: string; scope: "user" | "repo" | "system" | "admin"; enabled: boolean; plugin_id: string | null };
 export type CodexCatalogEvidence<T = CodexCatalogEntry> =
@@ -206,7 +206,8 @@ export type Snapshot = {
 export type Request =
   | { kind: "manage_mcp"; input: { root: string; action: McpAction } }
   | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" | "clear_codex_workspace_capacity" | "clear_codex_mcp_config" }
-  | { kind: "observe_codex_catalog" | "observe_codex_remote_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_catalog"; port: number; consent: boolean; scope: PluginCatalogScope }
+  | { kind: "observe_codex_skills"; port: number; consent: boolean }
   | { kind: "observe_codex_plugin_detail"; input: { port: number; consent: boolean; plugin_id: string } }
   | { kind: "observe_codex_workspace_capacity" | "observe_codex_mcp_config"; input: { port: number; consent: boolean; root: string } }
   | { kind: "observe_codex_subagents"; input: { port: number; consent: boolean; parent_thread_id: string } }

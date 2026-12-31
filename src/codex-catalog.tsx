@@ -84,6 +84,7 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
   return <section className="panel plugin-catalog" aria-label={text.providerHeading}>
     <h2>{text.providerHeading}</h2>
     <p>{text.providerHelp}</p>
+    <p>{text.providerFallback}</p>
     <label htmlFor={portId}>{text.providerPort}</label>
     <input id={portId} inputMode="numeric" maxLength={5} value={portText} disabled={unavailable}
       onChange={event => { setPortText(event.currentTarget.value); setConsent(false); setInspectedPlugin(null); }} />
@@ -91,10 +92,9 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
     <label className="provider-consent"><input ref={consentInput} type="checkbox" checked={consent} disabled={!validPort || unavailable}
       onChange={event => setConsent(event.currentTarget.checked)} />{text.providerConsent}</label>
     <div className="actions">
-      <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setVersionFilter("all"); setPage(0); read(port, "local"); }}>{text.providerRead}</button>
-      <button type="button" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setVersionFilter("all"); setPage(0); read(port, "curated_remote"); }}>{text.providerReadRemote}</button>
+      {(["local", "curated_remote", "default_remote"] as const).map(scope =>
+        <button type="button" key={scope} className={scope === "local" ? "primary" : undefined} disabled={!validPort || !consent || unavailable}
+          onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setVersionFilter("all"); setPage(0); read(port, scope); }}>{text.providerRead[scope]}</button>)}
       <button type="button" disabled={!validPort || !consent || unavailable}
         onClick={() => { setConsent(false); setSkillQuery(""); setSkillPage(0); readSkills(port); }}>{text.providerReadSkills}</button>
       {evidence && <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); clear(); }}>{text.providerClear}</button>}
@@ -141,7 +141,7 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
               {evidence.port === port ? <ActionRequirements entry={entry} text={text} /> : <p>{text.providerStale}</p>}
-              {observation?.scope === "local" && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
+              <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">
@@ -162,7 +162,7 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
         <h3>{text.providerDetails}</h3>
         <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); consentInput.current?.focus(); }}>{text.providerBackToConsent}</button>
       </div>
-      <p><bdi>{inspectedPlugin}</bdi></p>
+      <p><bdi>{inspectedPlugin}</bdi> · {observation && text.providerScopes[observation.scope]}</p>
       {pluginDetail.state === "unavailable" ? <p role="alert">{text.providerStages[pluginDetail.stage]}: {text.providerProblems[pluginDetail.problem.kind]}</p>
         : pluginDetail.port === port && <>
           {pluginDetail.partial && <p role="status">{text.providerDetailPartial}</p>}
@@ -172,7 +172,8 @@ export default function CodexCatalog({ managed, manage, observation, pluginDetai
             {entry.skills.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.skills.map((skill, index) => <li key={index}><bdi>{skill.name}</bdi> · {skill.enabled ? text.pluginEnabled : text.pluginDisabled}</li>)}</ul>}</div>
             <div><h4>{text.providerDetailMcp}</h4>
             {entry.mcp_servers.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.mcp_servers.map((name, index) => <li key={index}><bdi>{name}</bdi></li>)}</ul>}</div>
-            <div><h4>{text.providerDetailHooks}</h4>
+            <div><h4>{observation?.scope === "local" ? text.providerDetailHooks : text.providerInstalledHooks}</h4>
+            {observation?.scope !== "local" && entry.local_version && <p>{text.providerLocal}: <bdi>{entry.local_version}</bdi></p>}
             {entry.hook_events.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.hook_events.map((name, index) => <li key={index}><bdi>{name}</bdi></li>)}</ul>}</div>
           </div>)}
         </>}
