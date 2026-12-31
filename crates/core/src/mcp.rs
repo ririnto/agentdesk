@@ -1,7 +1,15 @@
-use crate::{McpTransport, plugins::safe_identifier};
+mod invocation;
+use crate::{
+    McpTransport,
+    plugins::safe_identifier,
+    skills::{open_root, root_identity},
+};
+use cap_std::fs::Dir;
+use invocation::Routing;
+pub use invocation::{Invocation, Progress};
 use rmcp::{
-    RoleClient, ServiceExt,
-    model::{CallToolRequestParams, CallToolResult},
+    ClientLifecycleMode, ClientServiceExt, RoleClient,
+    model::{CallToolRequestParams, ProtocolVersion},
     service::RunningService,
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
@@ -9,17 +17,58 @@ use rmcp::{
     },
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     process::Stdio,
     time::Duration,
 };
 use tokio::{process::Command, time::timeout};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const DEADLINE: Duration = Duration::from_secs(10);
-type Client = RunningService<RoleClient, ()>;
+type Client = RunningService<RoleClient, Routing>;
+
+#[derive(Clone, Deserialize, Serialize, Debug)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProcessMode {
+    Isolated,
+    Shared { directory: Option<PathBuf> },
+}
+
+// The immutable revision binds the executable, arguments, scope and empty child environment.
+struct ProcessKey {
+    revision: String,
+    directory: PathBuf,
+    boundary: PathBuf,
+    cwd_handle: Dir,
+    boundary_handle: Dir,
+}
+impl ProcessKey {
+    fn matches(&self, other: &Self) -> bool {
+        fn same(a: &Dir, b: &Dir) -> bool {
+            matches!((root_identity(a),root_identity(b)),(Ok(x),Ok(y)) if x==y)
+        }
+        self.revision == other.revision
+            && self.directory == other.directory
+            && self.boundary == other.boundary
+            && same(&self.cwd_handle, &other.cwd_handle)
+            && same(&self.boundary_handle, &other.boundary_handle)
+    }
+}
+struct Upstream {
+    client: Client,
+    tools: BTreeSet<String>,
+    key: Option<ProcessKey>,
+    protocol: String,
+}
+impl Upstream {
+    fn closed(&self) -> bool {
+        self.client.is_closed() || self.client.service().invalidated.is_cancelled()
+    }
+}
 
 #[derive(Clone, Hash, Eq, PartialEq)]
 pub struct Session {
@@ -57,8 +106,15 @@ impl Session {
 #[serde(tag = "transport", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Definition {
     Disabled,
-    Http { url: String, bearer: Option<String> },
-    Stdio { program: PathBuf, args: Vec<String> },
+    Http {
+        url: String,
+        bearer: Option<String>,
+    },
+    Stdio {
+        program: PathBuf,
+        args: Vec<String>,
+        process: ProcessMode,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,6 +133,8 @@ pub struct Listing {
     pub revision: String,
     pub transport: Option<McpTransport>,
     pub authenticated: bool,
+    pub shared_process: bool,
+    pub fixed_directory: bool,
     pub connection: Option<Connection>,
 }
 #[derive(Serialize)]
@@ -85,6 +143,8 @@ pub struct Connection {
     pub tools: BTreeSet<String>,
     pub allowed: BTreeSet<String>,
     pub closed: bool,
+    pub protocol: String,
+    pub consumers: usize,
 }
 struct Server {
     revision: String,
@@ -96,9 +156,8 @@ struct Lease {
     session: Session,
     name: String,
     revision: String,
-    client: Client,
-    tools: BTreeSet<String>,
-    allowed: BTreeSet<String>,
+    upstream: Arc<Upstream>,
+    grants: BTreeMap<String, CancellationToken>,
 }
 #[derive(Default)]
 pub struct Broker {
@@ -109,8 +168,15 @@ impl Server {
     fn new(scope: Scope, endpoint: Definition) -> Result<Self, Problem> {
         let pool = match &endpoint {
             Definition::Disabled => None,
-            Definition::Stdio { program, args } => {
-                if !program.is_absolute() || args.len() > 64 || args.iter().any(|s| s.len() > 4096)
+            Definition::Stdio {
+                program,
+                args,
+                process,
+            } => {
+                if matches!(process, ProcessMode::Shared{directory:Some(path)} if !path.is_absolute())
+                    || !program.is_absolute()
+                    || args.len() > 64
+                    || args.iter().any(|s| s.len() > 4096)
                 {
                     return Err(Problem::Invalid);
                 }
@@ -149,7 +215,44 @@ impl Server {
             pool,
         })
     }
-    async fn open(&self, s: &Session) -> Result<Client, Problem> {
+    fn process_key(&self, s: &Session) -> Result<Option<ProcessKey>, Problem> {
+        let Definition::Stdio {
+            process: ProcessMode::Shared { directory },
+            ..
+        } = &self.endpoint
+        else {
+            return Ok(None);
+        };
+        let directory = directory
+            .as_ref()
+            .unwrap_or(&s.workspace)
+            .canonicalize()
+            .map_err(|_| Problem::Invalid)?;
+        let boundary = s
+            .project
+            .as_ref()
+            .unwrap_or(&s.workspace)
+            .canonicalize()
+            .map_err(|_| Problem::Invalid)?;
+        let pin = |path: &std::path::Path| {
+            let dir = open_root(path).map_err(|_| Problem::Invalid)?;
+            root_identity(&dir).map_err(|_| Problem::Invalid)?;
+            Ok::<_, Problem>(dir)
+        };
+        Ok(Some(ProcessKey {
+            revision: self.revision.clone(),
+            cwd_handle: pin(&directory)?,
+            boundary_handle: pin(&boundary)?,
+            directory,
+            boundary,
+        }))
+    }
+    async fn open(&self, s: &Session, key: Option<&ProcessKey>) -> Result<Client, Problem> {
+        let lifecycle = ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            legacy_version: Some(ProtocolVersion::V_2025_11_25),
+        };
+        let routing = Routing::default();
         match &self.endpoint {
             Definition::Disabled => Err(Problem::Denied),
             Definition::Http { url, bearer } => {
@@ -164,20 +267,26 @@ impl Server {
                     self.pool.clone().ok_or(Problem::Unavailable)?,
                     config,
                 );
-                ().serve(transport).await.map_err(|_| Problem::Unavailable)
+                routing
+                    .serve_with_lifecycle(transport, lifecycle)
+                    .await
+                    .map_err(|_| Problem::Unavailable)
             }
-            Definition::Stdio { program, args } => {
+            Definition::Stdio { program, args, .. } => {
                 let mut command = Command::new(program);
                 command
                     .env_clear()
-                    .current_dir(&s.workspace)
+                    .current_dir(key.map_or(&s.workspace, |k| &k.directory))
                     .args(args)
                     .kill_on_drop(true);
                 let (transport, _) = TokioChildProcess::builder(command)
                     .stderr(Stdio::null())
                     .spawn()
                     .map_err(|_| Problem::Unavailable)?;
-                ().serve(transport).await.map_err(|_| Problem::Unavailable)
+                routing
+                    .serve_with_lifecycle(transport, lifecycle)
+                    .await
+                    .map_err(|_| Problem::Unavailable)
             }
         }
     }
@@ -206,9 +315,11 @@ impl Broker {
                     .find(|(_, l)| l.session == *s && l.name == *name)
                     .map(|(id, l)| Connection {
                         id: id.clone(),
-                        tools: l.tools.clone(),
-                        allowed: l.allowed.clone(),
-                        closed: l.client.is_closed(),
+                        tools: l.upstream.tools.clone(),
+                        allowed: l.grants.keys().cloned().collect(),
+                        closed: l.upstream.closed(),
+                        protocol: l.upstream.protocol.clone(),
+                        consumers: Arc::strong_count(&l.upstream),
                     });
                 let transport = match server.endpoint {
                     Definition::Disabled => None,
@@ -224,6 +335,20 @@ impl Broker {
                         server.endpoint,
                         Definition::Http {
                             bearer: Some(_),
+                            ..
+                        }
+                    ),
+                    shared_process: matches!(
+                        server.endpoint,
+                        Definition::Stdio {
+                            process: ProcessMode::Shared { .. },
+                            ..
+                        }
+                    ),
+                    fixed_directory: matches!(
+                        server.endpoint,
+                        Definition::Stdio {
+                            process: ProcessMode::Shared { directory: Some(_) },
                             ..
                         }
                     ),
@@ -293,25 +418,51 @@ impl Broker {
         if self.leases.len() >= 64 {
             return Err(Problem::Limit);
         }
-        let (client, tools) = timeout(DEADLINE, async {
-            let client = server.open(s).await?;
-            let page = client
-                .list_tools(None)
-                .await
-                .map_err(|_| Problem::Unavailable)?;
-            if page.next_cursor.is_some() || page.tools.len() > 256 {
-                return Err(Problem::Limit);
+        let key = server.process_key(s)?;
+        let shared = key.as_ref().and_then(|wanted| {
+            self.leases.values().find(|l| {
+                l.upstream
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| key.matches(wanted))
+            })
+        });
+        let upstream = if let Some(lease) = shared {
+            if lease.upstream.closed() {
+                return Err(Problem::Stale);
             }
-            let mut names = BTreeSet::new();
-            for tool in page.tools {
-                if !safe_identifier(&tool.name) || !names.insert(tool.name.to_string()) {
-                    return Err(Problem::Invalid);
+            Arc::clone(&lease.upstream)
+        } else {
+            timeout(DEADLINE * 2, async {
+                let client = server.open(s, key.as_ref()).await?;
+                let info = client.peer_info().ok_or(Problem::Unavailable)?;
+                if info.capabilities.tools.is_none() {
+                    return Err(Problem::Unavailable);
                 }
-            }
-            Ok((client, names))
-        })
-        .await
-        .map_err(|_| Problem::Timeout)??;
+                let protocol = info.protocol_version.to_string();
+                let page = client
+                    .list_tools(None)
+                    .await
+                    .map_err(|_| Problem::Unavailable)?;
+                if page.next_cursor.is_some() || page.tools.len() > 256 {
+                    return Err(Problem::Limit);
+                }
+                let mut names = BTreeSet::new();
+                for tool in page.tools {
+                    if !safe_identifier(&tool.name) || !names.insert(tool.name.to_string()) {
+                        return Err(Problem::Invalid);
+                    }
+                }
+                Ok(Arc::new(Upstream {
+                    client,
+                    tools: names,
+                    key,
+                    protocol,
+                }))
+            })
+            .await
+            .map_err(|_| Problem::Timeout)??
+        };
         let id = Uuid::new_v4().to_string();
         self.leases.insert(
             id.clone(),
@@ -319,9 +470,8 @@ impl Broker {
                 session: s.clone(),
                 name: name.into(),
                 revision: revision.into(),
-                client,
-                tools,
-                allowed: BTreeSet::new(),
+                upstream,
+                grants: BTreeMap::new(),
             },
         );
         Ok(id)
@@ -334,45 +484,57 @@ impl Broker {
     }
     pub fn grant(&mut self, s: &Session, id: &str, tools: BTreeSet<String>) -> Result<(), Problem> {
         let lease = self.lease(s, id)?;
-        if !tools.is_subset(&lease.tools) || lease.client.is_closed() {
+        if !tools.is_subset(&lease.upstream.tools) || lease.upstream.closed() {
             return Err(Problem::Denied);
         }
-        lease.allowed = tools;
+        lease.grants.retain(|tool, grant| {
+            if tools.contains(tool) {
+                true
+            } else {
+                grant.cancel();
+                false
+            }
+        });
+        for name in tools {
+            lease.grants.entry(name).or_default();
+        }
         Ok(())
     }
-    pub async fn call(
-        &mut self,
+    pub fn call(
+        &self,
         s: &Session,
         id: &str,
         tool: &str,
         args: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<CallToolResult, Problem> {
-        let lease = self.lease(s, id)?;
-        if !lease.allowed.contains(tool) {
-            return Err(Problem::Denied);
+    ) -> Result<Invocation, Problem> {
+        let lease = self
+            .leases
+            .get(id)
+            .filter(|l| l.session == *s)
+            .ok_or(Problem::Denied)?;
+        let grant = lease.grants.get(tool).ok_or(Problem::Denied)?;
+        if lease.upstream.closed() {
+            return Err(Problem::Stale);
         }
-        let result = timeout(
-            DEADLINE,
-            lease
-                .client
-                .call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(args)),
-        )
-        .await;
-        match result {
-            Ok(Ok(value)) => Ok(value),
-            other => {
-                self.release(id).await;
-                Err(if other.is_err() {
-                    Problem::Timeout
-                } else {
-                    Problem::Unavailable
-                })
-            }
-        }
+        let client = &lease.upstream.client;
+        Ok(client.service().start(
+            client.peer().clone(),
+            grant.clone(),
+            CallToolRequestParams::new(tool.to_owned()).with_arguments(args),
+        ))
     }
     async fn release(&mut self, id: &str) {
-        if let Some(mut l) = self.leases.remove(id) {
-            let _ = l.client.close_with_timeout(Duration::from_secs(3)).await;
+        let Some(mut lease) = self.leases.remove(id) else {
+            return;
+        };
+        for grant in lease.grants.values() {
+            grant.cancel();
+        }
+        if let Some(upstream) = Arc::get_mut(&mut lease.upstream) {
+            let _ = upstream
+                .client
+                .close_with_timeout(Duration::from_secs(3))
+                .await;
         }
     }
     pub async fn disconnect(&mut self, s: &Session, id: &str) -> Result<(), Problem> {

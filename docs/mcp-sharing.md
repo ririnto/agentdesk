@@ -12,8 +12,12 @@ The host chooses the workspace, agent and session. A connection needs the revisi
 
 Each HTTP definition owns one connection pool, including its authentication boundary. Each consumer gets its own MCP client, so a protocol session, capabilities and grants never become shared mutable state. HTTP is for loopback only; use HTTPS elsewhere. Redirects and ambient proxies are disabled. A bearer token belongs to the definition, not an agent, and never appears in the listing. Share an authenticated definition only with workspaces that may use that identity.
 
-STDIO starts an absolute executable directly with an argument vector, the active workspace as working directory and no inherited environment. Every connection gets a fresh process. This is not a sandbox: only run a trusted executable. Ending its lease closes the transport and terminates the child. No process, grant or network connection is restored on restart.
+STDIO starts an absolute executable without a shell or inherited environment. This is not a sandbox. Choose **shared** only if the server can safely share its internal state. All matching callers use one process and one upstream MCP session, including any server-side caches, accounts or transaction state. Choose **isolated** for a stateful server that needs a private child. AgentDesk never switches modes on failure.
 
-## Delivery
+The definition revision binds the executable, arguments and empty environment. A shared child also requires the same Git project (or workspace outside Git) and effective working directory. AgentDesk holds directory handles to distinguish replacements at the same path. By default each worktree uses its own directory. To share across linked worktrees, explicitly approve a common directory. Replacing a definition invalidates affected leases. The last release closes stdin and shuts down the child.
 
-The Rust broker owns resolution, transport and authorization. The desktop host binds it to open worktrees and handles teardown. The provider catalog presents managed connections separately from read-only diagnostics. Verify each layer with synthetic servers; never use live provider settings as fixtures.
+## Calls and notifications
+
+The [MCP client](https://modelcontextprotocol.io/docs/2026-07-28/develop/build-client) tries discovery first and uses the SDK's compatibility handshake for older servers. One SDK peer allocates upstream request IDs and progress tokens. A caller receives only its result and numeric progress. Dropping a call or revoking a grant cancels the corresponding request, not other sessions. Cancellation cannot undo completed work.
+
+AgentDesk does not advertise sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Tool-list changes invalidate the connection so callers must review discovery and permissions again. A crash never restarts or replays a request. Release stale leases before reconnecting. Neither provider's native clients join these connections.

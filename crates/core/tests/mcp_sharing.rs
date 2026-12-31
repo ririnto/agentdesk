@@ -1,4 +1,4 @@
-use agentdesk_core::mcp::{Broker, Definition, Problem, Scope, Session};
+use agentdesk_core::mcp::{Broker, Definition, Problem, ProcessMode, Scope, Session};
 use axum::{
     Json, Router,
     extract::{ConnectInfo, State},
@@ -35,6 +35,7 @@ async fn server(
         .unwrap_or_default();
     log.lock().unwrap().push((peer, auth.into(), method.into()));
     let result = match method {
+        "server/discover" => return Json(json!({"id":request["id"],"jsonrpc":"2.0","error":{"code":-32602,"message":"Legacy server"}})).into_response(),
         "initialize" => {
             json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}})
         }
@@ -105,20 +106,22 @@ async fn shares_http_connections_not_permissions_or_credentials() {
     assert_eq!(
         broker
             .call(&b, &second, "total", Default::default())
-            .await
-            .unwrap_err(),
+            .err()
+            .unwrap(),
         Problem::Denied
     );
     assert_eq!(
         broker
             .call(&b, &first, "total", Default::default())
-            .await
-            .unwrap_err(),
+            .err()
+            .unwrap(),
         Problem::Denied
     );
     assert!(
         !broker
             .call(&a, &first, "total", Default::default())
+            .unwrap()
+            .result()
             .await
             .unwrap()
             .is_error
@@ -128,8 +131,8 @@ async fn shares_http_connections_not_permissions_or_credentials() {
     assert_eq!(
         broker
             .call(&a, &first, "total", Default::default())
-            .await
-            .unwrap_err(),
+            .err()
+            .unwrap(),
         Problem::Denied
     );
     {
@@ -170,11 +173,13 @@ async fn shares_http_connections_not_permissions_or_credentials() {
                 "total",
                 serde_json::Map::from_iter([("fail".into(), json!(true))])
             )
+            .unwrap()
+            .result()
             .await
             .unwrap_err(),
         Problem::Unavailable
     );
-    assert!(broker.list(&b)[0].connection.is_none());
+    assert!(broker.list(&b)[0].connection.as_ref().unwrap().closed);
     broker.disconnect(&a, &first).await.unwrap();
 }
 
@@ -198,6 +203,7 @@ async fn masks_inherited_definitions_and_releases_only_the_selected_session() {
             Scope::Global,
             name,
             Some(Definition::Stdio {
+                process: ProcessMode::Shared { directory: None },
                 program: env!("CARGO_BIN_EXE_agentdesk-skills").into(),
                 args: vec![
                     "tools".into(),
@@ -236,6 +242,8 @@ async fn masks_inherited_definitions_and_releases_only_the_selected_session() {
         .unwrap();
     let value = broker
         .call(&b, &second, "summary", Default::default())
+        .unwrap()
+        .result()
         .await
         .unwrap();
     assert!(
@@ -258,6 +266,7 @@ async fn invalid_updates_leave_the_reviewed_definition_in_place_and_failed_start
             Scope::Workspace,
             "reports",
             Some(Definition::Stdio {
+                process: ProcessMode::Shared { directory: None },
                 program: root.path().join("not-installed"),
                 args: vec![],
             }),
