@@ -255,10 +255,11 @@ fn github_fixture(
                     "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
                 ) =>
         {
-            json!({"total_count":3,"check_runs":[
-                {"id":1,"head_sha":head,"name":"Build","status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
-                {"id":2,"head_sha":head,"name":"Browser","status":"completed","conclusion":"skipped"},
-                {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null}
+            json!({"total_count":4,"check_runs":[
+                {"id":1,"head_sha":head,"name":"Build","app":{"id":9007199254740993_u64,"owner":{"login":"fixture-private-marker"}},"status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
+                {"id":2,"head_sha":head,"name":"Browser","app":null,"status":"completed","conclusion":"skipped"},
+                {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null},
+                {"id":4,"head_sha":head,"name":"Build","app":{"id":52},"status":"completed","conclusion":"failure"}
             ]})
         }
         _ => return Err("fixture response unavailable".into()),

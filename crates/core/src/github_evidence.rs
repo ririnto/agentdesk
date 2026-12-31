@@ -335,6 +335,7 @@ pub enum HeadCheckObservation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HeadCheck {
     pub id: String,
+    pub app_id: Option<String>,
     pub name: String,
     pub status: JobStatus,
     pub conclusion: Option<JobConclusion>,
@@ -347,8 +348,14 @@ struct CheckRuns {
 }
 
 #[derive(Deserialize)]
+struct CheckApp {
+    id: NonZeroU64,
+}
+
+#[derive(Deserialize)]
 struct CheckRun {
     id: NonZeroU64,
+    app: Option<CheckApp>,
     head_sha: GitId,
     name: String,
     status: String,
@@ -388,6 +395,7 @@ fn observe_head_checks(
             .into_iter()
             .map(|check| HeadCheck {
                 id: check.id.to_string(),
+                app_id: check.app.map(|app| app.id.to_string()),
                 name: check.name,
                 status: JobStatus::read(&check.status),
                 conclusion: check.conclusion.as_deref().map(JobConclusion::read),
@@ -739,14 +747,23 @@ mod tests {
                 &head,
             )
         };
+        let mut build = check(1, &head, "completed", Some("success"));
+        build["app"] = json!({"id":0, "slug":"private-marker"});
+        assert_eq!(
+            read_checks(json!({"total_count": 1, "check_runs": [build]})),
+            HeadCheckObservation::Unavailable
+        );
+        build["app"]["id"] = json!(9007199254740993_u64);
         let reported = read_checks(json!({"total_count": 2, "check_runs": [
-            check(1, &head, "completed", Some("success")),
+            build,
             check(2, &head, "queued", None)
         ]}));
         let HeadCheckObservation::Reported { checks, partial } = reported else {
             panic!("expected observed check runs");
         };
         assert!(!partial);
+        assert_eq!(checks[0].app_id.as_deref(), Some("9007199254740993"));
+        assert_eq!(checks[1].app_id, None);
         assert_eq!(checks[0].conclusion, Some(JobConclusion::Success));
         assert_eq!(checks[1].status, JobStatus::Queued);
         assert_eq!(checks[1].conclusion, None);

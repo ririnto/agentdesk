@@ -110,6 +110,7 @@ function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
             {observation.checks.checks.length === 0 ? <p>{text.headChecksEmpty}</p> : <ul className="head-checks">
               {observation.checks.checks.map(check => <li key={check.id}>
                 <strong><bdi>{check.name}</bdi></strong>
+                <span>{check.app_id === null ? text.headCheckUnknownApp : `${text.headCheckApp}: ${check.app_id}`}</span>
                 <span>{text.headCheckStatus[check.status]}{check.conclusion !== null && <> · {text.headCheckConclusion[check.conclusion]}</>}</span>
               </li>)}
             </ul>}
