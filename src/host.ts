@@ -80,6 +80,7 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   advertised_version: string | null;
   local_version: string | null;
   installed_at: number | null;
+  must_show_installation_interstitial: boolean | null;
   install_policy_source: "workspace_setting" | "implicit_canonical_app" | "unknown" | null;
 };
 export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[] };

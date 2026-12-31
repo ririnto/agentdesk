@@ -97,6 +97,7 @@ pub struct CodexCatalogEntry {
     pub source: SourceKind,
     pub install_policy: InstallPolicy,
     pub install_policy_source: Option<PluginInstallPolicySource>,
+    pub must_show_installation_interstitial: Option<bool>,
     pub auth_policy: AuthPolicy,
 }
 
@@ -611,6 +612,7 @@ struct ProviderPlugin {
     source: ProviderSource,
     install_policy: InstallPolicy,
     install_policy_source: Option<PluginInstallPolicySource>,
+    must_show_installation_interstitial: Option<bool>,
     auth_policy: AuthPolicy,
 }
 
@@ -716,6 +718,7 @@ fn decode_catalog(value: Value, scope: PluginCatalogScope) -> CatalogEntries<Cod
                 source: plugin.source.kind()?,
                 install_policy: plugin.install_policy,
                 install_policy_source: plugin.install_policy_source,
+                must_show_installation_interstitial: plugin.must_show_installation_interstitial,
                 auth_policy: plugin.auth_policy,
             });
         }
