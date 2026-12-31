@@ -832,6 +832,14 @@ try {
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   await page.evaluate(() => window.scrollTo(0, 0));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const summary = page.getByRole("region", { name: "Worktree overview" });
+  const overviewBounds = await documentBounds(summary);
+  const draftBounds = await documentBounds(page.getByLabel("Request draft"));
+  const changesBounds = await documentBounds(paths);
+  assert.ok(overviewBounds.y >= draftBounds.y + draftBounds.height);
+  assert.ok(overviewBounds.x + overviewBounds.width <= changesBounds.x);
+  const selectedNode = await documentBounds(graph.getByRole("button", { name: "orbit docs" }));
+  assert.ok(selectedNode.y + selectedNode.height <= page.viewportSize().height);
   await page.screenshot({ path: join(evidence, "workspace-wide.png") });
   await page.close();
   host.close();

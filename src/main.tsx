@@ -29,15 +29,17 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
       $schema: "https://json-schema.org/draft/2020-12/schema",
       type: "object", additionalProperties: false,
       properties: {
-        branch: { type: "string", title: text.branch },
+        open: { type: "integer", title: text.workspaces },
+        drafts: { type: "integer", title: text.graphNamedDrafts },
         changed: { type: "integer", title: text.changes },
       },
-      required: ["branch", "changed"],
+      required: ["open", "drafts", "changed"],
     },
-    data: { branch: active.branch ?? text.detached, changed: active.changed },
+    data: { open: workspaces.length, drafts: active.session_drafts.length, changed: active.changed },
     layout: [
-      { type: "group", id: "state", columns: 2, children: [
-        { type: "metric", id: "branch", label: text.branch, value: { ref: "#/properties/branch" } },
+      { type: "group", id: "state", columns: 3, children: [
+        { type: "metric", id: "open", label: text.workspaces, value: { ref: "#/properties/open" } },
+        { type: "metric", id: "drafts", label: text.graphNamedDrafts, value: { ref: "#/properties/drafts" } },
         { type: "metric", id: "changes", label: text.changes, value: { ref: "#/properties/changed" } },
       ] },
       { type: "slot", id: "topology", fallback: text.graphUnavailable },
@@ -388,8 +390,17 @@ function App() {
       <main className="workspace">
         {active && (workspaceView === "workspace" || workspaceView === "skills") && <div className="workspace-title">
           <div className="workspace-location">
+            <svg className="workspace-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 19V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1ZM2 10h20" />
+            </svg>
             <h2><bdi>{active.name}</bdi></h2>
-            <span className="workspace-branch"><bdi>{active.branch ?? text.detached}</bdi></span>
+            <span className="workspace-branch">
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="5" cy="4" r="2" /><circle cx="5" cy="16" r="2" /><circle cx="15" cy="5" r="2" />
+                <path d="M5 6v8m10-7q0 5-5 5t-5 2" />
+              </svg>
+              <bdi>{active.branch ?? text.detached}</bdi>
+            </span>
             <p className="path"><bdi>{active.root}</bdi></p>
           </div>
           <div className="actions">
@@ -518,10 +529,10 @@ function App() {
               readStagedPathDiff={row => void update({ kind: "read_staged_path_diff", root: active.root, row })}
               readCommitDiff={id => void update({ kind: "read_commit_diff", root: active.root, id })}
               changed={active.changed} text={text} />
+            <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
+              text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
+              hardwareAcceleration={preferences.hardware_acceleration === "auto"} />
           </div>
-          <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
-            text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
-            hardwareAcceleration={preferences.hardware_acceleration === "auto"} />
           </>}
         </> : <p className="panel empty">{text.empty}</p>}
       </main>
