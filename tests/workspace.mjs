@@ -728,6 +728,26 @@ try {
   assert.equal(await repositoryGraph.locator("canvas").count(), 0);
   await page.getByRole("region", { name: "Worktree overview" })
     .screenshot({ path: join(evidence, "repository-overview-en.png") });
+  await page.getByRole("button", { name: "Worktree districts" }).press("Enter");
+  await repositoryGraph.locator("canvas").waitFor();
+  async function hasAmberTower(button) {
+    const image = await button.screenshot();
+    return page.evaluate(async data => {
+      const bitmap = await createImageBitmap(new Blob([data], { type: "image/png" }));
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const { data: pixels } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [red, green, blue] = pixels.subarray(i, i + 3);
+        if (red > 160 && red > green * 1.3 && green > blue * 2) return true;
+      }
+      return false;
+    }, new Uint8Array(image));
+  }
+  assert.ok(await hasAmberTower(orbitSummary));
+  assert.ok(!await hasAmberTower(repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" })));
+  await page.getByRole("region", { name: "Worktree overview" })
+    .screenshot({ path: join(evidence, "districts-en.png") });
   await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).press("Enter");
   const scopedGraph = page.getByRole("group", { name: "Topology worktrees" });
   await scopedGraph.getByRole("button", { name: "atlas main" }).waitFor();
@@ -1013,6 +1033,9 @@ try {
   assert.ok(await compactRepositoryGraph.getByRole("button").evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)));
   await compact.getByRole("region", { name: "워크트리 개요" })
     .screenshot({ path: join(evidence, "repository-overview-ko.png") });
+  await compact.getByRole("button", { name: "워크트리 지구" }).press("Enter");
+  await compact.getByText("WebGL을 사용할 수 없습니다. 2D 목록에서 저장소를 선택하세요.").waitFor();
+  assert.equal(await compactRepositoryGraph.locator("canvas").count(), 0);
   await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
   await compactGraph.getByRole("button", { name: "atlas-review review" }).waitFor();
   assert.equal(await compactGraph.getByRole("button").count(), 2);
@@ -1076,9 +1099,20 @@ try {
   assert.equal(await wideGraph.getByRole("button").count(), 3);
   await topology.getByRole("region", { name: "워크트리 개요" }).screenshot({ path: join(evidence, "topology-software-ko.png") });
   await topology.getByRole("button", { name: "설정", exact: true }).click();
-  await topologyAcceleration.selectOption("auto");
+  await topologyAcceleration.selectOption("on");
   await gpu.waitFor();
   await topologySettings.getByRole("button", { name: "완료" }).click();
+  await topology.getByRole("button", { name: "저장소", exact: true }).press("Enter");
+  await topology.getByRole("button", { name: "워크트리 지구" }).press("Enter");
+  await gpu.waitFor();
+  await topology.getByRole("region", { name: "워크트리 개요" }).screenshot({ path: join(evidence, "districts-ko.png") });
+  await gpu.evaluate(canvas => canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext());
+  await topology.getByText("WebGL을 사용할 수 없습니다. 2D 목록에서 저장소를 선택하세요.").waitFor();
+  await topology.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
+  assert.equal(await wideGraph.getByRole("button").count(), 2);
+  await topology.getByRole("button", { name: "설정", exact: true }).click();
+  await topologyAcceleration.selectOption("auto");
+  await gpu.waitFor();
   await topology.close();
   const compactCommits = compact.locator(".recent-commits");
   await compactCommits.getByText("활동 타임라인", { exact: true }).press("Enter");

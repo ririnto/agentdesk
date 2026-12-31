@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { Workspace } from "./host";
+import type { Acceleration, Workspace } from "./host";
 import type { Connection } from "./topology";
 
 const Topology = lazy(() => import("./topology"));
@@ -34,7 +34,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
   unavailable: boolean;
   text: Copy;
   selectionRevision: number;
-  hardwareAcceleration: boolean;
+  hardwareAcceleration: Acceleration;
 }) {
   const [scope, setScope] = useState<Scope>({ kind: "all" });
   const [navigation, setNavigation] = useState<{ root: string; page: number }>();
@@ -54,6 +54,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
     return groups;
   }, [workspaces, linked]);
   const overview = scope.kind === "repositories";
+  const [spatial, setSpatial] = useState(false);
+  const districts = overview && spatial && hardwareAcceleration !== "off";
   const repository = scope.kind === "repository"
     ? repositories.find(group => group.some(member => member.root === scope.root))
     : undefined;
@@ -112,6 +114,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
         nodes: repositories.slice(first, last).map(group => {
           const clean = group.filter(item => item.changed === 0).length;
           return {
+            changes: group.map(item => item.changed > 0),
             id: group[0].root,
             label: group[0].name,
             detail: text.graphOpenWorktrees(group.length),
@@ -149,6 +152,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
         onClick={() => changeScope({ kind: overview ? "all" : "repositories" })}>
         {text.graphRepositories}
       </button>
+      {overview && hardwareAcceleration !== "off" && <button type="button" aria-pressed={districts}
+        onClick={() => setSpatial(!districts)}>{text.districts}</button>}
       {!overview && <button type="button" aria-pressed={scope.kind === "current"}
         onClick={() => changeScope({ kind: scope.kind === "current" ? "all" : "current" })}>
         {text.graphRepositoryOnly}
@@ -168,6 +173,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
       </div>}
       {connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
+    {districts && <p className="topology-note">{text.districtHelp}</p>}
     {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
     {!overview && inspected && <p className="topology-note">{text.graphInspectHelp}</p>}
     <div className="topology-content">
@@ -176,7 +182,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
           <Topology nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
             choose={overview ? drill : inspected ? setInspection : choose}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
-            fallback={text.graphAccelerationUnavailable} drawConnections={!overview} hardwareAcceleration={hardwareAcceleration} />
+            fallback={districts ? text.districtFallback : text.graphAccelerationUnavailable}
+            mode={overview ? (districts ? "districts" : "list") : "graph"} hardwareAcceleration={hardwareAcceleration} />
         </Suspense>
         {total > MAX_VISIBLE && <div className="topology-toolbar">
           <button type="button" aria-disabled={page === 0}
