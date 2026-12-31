@@ -244,7 +244,7 @@ try {
   await consent.check();
   await remoteCatalog.press("Enter");
   const curated = provider.getByRole("listitem").filter({hasText:"review@curated"});
-  await curated.getByText("Disabled by administrator", {exact:true}).waitFor();
+  await curated.getByText("Reported unavailable", {exact:true}).waitFor();
   await curated.getByText("Required app unavailable", {exact:true}).waitFor({timeout: 5000});
   await curated.getByText("Reported not installed", {exact:true}).waitFor();
   await curated.getByText("Not installed", {exact:true}).waitFor();
@@ -1536,7 +1536,7 @@ try {
   assert.ok(await compactRemote.isDisabled());
   await compactConsent.check();
   await compactRemote.press("Enter");
-  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("관리자에 의해 비활성화됨", {exact:true}).waitFor();
+  await compactProvider.getByRole("listitem").filter({hasText:"review@curated"}).getByText("사용 불가 보고됨", {exact:true}).waitFor();
   await compactProvider.getByText("필수 앱을 사용할 수 없음", {exact:true}).waitFor();
   await compactProvider.getByText("원격 큐레이션 목록", {exact:true}).waitFor();
   assert.equal(await compactDetails.count(), 0);
