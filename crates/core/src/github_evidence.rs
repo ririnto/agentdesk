@@ -61,7 +61,7 @@ pub enum JobState {
     Passed,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
     Queued,
@@ -87,7 +87,7 @@ impl JobStatus {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobConclusion {
     Success,
@@ -306,6 +306,7 @@ pub enum PullIdentityObservation {
         head: GitId,
         base: GitId,
         head_tree: GitId,
+        checks: HeadCheckObservation,
     },
     Unavailable {
         problem: PullIdentityProblem,
@@ -319,6 +320,80 @@ pub enum PullIdentityProblem {
     InvalidTarget,
     Unavailable,
     ChangedDuringRead,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HeadCheckObservation {
+    Reported {
+        checks: Vec<HeadCheck>,
+        partial: bool,
+    },
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HeadCheck {
+    pub id: String,
+    pub name: String,
+    pub status: JobStatus,
+    pub conclusion: Option<JobConclusion>,
+}
+
+#[derive(Deserialize)]
+struct CheckRuns {
+    total_count: usize,
+    check_runs: Vec<CheckRun>,
+}
+
+#[derive(Deserialize)]
+struct CheckRun {
+    id: NonZeroU64,
+    head_sha: GitId,
+    name: String,
+    status: String,
+    conclusion: Option<String>,
+}
+
+fn observe_head_checks(
+    get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+    prefix: &str,
+    head: &GitId,
+) -> HeadCheckObservation {
+    let endpoint = format!(
+        "{prefix}/commits/{}/check-runs?per_page={MAX_JOBS}&filter=latest",
+        head.as_str()
+    );
+    let Ok(response) = read::<CheckRuns>(get, &endpoint) else {
+        return HeadCheckObservation::Unavailable;
+    };
+    let mut ids = BTreeSet::new();
+    if response.check_runs.len() > MAX_JOBS
+        || response.total_count < response.check_runs.len()
+        || (response.total_count <= MAX_JOBS && response.total_count != response.check_runs.len())
+        || response.check_runs.iter().any(|check| {
+            check.head_sha != *head
+                || !ids.insert(check.id)
+                || check.name.is_empty()
+                || check.name.len() > 256
+                || check.name.chars().any(char::is_control)
+        })
+    {
+        return HeadCheckObservation::Unavailable;
+    }
+    HeadCheckObservation::Reported {
+        partial: response.total_count > response.check_runs.len(),
+        checks: response
+            .check_runs
+            .into_iter()
+            .map(|check| HeadCheck {
+                id: check.id.to_string(),
+                name: check.name,
+                status: JobStatus::read(&check.status),
+                conclusion: check.conclusion.as_deref().map(JobConclusion::read),
+            })
+            .collect(),
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -405,6 +480,7 @@ fn observe_pull_identity_with(
         if commit.sha != pull.head.sha {
             return Err(EvidenceError::InvalidResponse);
         }
+        let checks = observe_head_checks(&mut get, &prefix, &pull.head.sha);
         if read::<ObservedPull>(&mut get, &endpoint)? != pull
             || read::<Account>(&mut get, "user")? != account
         {
@@ -418,6 +494,7 @@ fn observe_pull_identity_with(
             head: pull.head.sha,
             base: pull.base.sha,
             head_tree: commit.tree.sha,
+            checks,
         })
     })();
     result.unwrap_or_else(|error| Unavailable {
@@ -618,6 +695,14 @@ mod tests {
                 endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
                     json!({"sha":head,"tree":{"sha":tree}})
                 }
+                endpoint
+                    if endpoint
+                        == format!(
+                            "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
+                        ) =>
+                {
+                    json!({"total_count":0,"check_runs":[]})
+                }
                 _ => panic!("unexpected endpoint {endpoint}"),
             };
             Ok(serde_json::to_vec(&value).unwrap())
@@ -627,6 +712,68 @@ mod tests {
             PullIdentityObservation::Unavailable {
                 problem: PullIdentityProblem::ChangedDuringRead
             }
+        );
+    }
+
+    #[test]
+    fn head_check_observation_preserves_reported_results_and_rejects_mixed_heads() {
+        let head = GitId::try_from("a".repeat(40)).unwrap();
+        let other = GitId::try_from("b".repeat(40)).unwrap();
+        let check = |id, sha: &GitId, status, conclusion| {
+            json!({
+                "id": id, "head_sha": sha, "name": "Build", "status": status,
+                "conclusion": conclusion, "output": {"text": "private-marker"}
+            })
+        };
+        let endpoint = format!(
+            "repos/fictional/atlas/commits/{}/check-runs?per_page=100&filter=latest",
+            head.as_str()
+        );
+        let read_checks = |value: Value| {
+            observe_head_checks(
+                &mut |actual| {
+                    assert_eq!(actual, endpoint);
+                    Ok(serde_json::to_vec(&value).unwrap())
+                },
+                "repos/fictional/atlas",
+                &head,
+            )
+        };
+        let reported = read_checks(json!({"total_count": 2, "check_runs": [
+            check(1, &head, "completed", Some("success")),
+            check(2, &head, "queued", None)
+        ]}));
+        let HeadCheckObservation::Reported { checks, partial } = reported else {
+            panic!("expected observed check runs");
+        };
+        assert!(!partial);
+        assert_eq!(checks[0].conclusion, Some(JobConclusion::Success));
+        assert_eq!(checks[1].status, JobStatus::Queued);
+        assert_eq!(checks[1].conclusion, None);
+        assert!(
+            !serde_json::to_string(&checks)
+                .unwrap()
+                .contains("private-marker")
+        );
+        assert_eq!(
+            read_checks(json!({"total_count": 1, "check_runs": [
+                check(1, &other, "completed", Some("success"))
+            ]})),
+            HeadCheckObservation::Unavailable
+        );
+        assert!(matches!(
+            read_checks(json!({"total_count": 101, "check_runs": [
+                check(1, &head, "completed", Some("skipped"))
+            ]})),
+            HeadCheckObservation::Reported { partial: true, .. }
+        ));
+        assert_eq!(
+            observe_head_checks(
+                &mut |_| Err(EvidenceError::Unavailable),
+                "repos/fictional/atlas",
+                &head
+            ),
+            HeadCheckObservation::Unavailable
         );
     }
 

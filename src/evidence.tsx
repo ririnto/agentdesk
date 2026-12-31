@@ -98,6 +98,19 @@ function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
         <dt>{text.pullTree}</dt><dd><code>{observation.head_tree}</code></dd>
       </dl>
       <p>{!checkout ? text.pullNoCheckout : checkout.commit === observation.head && checkout.tree === observation.head_tree ? text.pullMatch : text.pullMismatch}</p>
+      <section aria-label={text.headChecks}>
+        <h3>{text.headChecks}</h3>
+        {observation.checks.state === "unavailable" ? <p>{text.headChecksUnavailable}</p>
+          : <>
+            {observation.checks.partial && <p>{text.headChecksPartial}</p>}
+            {observation.checks.checks.length === 0 ? <p>{text.headChecksEmpty}</p> : <ul className="head-checks">
+              {observation.checks.checks.map(check => <li key={check.id}>
+                <strong><bdi>{check.name}</bdi></strong>
+                <span>{text.headCheckStatus[check.status]}{check.conclusion !== null && <> · {text.headCheckConclusion[check.conclusion]}</>}</span>
+              </li>)}
+            </ul>}
+          </>}
+      </section>
     </div>}
   </details>;
 }
