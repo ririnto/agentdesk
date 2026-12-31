@@ -3,12 +3,15 @@ import type { Copy } from "./copy";
 import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, checkout, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, pullIdentity, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
   checkout: Snapshot["active_checkout"];
+  pullIdentity: Snapshot["pull_identity"];
+  readPullIdentity: (repository: string, number: string) => void;
+  clearPullIdentity: () => void;
   activity: WorktreeActivity[];
   locale: string;
   recentCommits: Snapshot["recent_commits"];
@@ -34,6 +37,8 @@ export function WorktreeEvidence({
           <p>{text.checkoutScope}</p>
         </>}
     </details>
+    <PullIdentity key={root} observation={pullIdentity} checkout={checkout} enabled={canReadDiff}
+      read={readPullIdentity} clear={clearPullIdentity} text={text} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -55,6 +60,46 @@ export function WorktreeEvidence({
         locale={locale} text={text} commitDiff={commitDiff} canReadDiff={canReadDiff} readCommitDiff={readCommitDiff} />
     </details>
   </section>;
+}
+
+function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
+  observation: Snapshot["pull_identity"];
+  checkout: Snapshot["active_checkout"];
+  enabled: boolean;
+  read: (repository: string, number: string) => void;
+  clear: () => void;
+  text: Copy;
+}) {
+  const [repository, setRepository] = useState("");
+  const [number, setNumber] = useState("");
+  return <details className="pull-identity">
+    <summary>{text.pullIdentity}</summary>
+    <p>{text.pullScope}</p>
+    <form className="pull-identity-form" onSubmit={event => {
+      event.preventDefault();
+      if (enabled) read(repository.trim(), number.trim());
+    }}>
+      <label>{text.pullRepository}<input required value={repository} maxLength={201} disabled={!enabled}
+        spellCheck={false} autoComplete="off" onChange={event => setRepository(event.currentTarget.value)} /></label>
+      <label>{text.pullNumber}<input required inputMode="numeric" pattern="[0-9]+" value={number}
+        maxLength={20} disabled={!enabled} onChange={event => setNumber(event.currentTarget.value)} /></label>
+      <div className="actions">
+        <button type="submit" className="primary" aria-disabled={!enabled}>{text.pullRead}</button>
+        {observation && <button type="button" aria-disabled={!enabled} onClick={() => { if (enabled) clear(); }}>{text.pullClear}</button>}
+      </div>
+    </form>
+    {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
+    {observation?.state === "ready" && <div role="status">
+      <p><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
+      <dl className="checkout-ids">
+        <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
+        <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>
+        <dt>{text.pullBase}</dt><dd><code>{observation.base}</code></dd>
+        <dt>{text.pullTree}</dt><dd><code>{observation.head_tree}</code></dd>
+      </dl>
+      <p>{!checkout ? text.pullNoCheckout : checkout.commit === observation.head && checkout.tree === observation.head_tree ? text.pullMatch : text.pullMismatch}</p>
+    </div>}
+  </details>;
 }
 
 type ActivitySource = keyof Copy["activitySources"];

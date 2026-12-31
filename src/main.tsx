@@ -396,6 +396,9 @@ function App() {
           <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
             text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision} />
           <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
+            pullIdentity={view.pull_identity}
+            readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
+            clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
             activity={active.activity} locale={language === "korean" ? "ko" : "en"}
             stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
             readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}

@@ -98,8 +98,12 @@ Required jobs are explicit per attempt, not inferred from workflow names or
 the aggregate run result.
 A caller using multiple required workflows must observe each separately.
 
-The adapter does not authenticate the observer or obtain trusted checkout
-provenance.
+The worktree identity reader checks the authenticated GitHub CLI account and
+pull-request metadata again after resolving the head tree.
+It exposes a point-in-time comparison with the last local observation, not
+a durable receipt.
+Neither the identity reader nor the job adapter establishes reviewer
+authority or obtains trusted runner checkout provenance.
 Matching claims establish consistency only, not that a runner tested the
 claimed object.
 It does not fetch Git objects, perform network writes, or grant merge

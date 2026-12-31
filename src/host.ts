@@ -113,6 +113,10 @@ export type CodexWorkspaceCapacity = CodexWorkspaceConfiguration<number>;
 export type McpConfiguredEntry = { name: string; enabled: boolean | null; transport: McpTransport; environment_id: string | null };
 export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredEntry>;
 
+export type PullIdentityObservation =
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; head_tree: string }
+  | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
+
 export type Snapshot = {
   codex_catalog: PluginCatalogObservation | null;
   codex_plugin_detail: CodexCatalogEvidence<CodexPluginDetail> | null;
@@ -139,6 +143,7 @@ export type Snapshot = {
   staged_path_diff: { row: number; patch: DiffPreview } | null;
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_checkout: { commit: string; tree: string } | null;
+  pull_identity: PullIdentityObservation | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
@@ -157,6 +162,8 @@ export type Request =
   | { kind: "select" | "refresh" | "close" | "reopen" | "read_staged_diff"; root: string }
   | { kind: "read_staged_path_diff"; root: string; row: number }
   | { kind: "read_commit_diff"; root: string; id: string }
+  | { kind: "observe_pull_identity"; input: { root: string; repository: string; number: string; consent: boolean } }
+  | { kind: "clear_pull_identity"; root: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "duplicate_session_draft"; root: string; draft: Workspace["session_drafts"][number] }
   | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink, link } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink, link, copyFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -42,6 +42,12 @@ execFileSync("git", [
 ]);
 execFileSync("git", ["init", "-q", "-b", "docs", orbit]);
 await writeFile(join(orbit, "sample.txt"), "Fictional guide\n");
+const githubFixture = join(launchers, process.platform === "win32" ? "gh.exe" : "gh");
+await copyFile(process.platform === "win32" ? "target/debug/examples/fixture_host.exe" : "target/debug/examples/fixture_host", githubFixture);
+const gitIdentity = path => ["HEAD", "HEAD^{tree}"].map(ref =>
+  execFileSync("git", ["-C", path, "rev-parse", ref], { encoding: "utf8" }).trim());
+const [fixtureHead, fixtureTree] = gitIdentity(atlas);
+const [fixtureOtherHead, fixtureOtherTree] = gitIdentity(linked);
 const url = process.env.AGENTDESK_FIXTURE_URL || "http://127.0.0.1:1420/";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_BINARY,
@@ -51,7 +57,9 @@ const browser = await chromium.launch({
 function startHost(locale) {
   const child = spawn("target/debug/examples/fixture_host", [state, locale], {
     stdio: ["pipe", "pipe", "inherit"],
-    env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter) }
+    env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter),
+      AGENTDESK_FIXTURE_HEAD: fixtureHead, AGENTDESK_FIXTURE_TREE: fixtureTree,
+      AGENTDESK_FIXTURE_OTHER_HEAD: fixtureOtherHead, AGENTDESK_FIXTURE_OTHER_TREE: fixtureOtherTree }
   });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
@@ -452,11 +460,33 @@ try {
   assert.deepEqual(await upstream.locator("dd").allTextContents(), ["tracking", "0", "0"]);
   const checkout = page.locator(".checkout-identity");
   await checkout.getByText("Committed checkout", { exact: true }).press("Enter");
-  const gitIdentity = path => ["HEAD", "HEAD^{tree}"].map(ref =>
-    execFileSync("git", ["-C", path, "rev-parse", ref], { encoding: "utf8" }).trim());
   const initialIdentity = gitIdentity(atlas);
   assert.deepEqual(await checkout.locator("dd code").allTextContents(), initialIdentity);
   await checkout.screenshot({ path: join(evidence, "checkout-identity-en.png") });
+  const pullIdentity = page.locator(".pull-identity");
+  await pullIdentity.getByText("GitHub pull request identity", { exact: true }).press("Enter");
+  await pullIdentity.getByLabel("Repository (owner/name)").fill("fictional/atlas");
+  await pullIdentity.getByLabel("Pull request number").fill("1");
+  await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
+  await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
+  assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
+  await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
+  assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
+  await pullIdentity.screenshot({ path: join(evidence, "pull-identity-en.png") });
+  await pullIdentity.getByLabel("Pull request number").fill("2");
+  await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
+  await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
+  assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
+  await pullIdentity.getByLabel("Pull request number").fill("3");
+  await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
+  await pullIdentity.getByRole("alert").waitFor();
+  assert.equal(await pullIdentity.locator("dd code").count(), 0);
+  await pullIdentity.getByLabel("Pull request number").fill("1");
+  await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
+  await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+  await pullIdentity.getByRole("button", { name: "Clear pull request evidence" }).waitFor({ state: "hidden" });
+  await pullIdentity.getByText("GitHub pull request identity", { exact: true }).press("Enter");
   await page.getByLabel("Request draft").fill("Explain the sample parser.");
   await page.keyboard.press("Control+k");
   const initialSwitcher = page.getByRole("dialog", { name: "Switch worktree" });
@@ -695,6 +725,14 @@ try {
   await compactCheckout.getByText("커밋된 체크아웃", { exact: true }).press("Enter");
   assert.deepEqual(await compactCheckout.locator("dd code").allTextContents(), gitIdentity(atlas));
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const compactPull = compact.locator(".pull-identity");
+  await compactPull.getByText("GitHub 풀 리퀘스트 식별 정보", { exact: true }).press("Enter");
+  await compactPull.getByLabel("저장소 (소유자/이름)").fill("fictional/atlas");
+  await compactPull.getByLabel("풀 리퀘스트 번호").fill("1");
+  await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
+  await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
+  assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPull.screenshot({ path: join(evidence, "pull-identity-ko.png") });
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);
   const [upstreamRow, aheadRow, behindRow] = await compact.locator(".upstream-status > div").evaluateAll(
@@ -723,6 +761,9 @@ try {
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(await compact.locator(".schema-stage").evaluate(stage => getComputedStyle(stage).colorScheme), "dark");
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko-dark.png") });
+  await compactPull.screenshot({ path: join(evidence, "pull-identity-ko-dark.png") });
+  await compactPull.getByRole("button", { name: "풀 리퀘스트 증거 지우기" }).press("Enter");
+  await compactPull.getByRole("button", { name: "풀 리퀘스트 증거 지우기" }).waitFor({ state: "hidden" });
   await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
   const links = compact.getByRole("region", { name: "연결된 워크트리" });
   await links.getByRole("button", { name: /review/ }).waitFor();

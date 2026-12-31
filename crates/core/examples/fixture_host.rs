@@ -211,9 +211,48 @@ fn catalog_fixture() -> io::Result<u16> {
     Ok(port)
 }
 
+fn github_fixture(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let args = args.collect::<Vec<_>>();
+    let [hostname, host, method, verb, endpoint] = args.as_slice() else {
+        return Err("unexpected GitHub fixture arguments".into());
+    };
+    if hostname != "--hostname" || host != "github.com" || method != "--method" || verb != "GET" {
+        return Err("unexpected GitHub fixture operation".into());
+    }
+    let head = std::env::var("AGENTDESK_FIXTURE_HEAD")?;
+    let tree = std::env::var("AGENTDESK_FIXTURE_TREE")?;
+    let other = std::env::var("AGENTDESK_FIXTURE_OTHER_HEAD")?;
+    let other_tree = std::env::var("AGENTDESK_FIXTURE_OTHER_TREE")?;
+    let endpoint = endpoint.to_str().ok_or("invalid endpoint")?;
+    let data = match endpoint {
+        "user" => json!({"id":1,"login":"fixture-account","email":"fixture-private-marker"}),
+        "repos/fictional/atlas/pulls/1" => {
+            json!({"number":1,"head":{"sha":head},"base":{"sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
+        }
+        "repos/fictional/atlas/pulls/2" => {
+            json!({"number":2,"head":{"sha":other},"base":{"sha":head,"repo":{"full_name":"fictional/atlas"}},"state":"closed"})
+        }
+        endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
+            json!({"sha":head,"tree":{"sha":tree}})
+        }
+        endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{other}") => {
+            json!({"sha":other,"tree":{"sha":other_tree}})
+        }
+        _ => return Err("fixture response unavailable".into()),
+    };
+    serde_json::to_writer(io::stdout(), &data)?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let directory = PathBuf::from(args.next().ok_or("fixture state directory required")?);
+    let first = args.next().ok_or("fixture state directory required")?;
+    if first == "api" {
+        return github_fixture(args);
+    }
+    let directory = PathBuf::from(first);
     let locale = args.next().unwrap_or_default();
     let mut desk = Desk::load(&directory, &locale.to_string_lossy())
         .map_err(|error| format!("fixture state: {error:?}"))?;

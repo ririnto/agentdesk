@@ -2,6 +2,7 @@ mod codex_catalog;
 pub mod execution;
 mod git;
 pub mod github_evidence;
+use github_evidence::{PullIdentityObservation, PullIdentityRequest};
 pub mod integration;
 mod launchers;
 mod plugins;
@@ -96,6 +97,8 @@ pub enum Request {
     ReadStagedDiff { root: String },
     ReadStagedPathDiff { root: String, row: usize },
     ReadCommitDiff { root: String, id: String },
+    ObservePullIdentity { input: PullIdentityRequest },
+    ClearPullIdentity { root: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
     DuplicateSessionDraft { root: String, draft: SessionDraft },
@@ -184,6 +187,7 @@ pub struct Snapshot {
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub active_upstream: Option<Upstream>,
     pub active_checkout: Option<CheckoutIdentity>,
+    pub pull_identity: Option<PullIdentityObservation>,
     pub staged_diff: Option<DiffPreview>,
     pub staged_path_diff: Option<StagedPathDiff>,
     pub commit_diff: Option<CommitDiff>,
@@ -256,6 +260,7 @@ pub struct Desk {
     staged_diff: Option<DiffPreview>,
     staged_path_diff: Option<StagedPathDiff>,
     commit_diff: Option<CommitDiff>,
+    pull_identity: Option<PullIdentityObservation>,
 }
 
 impl Desk {
@@ -288,6 +293,7 @@ impl Desk {
             staged_diff: None,
             staged_path_diff: None,
             commit_diff: None,
+            pull_identity: None,
         })
     }
 
@@ -477,6 +483,20 @@ impl Desk {
             });
             return Ok(self.snapshot());
         }
+        if let Request::ObservePullIdentity { input } = &request {
+            if self.state.active.as_ref() != Some(&input.root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.pull_identity = Some(github_evidence::observe_pull_identity(input));
+            return Ok(self.snapshot());
+        }
+        if let Request::ClearPullIdentity { root } = &request {
+            if self.state.active.as_ref() != Some(root) {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.pull_identity = None;
+            return Ok(self.snapshot());
+        }
         let reopens_saved = matches!(&request, Request::Reopen { .. });
         let refreshes_active = reopens_saved
             || matches!(&request, Request::Open { .. })
@@ -506,7 +526,9 @@ impl Desk {
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
             | Request::ReadStagedPathDiff { .. }
-            | Request::ReadCommitDiff { .. } => {
+            | Request::ReadCommitDiff { .. }
+            | Request::ObservePullIdentity { .. }
+            | Request::ClearPullIdentity { .. } => {
                 unreachable!()
             }
             Request::Open { path } | Request::Reopen { root: path } => {
@@ -665,6 +687,7 @@ impl Desk {
             self.staged_diff = None;
             self.staged_path_diff = None;
             self.commit_diff = None;
+            self.pull_identity = None;
         }
         if let Some((root, evidence)) = evidence {
             self.evidence.insert(root, evidence);
@@ -724,6 +747,7 @@ impl Desk {
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
             active_checkout: evidence.and_then(|entry| entry.checkout.clone()),
+            pull_identity: self.pull_identity.clone(),
             staged_diff: self.staged_diff.clone(),
             staged_path_diff: self.staged_path_diff.clone(),
             commit_diff: self.commit_diff.clone(),
