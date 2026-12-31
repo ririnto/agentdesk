@@ -44,10 +44,21 @@ fn catalog_fixture() -> io::Result<u16> {
                         request["params"],
                         json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
                     );
-                    socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","plugins":[{
+                    socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                } else if request["method"] == "plugin/read" {
+                    assert_eq!(
+                        request["params"],
+                        json!({"marketplacePath":std::env::temp_dir().join("fixture-private-marker"),"pluginName":"review"})
+                    );
+                    socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
+                        "marketplaceName":"local","marketplacePath":std::env::temp_dir().join("fixture-private-marker"),
+                        "summary":{"id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
+                        "skills":[{"name":"review:inspect","enabled":false,"description":"fixture-private-marker","path":"/fixture-private-marker"}],
+                        "mcpServers":["fixture-docs"],"hooks":[{"eventName":"preToolUse","key":"fixture-private-marker"}],"description":"fixture-private-marker"
+                    }}}).to_string().into())).unwrap();
                 } else if request["method"] == "config/read" {
                     let root = request["params"]["cwd"].as_str().unwrap();
                     let exclude_origins = request["params"]["excludeOrigins"].as_bool().unwrap();

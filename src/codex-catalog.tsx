@@ -1,13 +1,14 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence, CodexMcpEntry, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig } from "./host";
+import type { CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
 import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
 const PAGE_SIZE = 20;
 
-export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
+export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   evidence: CodexCatalogEvidence | null;
+  pluginDetail: CodexCatalogEvidence<CodexPluginDetail> | null;
   skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
   mcpConfig: CodexWorkspaceMcpConfig | null;
@@ -20,6 +21,7 @@ export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagen
   reading: boolean;
   read: (port: number) => void;
   clear: () => void;
+  readPluginDetail: (port: number, pluginId: string) => void;
   readSkills: (port: number) => void;
   clearSkills: () => void;
   readMcp: (port: number, thread: string, server: string, environment: string | null) => void;
@@ -35,6 +37,7 @@ export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagen
   const searchId = useId();
   const [portText, setPortText] = useState("");
   const [consent, setConsent] = useState(false);
+  const [inspectedPlugin, setInspectedPlugin] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [skillQuery, setSkillQuery] = useState("");
@@ -53,16 +56,16 @@ export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagen
     <p>{text.providerHelp}</p>
     <label htmlFor={portId}>{text.providerPort}</label>
     <input id={portId} inputMode="numeric" maxLength={5} value={portText} disabled={unavailable}
-      onChange={event => { setPortText(event.currentTarget.value); setConsent(false); }} />
+      onChange={event => { setPortText(event.currentTarget.value); setConsent(false); setInspectedPlugin(null); }} />
     <p><bdi>ws://127.0.0.1:{validPort ? port : "…"}/</bdi></p>
     <label className="provider-consent"><input type="checkbox" checked={consent} disabled={!validPort || unavailable}
       onChange={event => setConsent(event.currentTarget.checked)} />{text.providerConsent}</label>
     <div className="actions">
       <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setQuery(""); setPage(0); read(port); }}>{text.providerRead}</button>
+        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port); }}>{text.providerRead}</button>
       <button type="button" disabled={!validPort || !consent || unavailable}
         onClick={() => { setConsent(false); setSkillQuery(""); setSkillPage(0); readSkills(port); }}>{text.providerReadSkills}</button>
-      {evidence && <button type="button" disabled={unavailable} onClick={clear}>{text.providerClear}</button>}
+      {evidence && <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); clear(); }}>{text.providerClear}</button>}
     </div>
     {reading ? <p role="status">{text.providerReading}</p> : !evidence ? <p role="status">{text.providerNoObservation}</p>
       : evidence.state === "unavailable" ? <p role="alert">{text.providerStages[evidence.stage]}: {text.providerProblems[evidence.problem.kind]}</p>
@@ -90,6 +93,7 @@ export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagen
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
+              <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">
@@ -99,6 +103,23 @@ export default function CodexCatalog({ evidence, skills, mcp, mcpConfig, subagen
           </div>}
         </>}
       </>}
+    {inspectedPlugin && pluginDetail && !reading && <section className="provider-skills" aria-label={text.providerDetails}>
+      <h3>{text.providerDetails}</h3>
+      <p><bdi>{inspectedPlugin}</bdi></p>
+      {pluginDetail.state === "unavailable" ? <p role="alert">{text.providerStages[pluginDetail.stage]}: {text.providerProblems[pluginDetail.problem.kind]}</p>
+        : pluginDetail.port === port && <>
+          {pluginDetail.partial && <p role="status">{text.providerDetailPartial}</p>}
+          {pluginDetail.entries.length === 0 && <p role="status">{text.providerDetailMissing}</p>}
+          {pluginDetail.entries.filter(entry => entry.plugin_id === inspectedPlugin).map(entry => <div className="plugin-detail-groups" key={entry.plugin_id}>
+            <div><h4>{text.providerDetailSkills}</h4>
+            {entry.skills.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.skills.map((skill, index) => <li key={index}><bdi>{skill.name}</bdi> · {skill.enabled ? text.pluginEnabled : text.pluginDisabled}</li>)}</ul>}</div>
+            <div><h4>{text.providerDetailMcp}</h4>
+            {entry.mcp_servers.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.mcp_servers.map((name, index) => <li key={index}><bdi>{name}</bdi></li>)}</ul>}</div>
+            <div><h4>{text.providerDetailHooks}</h4>
+            {entry.hook_events.length === 0 ? <p>{text.providerDetailNone}</p> : <ul>{entry.hook_events.map((name, index) => <li key={index}><bdi>{name}</bdi></li>)}</ul>}</div>
+          </div>)}
+        </>}
+    </section>}
     {skills && !reading && <section className="provider-skills" aria-label={text.providerSkills}>
       <h3>{text.providerSkills}</h3>
       <div className="actions"><button type="button" disabled={unavailable} onClick={clearSkills}>{text.providerClearSkills}</button></div>
