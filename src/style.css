@@ -342,3 +342,13 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .mcp-thread-field { grid-column: 1 / -1; }
 .mcp-diagnostics-result { display: grid; gap: 8px; min-width: 0; }
 .mcp-diagnostics-result:empty { display: none; }
+.managed-sessions, .managed-session, .managed-grid, .managed-tool { display: grid; gap: 10px; min-width: 0; }
+.managed-sessions { margin: 0; padding: 0; border: 0; }
+.managed-session { padding: 12px; border: 1px solid var(--border); border-inline-start: 3px solid var(--accent); border-radius: 8px; background: var(--panel); }
+.managed-session .plugin-identity { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.managed-session .plugin-provenance { min-width: 0; gap: 8px; background: var(--paper); }
+.managed-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); margin-top: 10px; align-items: end; }
+.managed-grid label { display: grid; gap: 5px; min-width: 0; }
+.managed-grid textarea { min-height: 4rem; }
+.managed-sessions .actions input:not([type=checkbox]) { flex: 1 1 12rem; min-width: 0; }
+.managed-tool { padding-block: 8px; border-top: 1px solid var(--border); }

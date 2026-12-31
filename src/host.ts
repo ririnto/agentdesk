@@ -144,7 +144,35 @@ export type PullIdentityObservation =
   | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: RulesetChecks }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
+export type McpScope = "global" | "project" | "workspace" | "session";
+export type McpDefinition = { transport: "disabled" } | { transport: "http"; url: string; bearer: string | null } | { transport: "stdio"; program: string; args: string[]; process: { mode: "shared"; directory: string | null } | { mode: "isolated" } };
+export type ManagedServer = {
+  name: string; scope: McpScope; revision: string; transport: McpTransport | null; authenticated: boolean;
+  shared_process: boolean; fixed_directory: boolean;
+  connection: { id: string; tools: string[]; allowed: string[]; closed: boolean; protocol: string; consumers: number } | null;
+};
+export type McpOperation =
+  | { kind: "define"; name: string; scope: McpScope; definition: McpDefinition }
+  | { kind: "remove"; name: string; revision: string }
+  | { kind: "connect"; name: string; revision: string; consent: boolean }
+  | { kind: "disconnect"; id: string }
+  | { kind: "grant"; id: string; tools: string[] }
+  | { kind: "call"; id: string; tool: string; arguments: Record<string, unknown> }
+  | { kind: "cancel"; call: string }
+  | { kind: "end" };
+export type McpAction = { kind: "start"; agent: string } | { kind: "manage"; session: string; operation: McpOperation };
+export type ManagedCall = { id: string; tool: string } & (
+  | { state: "running"; completed: number | null; total: number | null }
+  | { state: "completed"; succeeded: boolean }
+  | { state: "failed"; problem: NonNullable<ManagedMcp["problem"]> }
+  | { state: "cancel_requested" }
+);
+export type ManagedMcp = {
+  sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null }[];
+  problem: "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
+};
 export type Snapshot = {
+  managed_mcp: ManagedMcp | null;
   codex_catalog: PluginCatalogObservation | null;
   codex_plugin_detail: CodexCatalogEvidence<CodexPluginDetail> | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
@@ -176,6 +204,7 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
+  | { kind: "manage_mcp"; input: { root: string; action: McpAction } }
   | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" | "clear_codex_workspace_capacity" | "clear_codex_mcp_config" }
   | { kind: "observe_codex_catalog" | "observe_codex_remote_catalog" | "observe_codex_skills"; port: number; consent: boolean }
   | { kind: "observe_codex_plugin_detail"; input: { port: number; consent: boolean; plugin_id: string } }

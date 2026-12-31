@@ -82,6 +82,7 @@ pub struct Preferences {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
+    ManageMcp { input: mcp::Management },
     CheckLaunchers,
     ImportPluginInventory { input: PluginImportInput },
     ClearPluginInventory,
@@ -182,6 +183,7 @@ struct SavedState {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
+    pub managed_mcp: Option<mcp::View>,
     pub launchers: Vec<LauncherEvidence>,
     pub skills: Option<SkillInventory>,
     pub plugins: Option<PluginInventory>,
@@ -255,6 +257,7 @@ impl From<InspectError> for Error {
 }
 
 pub struct Desk {
+    managed_mcp: Option<mcp::Desktop>,
     launchers: Vec<LauncherEvidence>,
     skills: Option<skills::ScannedSkills>,
     plugins: Option<PluginInventory>,
@@ -288,6 +291,7 @@ impl Desk {
             _ => Language::English,
         };
         Ok(Self {
+            managed_mcp: None,
             launchers: launchers::unchecked(),
             skills: None,
             plugins: None,
@@ -310,6 +314,30 @@ impl Desk {
     }
 
     pub fn dispatch(&mut self, request: Request) -> Result<Snapshot, Error> {
+        if let Request::ManageMcp { input } = request {
+            let workspace = self
+                .state
+                .workspaces
+                .iter()
+                .find(|w| {
+                    !w.closed && w.root == input.root && self.state.active.as_ref() == Some(&w.root)
+                })
+                .ok_or(Error::UnknownWorkspace)?;
+            if self.managed_mcp.is_none() {
+                self.managed_mcp =
+                    Some(mcp::Desktop::new().map_err(|_| Error::StorageUnavailable)?);
+            }
+            let result = self
+                .managed_mcp
+                .as_mut()
+                .unwrap()
+                .apply(workspace, input.action);
+            let mut snapshot = self.snapshot();
+            if let Some(ref mut view) = snapshot.managed_mcp {
+                view.problem = result.err();
+            }
+            return Ok(snapshot);
+        }
         if matches!(request, Request::Snapshot) {
             return Ok(self.snapshot());
         }
@@ -517,6 +545,7 @@ impl Desk {
         let mut evidence = None;
         match request {
             Request::Snapshot
+            | Request::ManageMcp { .. }
             | Request::CheckLaunchers
             | Request::ImportPluginInventory { .. }
             | Request::ClearPluginInventory
@@ -690,6 +719,9 @@ impl Desk {
         let switched_worktree = next.active != self.state.active;
         if next != self.state {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
+            if let Some(managed) = &mut self.managed_mcp {
+                managed.retain_open(&next.workspaces);
+            }
             self.state = next;
         }
         if switched_worktree {
@@ -714,6 +746,11 @@ impl Desk {
             .as_ref()
             .and_then(|root| self.evidence.get(root));
         Snapshot {
+            managed_mcp: self
+                .managed_mcp
+                .as_ref()
+                .zip(self.state.active.as_deref())
+                .map(|(managed, root)| managed.view(root)),
             launchers: self.launchers.clone(),
             skills: self
                 .skills

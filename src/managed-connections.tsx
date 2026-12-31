@@ -1,0 +1,129 @@
+import { useState } from "react";
+import type { Copy } from "./copy";
+import type { ManagedCall, ManagedMcp, ManagedServer, McpAction, McpDefinition, McpOperation, McpScope } from "./host";
+
+type Editor = { text: Copy; send: (operation: McpOperation) => void };
+
+function DefinitionEditor({ text, send }: Editor) {
+  const labels = text.managed;
+  const [transport, setTransport] = useState<McpDefinition["transport"]>("http");
+  const [shared, setShared] = useState(true);
+  return <details>
+    <summary>{labels.add}</summary>
+    <form className="managed-grid" autoComplete="off" onSubmit={event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      const field = (key: string) => String(data.get(key) ?? "");
+      const definition: McpDefinition = transport === "disabled" ? { transport } : transport === "http"
+        ? { transport, url: field("url"), bearer: field("bearer") || null }
+        : { transport, program: field("program"), args: field("args") ? field("args").split("\n") : [],
+            process: shared ? { mode: "shared", directory: field("directory") || null } : { mode: "isolated" } };
+      send({ kind: "define", scope: field("scope") as McpScope, name: field("name"), definition });
+      form.reset();
+      setTransport("http");
+      setShared(true);
+      form.closest("details")?.removeAttribute("open");
+    }}>
+      <label>{text.mcpServer}<input name="name" required /></label>
+      <label>{labels.scope}<select name="scope" defaultValue="session">{Object.entries(labels.scopes).map(([scope,label]) => <option key={scope} value={scope}>{label}</option>)}</select></label>
+      <label>{labels.transport}<select value={transport} onChange={event => setTransport(event.currentTarget.value as typeof transport)}>
+        <option value="http">{text.mcpTransports.http}</option><option value="stdio">{text.mcpTransports.stdio}</option><option value="disabled">{labels.disabled}</option>
+      </select></label>
+      {transport === "http" && <>
+        <label>{labels.url}<input type="url" name="url" required /></label>
+        <label>{labels.bearer}<input type="password" name="bearer" autoComplete="new-password" /></label>
+        <p>{labels.tokenHelp}</p>
+      </>}
+      {transport === "stdio" && <>
+        <label>{labels.program}<input name="program" required /></label>
+        <label>{labels.args}<textarea name="args" rows={2} /></label>
+        <label>{labels.mode}<select value={shared ? "shared" : "isolated"} onChange={event => setShared(event.currentTarget.value === "shared")}>
+          <option value="shared">{labels.shared}</option><option value="isolated">{labels.isolated}</option>
+        </select></label>
+        {shared && <label>{labels.directory}<input name="directory" /></label>}
+        <p>{labels.processHelp} {shared ? labels.shareHelp : labels.isolateHelp}</p>
+      </>}
+      <p>{labels.replace}</p><button>{labels.save}</button>
+    </form>
+  </details>;
+}
+
+function ToolCall({ text, send, id, tool }: Editor & { id: string; tool: string }) {
+  const [invalid, setInvalid] = useState(false);
+  return <form className="actions" onSubmit={event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    let args;
+    try { args = JSON.parse(String(new FormData(form).get("args"))); } catch { setInvalid(true); return; }
+    if (!args || typeof args !== "object" || Array.isArray(args)) { setInvalid(true); return; }
+    setInvalid(false);
+    send({ kind: "call", id, tool, arguments: args });
+    form.reset();
+  }}><input name="args" aria-label={text.managed.input} defaultValue="{}" autoComplete="off" />
+    <button>{text.managed.run} · {tool}</button>{invalid && <span role="alert">{text.managed.invalidInput}</span>}
+  </form>;
+}
+
+function CallStatus({ call, text, send }: Editor & { call: ManagedCall }) {
+  const labels = text.managed;
+  if (call.state === "running") return <div className="actions">
+    <span role="status">{labels.running} · {call.tool}{call.completed !== null && ` · ${call.completed}${call.total === null ? "" : ` / ${call.total}`}`}</span>
+    <button onClick={() => send({ kind: "cancel", call: call.id })}>{labels.cancel}</button>
+  </div>;
+  if (call.state === "failed") return <p role="alert">{call.tool} · {labels.problems[call.problem]}</p>;
+  return <p role="status">{call.tool} · {call.state === "cancel_requested" ? labels.cancelled : call.succeeded ? labels.success : labels.failed}</p>;
+}
+
+function Server({ server, text, send, running }: Editor & { server: ManagedServer; running: boolean }) {
+  const labels = text.managed;
+  const { name, revision, connection, transport } = server;
+  const [consent, setConsent] = useState(false);
+  return <article className="plugin-provenance">
+    <div className="plugin-identity"><strong>{name}</strong><span>{labels.scopes[server.scope]} · {transport ? text.mcpTransports[transport] : labels.disabled}{server.authenticated && ` · ${labels.authenticated}`}</span></div>
+    {transport === "stdio" && <div className="plugin-identity">
+      <span>{server.shared_process ? labels.shared : labels.isolated} · {server.fixed_directory ? labels.fixed : labels.current}</span>
+      {connection && !connection.closed && <strong>{labels.consumers}: {connection.consumers}</strong>}
+    </div>}
+    {connection ? <>
+      <div className="actions"><strong>{connection.closed ? labels.closed : labels.connected} · MCP {connection.protocol}</strong><button onClick={() => send({ kind: "disconnect", id: connection.id })}>{labels.disconnect}</button></div>
+      {!connection.closed && !connection.tools.length && <p>{labels.empty}</p>}
+      {!connection.closed && connection.tools.map(tool => {
+        const allowed = connection.allowed.includes(tool);
+        return <div key={tool} className="managed-tool">
+          <label className="provider-consent"><input type="checkbox" checked={allowed} onChange={() => send({kind:"grant", id: connection.id, tools: allowed ? connection.allowed.filter(t => t !== tool) : [...connection.allowed, tool]})} />{labels.permit} · {tool}</label>
+          {allowed && !running && <ToolCall tool={tool} id={connection.id} text={text} send={send} />}
+        </div>;
+      })}
+    </> : transport && <>
+      {transport === "stdio" && <p>{labels.processHelp} {server.shared_process ? labels.shareHelp : labels.isolateHelp}</p>}
+      <div className="actions"><label className="provider-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.currentTarget.checked)} />{labels.confirm}</label>
+        <button className="primary" disabled={!consent} onClick={() => { setConsent(false); send({kind:"connect", name, revision, consent}); }}>{labels.connect}</button></div>
+    </>}
+    <div className="actions"><button onClick={() => send({kind:"remove", name, revision})}>{labels.remove}</button></div>
+  </article>;
+}
+
+export default function ManagedConnections({ view, text, busy, send }: { view: ManagedMcp | null; text: Copy; busy: boolean; send: (action: McpAction) => void }) {
+  const labels = text.managed;
+  return <section className="provider-skills" aria-label={labels.title}>
+    <h3>{labels.title}</h3><p>{labels.help}</p>
+    <fieldset className="managed-sessions" disabled={busy}>
+      <form className="actions" onSubmit={event => {
+        event.preventDefault();
+        send({kind: "start", agent: String(new FormData(event.currentTarget).get("agent"))});
+        event.currentTarget.reset();
+      }}><input name="agent" aria-label={labels.agent} placeholder={labels.agent} required /><button>{labels.start}</button></form>
+      {view?.sessions.map(session => {
+        const manage = (operation: McpOperation) => send({kind: "manage", session: session.id, operation});
+        return <section className="managed-session" key={session.id} aria-label={session.agent}>
+          <div className="plugin-identity"><strong>{session.agent} · {session.id.slice(0,8)}</strong><button onClick={() => manage({kind:"end"})}>{labels.end}</button></div>
+          {session.call && <CallStatus call={session.call} text={text} send={manage} />}
+          {session.servers.map(server => <Server running={session.call?.state === "running"} key={server.revision} server={server} text={text} send={manage} />)}
+          <DefinitionEditor text={text} send={manage} />
+        </section>;
+      })}
+    </fieldset>
+    {view?.problem && <p role="alert">{labels.problems[view.problem]}</p>}
+  </section>;
+}
