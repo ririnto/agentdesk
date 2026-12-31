@@ -13,6 +13,19 @@ function versionEvidence(entry: CodexCatalogEntry): VersionEvidence {
   return entry.advertised_version === entry.local_version ? "matching" : "different";
 }
 
+function ActionRequirements({ entry, text }: { entry: CodexCatalogEntry; text: Copy }) {
+  const notice = entry.must_show_installation_interstitial;
+  const blocked = entry.install_policy === "NOT_AVAILABLE" || entry.availability === "disabled_by_admin" || entry.disabled_reason !== null;
+  return <details>
+    <summary>{entry.installed ? text.providerAction.update : text.providerAction.install}</summary>
+    <strong>{blocked ? text.providerBlocked : versionEvidence(entry) === "matching" ? text.providerNoUpdate : text.providerActionUnknown}</strong>
+    <dl>
+      <div><dt>{text.providerNotice}</dt><dd>{notice === null ? text.providerAvailabilityUnknown : notice ? text.providerNoticeRequired : text.providerNoticeOptional}</dd></div>
+    </dl>
+    <p>{text.providerActionHelp}</p>
+  </details>;
+}
+
 export default function CodexCatalog({ observation, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
   observation: PluginCatalogObservation | null;
   pluginDetail: CodexCatalogEvidence<CodexPluginDetail> | null;
@@ -123,6 +136,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
+              {evidence.port === port ? <ActionRequirements entry={entry} text={text} /> : <p>{text.providerStale}</p>}
               {observation?.scope === "local" && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
             </li>)}
           </ul>

@@ -47,7 +47,7 @@ fn catalog_fixture() -> io::Result<u16> {
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
                             "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN",
+                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_INSTALL","availability":"DISABLED_BY_ADMIN",
                             "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]
                         }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
                     } else {
@@ -57,10 +57,10 @@ fn catalog_fixture() -> io::Result<u16> {
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,
-                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"
+                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":true,"installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"
                     },{
                         "id":"notes@local","name":"notes","version":"3.0.0","localVersion":"3.0.0","installed":true,"enabled":true,
-                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","installPolicySource":"IMPLICIT_CANONICAL_APP","authPolicy":"ON_USE"
+                        "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":false,"installPolicySource":"IMPLICIT_CANONICAL_APP","authPolicy":"ON_USE"
                     },{
                         "id":"unknown@local","name":"unknown","version":null,"localVersion":"1.3.0","installed":true,"installedAt":9223372036854775807i64,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","installPolicySource":"UNRECOGNIZED_PROVIDER_SOURCE","authPolicy":"ON_USE"
