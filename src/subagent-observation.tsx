@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { CodexSubagentObservation } from "./host";
 
@@ -15,21 +15,33 @@ export default function SubagentObservation({ observation, text, language, port,
 }) {
   const parentId = useId();
   const [parent, setParent] = useState("");
+  const [ancestors, setAncestors] = useState<string[]>([]);
+  const parentField = useRef<HTMLInputElement>(null);
   const [consent, setConsent] = useState(false);
   const validParent = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parent);
   const canRead = validPort && validParent && consent && !unavailable;
   const evidence = observation?.evidence;
+  const previousParent = ancestors.at(-1);
+  const selectScope = (scope: string) => {
+    setParent(scope);
+    setConsent(false);
+    parentField.current?.focus();
+  };
   return <section className="provider-skills" aria-label={text.subagentHeading}>
     <h3>{text.subagentHeading}</h3>
     <p>{text.subagentHelp}</p>
     <div className="mcp-scope-fields">
       <div className="mcp-thread-field"><label htmlFor={parentId}>{text.subagentParent}</label>
-        <input id={parentId} value={parent} maxLength={36} disabled={unavailable}
-          onChange={event => { setParent(event.currentTarget.value); setConsent(false); }} /></div>
+        <input id={parentId} ref={parentField} value={parent} maxLength={36} disabled={unavailable}
+          onChange={event => { setParent(event.currentTarget.value); setConsent(false); setAncestors([]); }} /></div>
     </div>
     <label className="provider-consent"><input type="checkbox" checked={consent} disabled={!validPort || !validParent || unavailable}
       onChange={event => setConsent(event.currentTarget.checked)} />{text.subagentConsent}</label>
     <div className="actions">
+      {previousParent !== undefined && <button type="button" disabled={unavailable} onClick={() => {
+        setAncestors(ancestors.slice(0, -1));
+        selectScope(previousParent);
+      }}>{text.subagentBack}</button>}
       <button type="button" disabled={!canRead} onClick={() => { setConsent(false); read(port, parent); }}>{text.subagentRead}</button>
       {observation && <button type="button" disabled={unavailable} onClick={clear}>{text.subagentClear}</button>}
     </div>
@@ -45,7 +57,12 @@ export default function SubagentObservation({ observation, text, language, port,
         {evidence.partial && <p role="status">{text.subagentPartial}</p>}
         {evidence.entries.length === 0 ? <p role="status">{text.subagentEmpty}</p> :
           <ul className="plugin-results">{evidence.entries.map(entry => <li key={entry.id}>
-            <strong><bdi>{entry.agent_nickname ?? entry.id}</bdi></strong>
+            <div className="plugin-row-heading">
+              <strong><bdi>{entry.agent_nickname ?? entry.id}</bdi></strong>
+              <button type="button" aria-label={text.subagentInspectLabel(entry.agent_nickname ?? entry.id)}
+                disabled={unavailable || parent !== entry.parent_thread_id}
+                onClick={() => { setAncestors([...ancestors, entry.parent_thread_id]); selectScope(entry.id); }}>{text.subagentInspect}</button>
+            </div>
             <dl>
               <div><dt>{text.subagentStatus}</dt><dd>{text.subagentStatuses[entry.status.type]}{entry.status.type === "active" && entry.status.active_flags.map((flag, index) => <span key={index}> · {text.subagentFlags[flag]}</span>)}</dd></div>
               <div><dt>{text.subagentRole}</dt><dd><bdi>{entry.agent_role ?? text.mcpUnknown}</bdi></dd></div>

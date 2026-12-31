@@ -71,6 +71,16 @@ fn catalog_fixture() -> io::Result<u16> {
                             ],
                             json!("opaque-cursor"),
                         ),
+                        "22222222-2222-4333-8444-555555555555" => (
+                            vec![json!({
+                                "id":"55555555-2222-4333-8444-555555555555", "parentThreadId":parent,
+                                "sessionId":"11111111-2222-4333-8444-555555555555",
+                                "agentNickname":"Nested reviewer", "agentRole":"reviewer",
+                                "modelProvider":"fixture", "model":"fixture/model",
+                                "reasoningEffort":"max", "ephemeral":true, "status":{"type":"idle"}
+                            })],
+                            Value::Null,
+                        ),
                         "44444444-2222-4333-8444-555555555555" => (vec![], Value::Null),
                         _ => panic!("unexpected parent"),
                     };
