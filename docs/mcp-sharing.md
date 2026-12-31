@@ -21,3 +21,9 @@ The definition revision binds the executable, arguments and child environment. A
 The [MCP client](https://modelcontextprotocol.io/docs/2026-07-28/develop/build-client) tries discovery first and uses the SDK's compatibility handshake for older servers. One SDK peer allocates upstream request IDs and progress tokens. A caller receives only its result and numeric progress. Dropping a call or revoking a grant cancels the corresponding request, not other sessions. Cancellation cannot undo completed work.
 
 AgentDesk does not advertise sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Tool-list changes invalidate the connection so callers must review discovery and permissions again. A crash never restarts or replays a request. Release stale leases before reconnecting. Neither provider's native clients join these connections.
+
+## Attaching an agent
+
+The host can serve `Broker::agent` on a private MCP stream for a single lease. It must authenticate the caller before handing over the stream. There is no public listener or method for a client to choose a session. The client can list and call only tools granted when it attached. Revocation takes effect on existing streams, even for pending requests. A later grant requires a fresh attachment.
+
+Tool inputs and results cross this boundary. Connection settings, upstream request IDs and protocol metadata do not. The host owns the lease and must release it on session exit. Keeping an agent stream open cannot keep the child alive after the final lease closes.
