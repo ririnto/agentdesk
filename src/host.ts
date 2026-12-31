@@ -113,8 +113,14 @@ export type CodexWorkspaceCapacity = CodexWorkspaceConfiguration<number>;
 export type McpConfiguredEntry = { name: string; enabled: boolean | null; transport: McpTransport; environment_id: string | null };
 export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredEntry>;
 
+export type HeadCheckStatus = "queued" | "in_progress" | "waiting" | "requested" | "pending" | "completed" | "other";
+export type HeadCheckConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | "other";
+export type HeadCheckObservation =
+  | { state: "reported"; partial: boolean; checks: { id: string; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
+  | { state: "unavailable" };
+
 export type PullIdentityObservation =
-  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; head_tree: string }
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; head_tree: string; checks: HeadCheckObservation }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
 export type Snapshot = {

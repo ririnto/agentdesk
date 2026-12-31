@@ -473,12 +473,19 @@ try {
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
+  const headChecks = pullIdentity.getByRole("region", { name: "Reported checks on PR head" });
+  for (const [name, outcome] of [["Build", "Completed · Succeeded"], ["Browser", "Completed · Skipped"], ["Formal", "In progress"]]) {
+    await headChecks.getByRole("listitem").filter({ hasText: name }).getByText(outcome, { exact: true }).waitFor();
+  }
+
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
   await pullIdentity.screenshot({ path: join(evidence, "pull-identity-en.png") });
   await pullIdentity.getByLabel("Pull request number").fill("2");
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
+  await headChecks.getByText("Check runs unavailable", { exact: true }).waitFor();
+  assert.equal(await headChecks.getByRole("listitem").count(), 0);
   await pullIdentity.getByLabel("Pull request number").fill("3");
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByRole("alert").waitFor();
@@ -769,6 +776,7 @@ try {
   await compactPull.getByLabel("풀 리퀘스트 번호").fill("1");
   await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
+  await compactPull.getByRole("region", { name: "PR 헤드에 보고된 검사" }).getByText("완료 · 건너뜀", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactPull.screenshot({ path: join(evidence, "pull-identity-ko.png") });
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
