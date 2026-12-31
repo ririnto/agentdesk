@@ -231,7 +231,10 @@ function App() {
   }
 
   useEffect(() => {
-    if (workspaceView !== "sessions" || busy || !view?.managed_mcp?.sessions.some(session => session.call?.state === "running" || session.run?.state === "running")) return;
+    const managed = view?.managed_mcp;
+    if (busy || !managed) return;
+    const watchingCall = workspaceView === "sessions" && managed.sessions.some(session => session.call?.state === "running");
+    if (!watchingCall && !Object.keys(managed.running_by_worktree).length) return;
     const timer = window.setTimeout(() => {
       if (inFlight.current) return;
       send({ kind: "snapshot" }).then(next => {
@@ -375,13 +378,15 @@ function App() {
           {view?.workspaces.map((item, index) => {
             const branch = item.branch ?? text.detached;
             const descriptionId = `${worktreeStatusId}-${index}`;
+            const running = view.managed_mcp?.running_by_worktree[item.root];
             return <button key={item.root} type="button" className="worktree"
-              aria-label={`${item.name} ${branch}`} aria-describedby={descriptionId}
+              aria-label={`${item.name} ${branch}`} aria-describedby={running ? `${descriptionId} ${descriptionId}-runs` : descriptionId}
               aria-pressed={item.root === view.active} disabled={busy} onClick={() => choose(item.root)}>
               <strong><bdi>{item.name}</bdi></strong><span><bdi>{branch}</bdi></span>
               <span id={descriptionId} className="worktree-observation" data-changed={item.changed > 0}>
                 {text.observedWorktreeState(item.changed)}
               </span>
+              {running && <span className="worktree-running" id={`${descriptionId}-runs`}>{text.runningAgents(running)}</span>}
             </button>;
           })}
         </nav>

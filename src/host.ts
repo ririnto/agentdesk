@@ -176,6 +176,7 @@ export type ManagedCall = { id: string; tool: string } & (
   | { state: "cancel_requested" }
 );
 export type ManagedMcp = {
+  running_by_worktree: Partial<Record<string, number>>;
   sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null; run: NativeRun | null }[];
   problem: "missing_key" | "skill_policy" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
 };
