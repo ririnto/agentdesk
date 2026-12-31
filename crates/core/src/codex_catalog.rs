@@ -43,11 +43,33 @@ pub enum CodexCatalogProblem {
     Duplicate,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginCatalogScope {
+    Local,
+    CuratedRemote,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all(deserialize = "SCREAMING_SNAKE_CASE", serialize = "snake_case"))]
+pub enum PluginAvailability {
+    Available,
+    DisabledByAdmin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PluginCatalogObservation {
+    pub scope: PluginCatalogScope,
+    pub evidence: CodexCatalogEvidence,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CodexCatalogEntry {
     pub id: String,
     pub name: String,
     pub marketplace: String,
+    pub local_marketplace: bool,
+    pub availability: Option<PluginAvailability>,
     pub advertised_version: Option<String>,
     pub local_version: Option<String>,
     pub installed: bool,
@@ -558,6 +580,7 @@ struct ProviderPlugin {
     name: String,
     version: Option<String>,
     local_version: Option<String>,
+    availability: Option<PluginAvailability>,
     installed: bool,
     enabled: bool,
     source: ProviderSource,
@@ -632,6 +655,8 @@ fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexC
                 id: plugin.id,
                 name: plugin.name,
                 marketplace: market.name.clone(),
+                local_marketplace: market.path.is_some(),
+                availability: plugin.availability,
                 advertised_version: plugin.version,
                 local_version: plugin.local_version,
                 installed: plugin.installed,
@@ -918,19 +943,29 @@ fn read_provider<T>(
     result
 }
 
-fn read_catalog(port: u16, budget: Duration) -> CatalogRead<CodexCatalogEntry> {
+fn read_catalog(
+    port: u16,
+    budget: Duration,
+    scope: PluginCatalogScope,
+) -> CatalogRead<CodexCatalogEntry> {
+    let kind = match scope {
+        PluginCatalogScope::Local => "local",
+        PluginCatalogScope::CuratedRemote => "vertical",
+    };
     read_provider(
         port,
         budget,
         "plugin/list",
-        json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+        json!({"cwds":[],"marketplaceKinds":[kind],"forceRefetch":false}),
         false,
         decode_catalog,
     )
 }
 
-pub(crate) fn observe(port: u16, consent: bool) -> CodexCatalogEvidence {
-    observe_read(port, consent, read_catalog)
+pub(crate) fn observe(port: u16, consent: bool, scope: PluginCatalogScope) -> CodexCatalogEvidence {
+    observe_read(port, consent, |port, budget| {
+        read_catalog(port, budget, scope)
+    })
 }
 
 pub(crate) fn observe_plugin_detail(
@@ -1629,6 +1664,48 @@ mod tests {
     }
 
     #[test]
+    fn reads_curated_catalog_without_installing_or_exposing_remote_identity() {
+        let (port, worker) = server(|mut socket| {
+            initialize_for(
+                &mut socket,
+                "plugin/list",
+                json!({"cwds":[],"marketplaceKinds":["vertical"],"forceRefetch":false}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
+                "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
+                "source":{"type":"remote","id":"private-marker"},"remotePluginId":"private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+            }]}],"marketplaceLoadErrors":[]}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let observed = observe(port, true, PluginCatalogScope::CuratedRemote);
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = observed
+        else {
+            panic!("{observed:?}")
+        };
+        assert!(!partial);
+        let [entry] = entries.as_slice() else {
+            panic!("expected one curated entry")
+        };
+        assert!(!entry.local_marketplace && !entry.installed);
+        assert_eq!(
+            entry.availability,
+            Some(PluginAvailability::DisabledByAdmin)
+        );
+        assert_eq!(entry.local_version, None);
+        assert!(
+            !serde_json::to_string(entry)
+                .unwrap()
+                .contains("private-marker")
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
     fn performs_only_fixed_reads_and_discards_private_metadata() {
         let (port, worker) = server(|mut socket| {
             initialize(&mut socket);
@@ -1641,7 +1718,7 @@ mod tests {
             );
             assert!(matches!(socket.read().unwrap(), Message::Close(_)));
         });
-        let observed = observe(port, true);
+        let observed = observe(port, true, PluginCatalogScope::Local);
         let CodexCatalogEvidence::Ready {
             entries,
             partial,
@@ -1746,7 +1823,11 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         assert_eq!(
-            observe(listener.local_addr().unwrap().port(), false),
+            observe(
+                listener.local_addr().unwrap().port(),
+                false,
+                PluginCatalogScope::Local
+            ),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Connection,
                 problem: CodexCatalogProblem::ConsentRequired
@@ -1764,7 +1845,7 @@ mod tests {
             io::ErrorKind::WouldBlock
         );
         assert_eq!(
-            observe(0, true),
+            observe(0, true, PluginCatalogScope::Local),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Connection,
                 problem: CodexCatalogProblem::InvalidPort
@@ -1783,7 +1864,7 @@ mod tests {
             assert!(matches!(socket.read().unwrap(), Message::Close(_)));
         });
         assert_eq!(
-            observe(port, true),
+            observe(port, true, PluginCatalogScope::Local),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Catalog,
                 problem: CodexCatalogProblem::InteractiveRequest
@@ -1822,7 +1903,7 @@ mod tests {
                 assert!(accepted.is_err());
             });
             assert_eq!(
-                observe(port, true),
+                observe(port, true, PluginCatalogScope::Local),
                 CodexCatalogEvidence::Unavailable {
                     stage: CodexCatalogStage::Connection,
                     problem: expected
@@ -1846,7 +1927,7 @@ mod tests {
             );
         });
         assert_eq!(
-            observe(port, true),
+            observe(port, true, PluginCatalogScope::Local),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Catalog,
                 problem: CodexCatalogProblem::UnsupportedMethod
@@ -1865,7 +1946,7 @@ mod tests {
             );
         });
         assert_eq!(
-            observe(port, true),
+            observe(port, true, PluginCatalogScope::Local),
             CodexCatalogEvidence::Unavailable {
                 stage: CodexCatalogStage::Catalog,
                 problem: CodexCatalogProblem::Duplicate
@@ -1882,7 +1963,7 @@ mod tests {
         });
         let started = Instant::now();
         assert_eq!(
-            read_catalog(port, Duration::from_millis(150)),
+            read_catalog(port, Duration::from_millis(150), PluginCatalogScope::Local),
             Err((CodexCatalogStage::Initialize, CodexCatalogProblem::TimedOut))
         );
         assert!(started.elapsed() < Duration::from_secs(1));

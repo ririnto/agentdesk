@@ -1,13 +1,13 @@
 import { useId, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig } from "./host";
+import type { CodexCatalogEvidence, CodexMcpEntry, CodexPluginDetail, CodexSkillEntry, CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, PluginCatalogObservation, PluginCatalogScope } from "./host";
 import McpDiagnostics from "./mcp-diagnostics";
 import SubagentObservation, { WorkspaceCapacity } from "./subagent-observation";
 
 const PAGE_SIZE = 20;
 
-export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
-  evidence: CodexCatalogEvidence | null;
+export default function CodexCatalog({ observation, pluginDetail, skills, mcp, mcpConfig, subagents, capacity, workspaceRoot, text, language, unavailable, reading, read, clear, readPluginDetail, readSkills, clearSkills, readMcp, clearMcp, readMcpConfig, clearMcpConfig, readSubagents, clearSubagents, readCapacity, clearCapacity }: {
+  observation: PluginCatalogObservation | null;
   pluginDetail: CodexCatalogEvidence<CodexPluginDetail> | null;
   skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
@@ -19,7 +19,7 @@ export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpC
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
-  read: (port: number) => void;
+  read: (port: number, scope: PluginCatalogScope) => void;
   clear: () => void;
   readPluginDetail: (port: number, pluginId: string) => void;
   readSkills: (port: number) => void;
@@ -45,6 +45,7 @@ export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpC
   const skillSearchId = useId();
   const port = Number(portText);
   const validPort = /^[0-9]{1,5}$/.test(portText) && port > 0 && port <= 65535;
+  const evidence = observation?.evidence;
   const entries = evidence?.state === "ready" ? evidence.entries : [];
   const visible = entries.filter(entry => [entry.id, entry.name, entry.marketplace].some(value => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
@@ -62,16 +63,19 @@ export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpC
       onChange={event => setConsent(event.currentTarget.checked)} />{text.providerConsent}</label>
     <div className="actions">
       <button type="button" className="primary" disabled={!validPort || !consent || unavailable}
-        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port); }}>{text.providerRead}</button>
+        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port, "local"); }}>{text.providerRead}</button>
+      <button type="button" disabled={!validPort || !consent || unavailable}
+        onClick={() => { setConsent(false); setInspectedPlugin(null); setQuery(""); setPage(0); read(port, "curated_remote"); }}>{text.providerReadRemote}</button>
       <button type="button" disabled={!validPort || !consent || unavailable}
         onClick={() => { setConsent(false); setSkillQuery(""); setSkillPage(0); readSkills(port); }}>{text.providerReadSkills}</button>
       {evidence && <button type="button" disabled={unavailable} onClick={() => { setInspectedPlugin(null); clear(); }}>{text.providerClear}</button>}
     </div>
     {reading ? <p role="status">{text.providerReading}</p> : !evidence ? <p role="status">{text.providerNoObservation}</p>
-      : evidence.state === "unavailable" ? <p role="alert">{text.providerStages[evidence.stage]}: {text.providerProblems[evidence.problem.kind]}</p>
+      : evidence.state === "unavailable" ? <p role="alert">{observation && text.providerScopes[observation.scope]} · {text.providerStages[evidence.stage]}: {text.providerProblems[evidence.problem.kind]}</p>
       : <>
         <div className="plugin-provenance">
           <strong>{text.providerProvenance}</strong>
+          {observation && <span>{text.providerScopes[observation.scope]}</span>}
           <span><bdi>ws://127.0.0.1:{evidence.port}/</bdi></span>
           <span>{text.providerObservedAt}: {evidence.observed_at === null ? text.providerUnknownTime :
             new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(evidence.observed_at * 1000))}</span>
@@ -82,10 +86,11 @@ export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpC
         {visible.length === 0 ? <p role="status">{entries.length === 0 ? text.providerEmpty : text.pluginNoMatches}</p> : <>
           <ul className="plugin-results">
             {visible.slice(page * PAGE_SIZE, last).map(entry => <li key={entry.id}>
-              <div className="plugin-row-heading"><strong><bdi>{entry.name}</bdi></strong><span>{entry.installed ? text.pluginInstalled : text.pluginAvailable}</span></div>
+              <div className="plugin-row-heading"><strong><bdi>{entry.name}</bdi></strong><span>{entry.installed ? text.pluginInstalled : text.providerNotInstalled}</span></div>
               <p><bdi>{entry.id}</bdi></p>
               <dl>
-                <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi></dd></div>
+                <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi> · {entry.local_marketplace ? text.providerMarketplaceLocal : text.providerMarketplaceRemote}</dd></div>
+                <div><dt>{text.providerAvailability}</dt><dd>{entry.availability === null ? text.providerAvailabilityUnknown : text.providerAvailabilityStates[entry.availability]}</dd></div>
                 <div><dt>{text.providerAdvertised}</dt><dd><bdi>{entry.advertised_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerLocal}</dt><dd><bdi>{entry.local_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>
@@ -93,7 +98,7 @@ export default function CodexCatalog({ evidence, pluginDetail, skills, mcp, mcpC
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
-              <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>
+              {observation?.scope === "local" && entry.local_marketplace && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">

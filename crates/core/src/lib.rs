@@ -13,8 +13,8 @@ pub use codex_catalog::{
     CodexPluginDetail, CodexSkillEntry, CodexSkillScope, CodexSubagentEntry,
     CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, McpAuthentication,
     McpConfiguredEntry, McpConnection, McpInspection, McpReadRequest, McpTransport,
-    PluginDetailReadRequest, SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
-    WorkspaceConfigReadRequest,
+    PluginCatalogObservation, PluginCatalogScope, PluginDetailReadRequest, SubagentActiveFlag,
+    SubagentReadRequest, SubagentStatus, WorkspaceConfigReadRequest,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -72,6 +72,7 @@ pub enum Request {
     ImportPluginInventory { input: PluginImportInput },
     ClearPluginInventory,
     ObserveCodexCatalog { port: u16, consent: bool },
+    ObserveCodexRemoteCatalog { port: u16, consent: bool },
     ClearCodexCatalog,
     ObserveCodexPluginDetail { input: PluginDetailReadRequest },
     ObserveCodexSkills { port: u16, consent: bool },
@@ -168,7 +169,7 @@ pub struct Snapshot {
     pub launchers: Vec<LauncherEvidence>,
     pub skills: Option<SkillInventory>,
     pub plugins: Option<PluginInventory>,
-    pub codex_catalog: Option<CodexCatalogEvidence>,
+    pub codex_catalog: Option<PluginCatalogObservation>,
     pub codex_plugin_detail: Option<CodexCatalogEvidence<CodexPluginDetail>>,
     pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
@@ -239,7 +240,7 @@ pub struct Desk {
     launchers: Vec<LauncherEvidence>,
     skills: Option<skills::ScannedSkills>,
     plugins: Option<PluginInventory>,
-    codex_catalog: Option<CodexCatalogEvidence>,
+    codex_catalog: Option<PluginCatalogObservation>,
     codex_plugin_detail: Option<CodexCatalogEvidence<CodexPluginDetail>>,
     codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
@@ -304,8 +305,20 @@ impl Desk {
             self.plugins = None;
             return Ok(self.snapshot());
         }
-        if let Request::ObserveCodexCatalog { port, consent } = &request {
-            self.codex_catalog = Some(codex_catalog::observe(*port, *consent));
+        let catalog = match &request {
+            Request::ObserveCodexCatalog { port, consent } => {
+                Some((*port, *consent, PluginCatalogScope::Local))
+            }
+            Request::ObserveCodexRemoteCatalog { port, consent } => {
+                Some((*port, *consent, PluginCatalogScope::CuratedRemote))
+            }
+            _ => None,
+        };
+        if let Some((port, consent, scope)) = catalog {
+            self.codex_catalog = Some(PluginCatalogObservation {
+                scope,
+                evidence: codex_catalog::observe(port, consent, scope),
+            });
             self.codex_plugin_detail = None;
             return Ok(self.snapshot());
         }
@@ -474,6 +487,7 @@ impl Desk {
             | Request::ImportPluginInventory { .. }
             | Request::ClearPluginInventory
             | Request::ObserveCodexCatalog { .. }
+            | Request::ObserveCodexRemoteCatalog { .. }
             | Request::ClearCodexCatalog
             | Request::ObserveCodexPluginDetail { .. }
             | Request::ObserveCodexSkills { .. }

@@ -61,7 +61,10 @@ export type PluginInventory =
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
   | { state: "invalid"; problem: PluginImportProblem };
 
+export type PluginCatalogScope = "local" | "curated_remote";
 export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
+  local_marketplace: boolean;
+  availability: "available" | "disabled_by_admin" | null;
   advertised_version: string | null;
   local_version: string | null;
 };
@@ -75,6 +78,8 @@ export type CodexCatalogEvidence<T = CodexCatalogEntry> =
 export type McpConnection = "not_started" | "starting" | "connected" | "authentication_required" | "failed" | "cancelled" | "disabled";
 export type McpAuthentication = "unknown" | "unsupported" | "not_logged_in" | "bearer_token" | "o_auth";
 export type McpTransport = "http" | "stdio" | "unknown";
+export type PluginCatalogObservation = { scope: PluginCatalogScope; evidence: CodexCatalogEvidence };
+
 export type CodexMcpEntry = { thread_id: string; server_name: string; environment_id: string | null; result:
   | { state: "missing" }
   | { state: "observed"; connection: McpConnection | null; authentication: McpAuthentication; transport: McpTransport; capabilities_reported: boolean; tools: number | null; resources: number; resource_templates: number };
@@ -107,7 +112,7 @@ export type McpConfiguredEntry = { name: string; enabled: boolean | null; transp
 export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredEntry>;
 
 export type Snapshot = {
-  codex_catalog: CodexCatalogEvidence | null;
+  codex_catalog: PluginCatalogObservation | null;
   codex_plugin_detail: CodexCatalogEvidence<CodexPluginDetail> | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   codex_mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
@@ -137,7 +142,7 @@ export type Snapshot = {
 };
 export type Request =
   | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" | "clear_codex_workspace_capacity" | "clear_codex_mcp_config" }
-  | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_catalog" | "observe_codex_remote_catalog" | "observe_codex_skills"; port: number; consent: boolean }
   | { kind: "observe_codex_plugin_detail"; input: { port: number; consent: boolean; plugin_id: string } }
   | { kind: "observe_codex_workspace_capacity" | "observe_codex_mcp_config"; input: { port: number; consent: boolean; root: string } }
   | { kind: "observe_codex_subagents"; input: { port: number; consent: boolean; parent_thread_id: string } }
