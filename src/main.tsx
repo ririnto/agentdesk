@@ -173,7 +173,7 @@ function App() {
   async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_skills" || operation.kind === "observe_codex_mcp" || operation.kind === "observe_codex_subagents" || operation.kind === "observe_codex_workspace_capacity" || operation.kind === "observe_codex_mcp_config") ? "provider_read" : "workspace");
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_plugin_detail" || operation.kind === "observe_codex_skills" || operation.kind === "observe_codex_mcp" || operation.kind === "observe_codex_subagents" || operation.kind === "observe_codex_workspace_capacity" || operation.kind === "observe_codex_mcp_config") ? "provider_read" : "workspace");
     setError(undefined);
     try {
       const request: Request = operation.kind === "read_plugin_file"
@@ -368,9 +368,10 @@ function App() {
             onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
         </nav>
         {view && workspaceView === "provider" ? <Suspense fallback={null}>
-          <CodexCatalog evidence={view.codex_catalog} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+          <CodexCatalog evidence={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
             read={port => void update({ kind: "observe_codex_catalog", port, consent: true })}
             clear={() => void update({ kind: "clear_codex_catalog" })}
+            readPluginDetail={(port, plugin_id) => void update({ kind: "observe_codex_plugin_detail", input: { port, consent: true, plugin_id } })}
             readSkills={port => void update({ kind: "observe_codex_skills", port, consent: true })}
             clearSkills={() => void update({ kind: "clear_codex_skills" })}
             readMcp={(port, thread_id, server_name, environment_id) => void update({ kind: "observe_codex_mcp", input: { port, consent: true, thread_id, server_name, environment_id } })}

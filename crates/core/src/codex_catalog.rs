@@ -547,6 +547,7 @@ struct CatalogResponse {
 #[derive(Deserialize)]
 struct Marketplace {
     name: String,
+    path: Option<String>,
     plugins: Vec<ProviderPlugin>,
 }
 
@@ -642,6 +643,136 @@ fn decode_catalog(value: Value) -> Result<(Vec<CodexCatalogEntry>, bool), CodexC
         }
     }
     Ok((entries, partial))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginDetailReadRequest {
+    pub port: u16,
+    pub consent: bool,
+    pub plugin_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct PluginDetailSkill {
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodexPluginDetail {
+    pub plugin_id: String,
+    pub skills: Vec<PluginDetailSkill>,
+    pub mcp_servers: Vec<String>,
+    pub hook_events: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderPluginDetail {
+    marketplace_name: String,
+    summary: ProviderPlugin,
+    skills: Vec<PluginDetailSkill>,
+    mcp_servers: Vec<String>,
+    hooks: Vec<ProviderHook>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderHook {
+    event_name: String,
+}
+
+fn local_plugin_path(
+    value: Value,
+    plugin_id: &str,
+    name: &str,
+    market: &str,
+) -> CatalogEntries<String> {
+    let catalog: CatalogResponse =
+        serde_json::from_value(value).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if catalog.marketplaces.len() > MAX_MARKETPLACES
+        || catalog
+            .marketplaces
+            .iter()
+            .map(|marketplace| marketplace.plugins.len())
+            .sum::<usize>()
+            > MAX_ENTRIES
+    {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    let mut paths = Vec::new();
+    for marketplace in catalog.marketplaces {
+        if marketplace.name != market {
+            continue;
+        }
+        for plugin in marketplace.plugins {
+            if plugin.id == plugin_id && plugin.name == name {
+                let path = marketplace.path.as_deref().filter(|path| {
+                    std::path::Path::new(path).is_absolute()
+                        && path.len() <= 8192
+                        && !path.chars().any(char::is_control)
+                });
+                paths.push(path.ok_or(CodexCatalogProblem::InvalidProtocol)?.to_owned());
+            }
+        }
+    }
+    if paths.len() > 1 {
+        return Err(CodexCatalogProblem::Duplicate);
+    }
+    Ok((paths, !catalog.marketplace_load_errors.is_empty()))
+}
+
+fn decode_plugin_detail(value: Value, plugin_id: &str) -> CatalogEntries<CodexPluginDetail> {
+    let detail: ProviderPluginDetail = serde_json::from_value(
+        value
+            .get("plugin")
+            .cloned()
+            .ok_or(CodexCatalogProblem::InvalidProtocol)?,
+    )
+    .map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+    if detail.summary.id != plugin_id
+        || format!("{}@{}", detail.summary.name, detail.marketplace_name) != plugin_id
+    {
+        return Err(CodexCatalogProblem::InvalidProtocol);
+    }
+    if detail.skills.len() + detail.mcp_servers.len() + detail.hooks.len() > MAX_ENTRIES {
+        return Err(CodexCatalogProblem::TooLarge);
+    }
+    let mut partial = false;
+    let mut skills = detail.skills;
+    skills.retain(|skill| {
+        let valid = safe_identifier(&skill.name)
+            || skill.name.split_once(':').is_some_and(|(prefix, name)| {
+                prefix == detail.summary.name && safe_identifier(name)
+            });
+        partial |= !valid;
+        valid
+    });
+    let mut mcp_servers = detail.mcp_servers;
+    mcp_servers.retain(|name| {
+        let valid = safe_identifier(name);
+        partial |= !valid;
+        valid
+    });
+    let hook_events = detail
+        .hooks
+        .into_iter()
+        .filter_map(|hook| {
+            let valid = safe_identifier(&hook.event_name);
+            partial |= !valid;
+            valid.then_some(hook.event_name)
+        })
+        .collect();
+    Ok((
+        vec![CodexPluginDetail {
+            plugin_id: plugin_id.to_owned(),
+            skills,
+            mcp_servers,
+            hook_events,
+        }],
+        partial,
+    ))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -800,6 +931,46 @@ fn read_catalog(port: u16, budget: Duration) -> CatalogRead<CodexCatalogEntry> {
 
 pub(crate) fn observe(port: u16, consent: bool) -> CodexCatalogEvidence {
     observe_read(port, consent, read_catalog)
+}
+
+pub(crate) fn observe_plugin_detail(
+    input: &PluginDetailReadRequest,
+) -> CodexCatalogEvidence<CodexPluginDetail> {
+    observe_read(input.port, input.consent, |port, budget| {
+        let (plugin_name, market) = input
+            .plugin_id
+            .split_once('@')
+            .filter(|(name, market)| safe_identifier(name) && safe_identifier(market))
+            .ok_or((
+                CodexCatalogStage::Catalog,
+                CodexCatalogProblem::InvalidProtocol,
+            ))?;
+        let start = Instant::now();
+        let (paths, partial) = read_provider(
+            port,
+            budget,
+            "plugin/list",
+            json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+            false,
+            |value| local_plugin_path(value, &input.plugin_id, plugin_name, market),
+        )?;
+        let Some(path) = paths.into_iter().next() else {
+            return Ok((Vec::new(), partial));
+        };
+        let remaining = budget
+            .checked_sub(start.elapsed())
+            .filter(|value| !value.is_zero())
+            .ok_or((CodexCatalogStage::Catalog, CodexCatalogProblem::TimedOut))?;
+        let (entries, detail_partial) = read_provider(
+            port,
+            remaining,
+            "plugin/read",
+            json!({"marketplacePath":path,"pluginName":plugin_name}),
+            false,
+            |value| decode_plugin_detail(value, &input.plugin_id),
+        )?;
+        Ok((entries, partial || detail_partial))
+    })
 }
 
 pub(crate) fn observe_skills(port: u16, consent: bool) -> CodexCatalogEvidence<CodexSkillEntry> {
@@ -1027,6 +1198,98 @@ mod tests {
             "cwd": "/private-marker",
             "turns": [{"message": "private-marker"}]
         })
+    }
+
+    #[test]
+    fn does_not_read_a_plugin_removed_from_the_local_catalog() {
+        let (port, worker) = server(move |mut socket| {
+            initialize_for(
+                &mut socket,
+                "plugin/list",
+                json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+            );
+            send(&mut socket, json!({"id":2,"result":{"marketplaces":[]}}));
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_plugin_detail(&PluginDetailReadRequest {
+            port,
+            consent: true,
+            plugin_id: "removed@local".to_owned(),
+        });
+        worker.join().unwrap();
+        assert!(
+            matches!(evidence, CodexCatalogEvidence::Ready { entries, partial: false, .. } if entries.is_empty())
+        );
+    }
+
+    #[test]
+    fn reads_local_plugin_details_without_exposing_hook_keys_or_paths() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let path = std::env::temp_dir().join("private-marker");
+        let worker = thread::spawn(move || {
+            let summary = json!({"id":"review@local","name":"review","installed":true,"enabled":false,
+                "source":{"type":"local","path":"/private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"});
+            let connect = || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(CONNECT_BUDGET)).unwrap();
+                tungstenite::accept(stream).unwrap()
+            };
+            let mut socket = connect();
+            initialize_for(
+                &mut socket,
+                "plugin/list",
+                json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"marketplaces":[{"name":"local","path":path,"plugins":[summary]}]}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+            let mut socket = connect();
+            initialize_for(
+                &mut socket,
+                "plugin/read",
+                json!({"marketplacePath":path,"pluginName":"review"}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{"plugin":{"marketplaceName":"local","marketplacePath":path,
+                "summary":summary,"skills":[{"name":"review:inspect","enabled":true,"description":"private-marker","path":"/private-marker"}, {"name":"unrelated:bad","enabled":true}],
+                "mcpServers":["fixture-docs","/private-marker"],"hooks":[{"eventName":"preToolUse","key":"private-marker"}],"description":"private-marker"}}}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_plugin_detail(&PluginDetailReadRequest {
+            port,
+            consent: true,
+            plugin_id: "review@local".to_owned(),
+        });
+        worker.join().unwrap();
+        let CodexCatalogEvidence::Ready {
+            entries, partial, ..
+        } = &evidence
+        else {
+            panic!("expected plugin detail");
+        };
+        assert!(*partial);
+        assert_eq!(
+            entries.as_slice(),
+            &[CodexPluginDetail {
+                plugin_id: "review@local".to_owned(),
+                skills: vec![PluginDetailSkill {
+                    name: "review:inspect".to_owned(),
+                    enabled: true
+                }],
+                mcp_servers: vec!["fixture-docs".to_owned()],
+                hook_events: vec!["preToolUse".to_owned()]
+            }]
+        );
+        assert!(
+            !serde_json::to_string(&evidence)
+                .unwrap()
+                .contains("private-marker")
+        );
     }
 
     #[test]

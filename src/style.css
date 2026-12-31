@@ -261,6 +261,10 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .provider-consent input { flex: none; min-height: auto; margin-inline: 0; }
 .provider-skills { display: grid; gap: 12px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
 .provider-skills h3 { margin: 0; }
+.plugin-detail-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px; }
+.plugin-detail-groups > div { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; }
+.plugin-detail-groups h4 { margin: 0 0 8px; }
+.plugin-detail-groups ul { margin: 0; padding-inline-start: 1.25rem; }
 
 .mcp-scope-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 12px; min-width: 0; }
 .mcp-scope-fields > div { display: grid; gap: 4px; min-width: 0; }

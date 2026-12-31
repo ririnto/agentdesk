@@ -65,6 +65,7 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   advertised_version: string | null;
   local_version: string | null;
 };
+export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[] };
 export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
 export type CodexSkillEntry = { name: string; scope: "user" | "repo" | "system" | "admin"; enabled: boolean; plugin_id: string | null };
 export type CodexCatalogEvidence<T = CodexCatalogEntry> =
@@ -107,6 +108,7 @@ export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredE
 
 export type Snapshot = {
   codex_catalog: CodexCatalogEvidence | null;
+  codex_plugin_detail: CodexCatalogEvidence<CodexPluginDetail> | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   codex_mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
   codex_subagents: CodexSubagentObservation | null;
@@ -136,6 +138,7 @@ export type Snapshot = {
 export type Request =
   | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" | "clear_codex_workspace_capacity" | "clear_codex_mcp_config" }
   | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_plugin_detail"; input: { port: number; consent: boolean; plugin_id: string } }
   | { kind: "observe_codex_workspace_capacity" | "observe_codex_mcp_config"; input: { port: number; consent: boolean; root: string } }
   | { kind: "observe_codex_subagents"; input: { port: number; consent: boolean; parent_thread_id: string } }
   | { kind: "observe_codex_mcp"; input: { port: number; consent: boolean; thread_id: string; server_name: string; environment_id: string | null } }

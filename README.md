@@ -60,6 +60,10 @@ The source timestamp is unknown; the import time records when you opened it.
 Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
 Use **Provider catalog** for a one-time read from a trusted, already running
 local Codex app-server.
+The selected local plugin can be inspected separately with fresh consent.
+AgentDesk re-resolves its marketplace on the trusted endpoint and displays only
+reported skill names and enablement, declared MCP server names, and hook event
+names; it does not execute or enable them.
 Provider skills are scoped to the server’s default working directory, not the
 selected AgentDesk worktree.
 Only skill names, scopes, reported enablement and owning plugin IDs are shown.

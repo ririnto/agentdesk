@@ -10,10 +10,11 @@ pub mod synthetic_trials;
 
 pub use codex_catalog::{
     CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage, CodexMcpEntry,
-    CodexSkillEntry, CodexSkillScope, CodexSubagentEntry, CodexSubagentObservation,
-    CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, McpAuthentication, McpConfiguredEntry,
-    McpConnection, McpInspection, McpReadRequest, McpTransport, SubagentActiveFlag,
-    SubagentReadRequest, SubagentStatus, WorkspaceConfigReadRequest,
+    CodexPluginDetail, CodexSkillEntry, CodexSkillScope, CodexSubagentEntry,
+    CodexSubagentObservation, CodexWorkspaceCapacity, CodexWorkspaceMcpConfig, McpAuthentication,
+    McpConfiguredEntry, McpConnection, McpInspection, McpReadRequest, McpTransport,
+    PluginDetailReadRequest, SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
+    WorkspaceConfigReadRequest,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -72,6 +73,7 @@ pub enum Request {
     ClearPluginInventory,
     ObserveCodexCatalog { port: u16, consent: bool },
     ClearCodexCatalog,
+    ObserveCodexPluginDetail { input: PluginDetailReadRequest },
     ObserveCodexSkills { port: u16, consent: bool },
     ClearCodexSkills,
     ObserveCodexMcp { input: McpReadRequest },
@@ -167,6 +169,7 @@ pub struct Snapshot {
     pub skills: Option<SkillInventory>,
     pub plugins: Option<PluginInventory>,
     pub codex_catalog: Option<CodexCatalogEvidence>,
+    pub codex_plugin_detail: Option<CodexCatalogEvidence<CodexPluginDetail>>,
     pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     pub codex_subagents: Option<CodexSubagentObservation>,
@@ -237,6 +240,7 @@ pub struct Desk {
     skills: Option<skills::ScannedSkills>,
     plugins: Option<PluginInventory>,
     codex_catalog: Option<CodexCatalogEvidence>,
+    codex_plugin_detail: Option<CodexCatalogEvidence<CodexPluginDetail>>,
     codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     codex_subagents: Option<CodexSubagentObservation>,
@@ -268,6 +272,7 @@ impl Desk {
             skills: None,
             plugins: None,
             codex_catalog: None,
+            codex_plugin_detail: None,
             codex_skills: None,
             codex_mcp: None,
             codex_subagents: None,
@@ -301,10 +306,16 @@ impl Desk {
         }
         if let Request::ObserveCodexCatalog { port, consent } = &request {
             self.codex_catalog = Some(codex_catalog::observe(*port, *consent));
+            self.codex_plugin_detail = None;
             return Ok(self.snapshot());
         }
         if matches!(request, Request::ClearCodexCatalog) {
             self.codex_catalog = None;
+            self.codex_plugin_detail = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexPluginDetail { input } = &request {
+            self.codex_plugin_detail = Some(codex_catalog::observe_plugin_detail(input));
             return Ok(self.snapshot());
         }
         if let Request::ObserveCodexSkills { port, consent } = &request {
@@ -464,6 +475,7 @@ impl Desk {
             | Request::ClearPluginInventory
             | Request::ObserveCodexCatalog { .. }
             | Request::ClearCodexCatalog
+            | Request::ObserveCodexPluginDetail { .. }
             | Request::ObserveCodexSkills { .. }
             | Request::ClearCodexSkills
             | Request::ObserveCodexMcp { .. }
@@ -658,6 +670,7 @@ impl Desk {
                 .map(|scanned| scanned.inventory.clone()),
             plugins: self.plugins.clone(),
             codex_catalog: self.codex_catalog.clone(),
+            codex_plugin_detail: self.codex_plugin_detail.clone(),
             codex_skills: self.codex_skills.clone(),
             codex_mcp: self.codex_mcp.clone(),
             codex_subagents: self.codex_subagents.clone(),
