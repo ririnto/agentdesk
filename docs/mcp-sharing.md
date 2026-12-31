@@ -65,7 +65,10 @@ Claude runs without slash commands. These controls cover skill invocation, not f
 
 The CLI launches a copy of AgentDesk as a STDIO relay. The relay presents the capability on loopback before the host starts MCP. The listener closes on attachment. The capability is private to this launch, not a sandbox against other code running as the same OS user. Codex uses a read-only shell. Claude runs without built-in tools. Granted tools run with the upstream server’s authority, including writes.
 
-A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events. Only the final text answer (up to 64 KiB) appears in the session. The desktop keeps the last outcome in memory. Do not put credentials in prompts or tool results.
+A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events.
+The desktop keeps the last submitted request and its outcome in memory for each session, including the final answer (up to 64 KiB) on success.
+Editing the next request or failing a launch check leaves the previous exchange intact. Starting a run replaces it.
+Do not put credentials in prompts or tool results.
 
 ### Consumer check
 

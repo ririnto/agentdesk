@@ -66,6 +66,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, Serialize)]
 pub struct RunView {
     pub id: String,
+    pub prompt: String,
     pub provider: Provider,
     pub server: String,
     pub attached: bool,
@@ -289,6 +290,7 @@ pub(super) async fn launch(
         .map_err(|_| Problem::Unavailable)?;
     let (state, view) = watch::channel(RunView {
         id: Uuid::new_v4().to_string(),
+        prompt: prompt.clone(),
         provider,
         server: agent.server.clone(),
         attached: false,
