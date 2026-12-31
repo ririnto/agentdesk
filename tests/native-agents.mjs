@@ -136,18 +136,39 @@ Include repository totals in the result.
     await submit(provider,prompt);
     await panel.getByRole('button',{name:'Stop run'}).waitFor();
   }
-  for (const provider of providers) await launch(provider,'Measure this project with $totals. Do not run $manual-report or $manual-audit.');
+  const request = provider => `Measure ${provider} with $totals. Do not run $manual-report or $manual-audit.`;
+  for (const provider of providers) await launch(provider,request(provider));
   for (const provider of providers) {
     await select(provider);
     await panel.getByText('Measured.',{exact:true}).waitFor();
+    await panel.getByLabel('Agent request',{exact:true}).fill('Prepare a different request.');
+    const exchange = panel.getByRole('article',{name:'Latest run'});
+    await exchange.getByText(request(provider),{exact:true}).waitFor({timeout:4000});
+    assert.ok(await exchange.getByText('Measured.',{exact:true}).isVisible());
   }
   assert.deepEqual(results,new Set(['codex','claude']));
   assert.deepEqual([...skillExposure],[]);
   assert.ok(allowedSkill);
   if(process.env.EVIDENCE_DIR) await page.screenshot({path:join(process.env.EVIDENCE_DIR,'native-complete.png')});
+  await page.setViewportSize({width:360,height:700});
+  await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
+  await page.getByLabel('Appearance').selectOption('light');
+  await page.getByLabel('Language').selectOption('korean');
+  await page.getByRole('dialog',{name:'설정'}).waitFor();
+  await page.keyboard.press('Escape');
+  const compact = page.getByRole('article',{name:'최근 실행'});
+  await compact.getByText(request('claude'),{exact:true}).waitFor();
+  assert.ok(await compact.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
+  if(process.env.EVIDENCE_DIR) await compact.screenshot({path:join(process.env.EVIDENCE_DIR,'native-compact.png')});
+  await page.getByRole('button',{name:'설정',exact:true}).press('Enter');
+  await page.getByLabel('언어').selectOption('english');
+  await page.getByRole('dialog',{name:'Settings'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1536,height:1024});
   await rm(join(audit,'SKILL.md'));
   await submit('codex','Review the report.');
   await panel.getByText(/Check Skills for invalid entries/).waitFor();
+  assert.ok(await panel.getByRole('article',{name:'Latest run'}).getByText(request('codex'),{exact:true}).isVisible());
   assert.ok(await panel.getByRole('button',{name:'Run agent'}).isDisabled());
   const changes=watch(trace,{signal:AbortSignal.timeout(20000)});
   const thirdCall=(async()=>{
@@ -159,6 +180,9 @@ Include repository totals in the result.
   await thirdCall;
   await panel.getByRole('button',{name:'Stop run'}).press('Enter');
   await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  const stopped = panel.getByRole('article',{name:'Latest run'});
+  assert.ok(await stopped.getByText('Wait for cancellation',{exact:true}).isVisible());
+  assert.equal(await stopped.getByText('Measured.',{exact:true}).count(),0);
   const end=()=>panel.getByRole('button',{name:'End session'}).press('Enter');
   await end();
   await panel.getByText('Sessions on this process: 1').waitFor();

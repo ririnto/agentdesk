@@ -129,20 +129,31 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit }
   }
   const run = session.run;
   return <div className="run-desk">
-    <header className="plugin-identity">
-      <h3>{labels.request}</h3>
-      {run && <span className="run-state" data-state={run.state} role="status">{text.launcherNames[run.provider]} · {run.server} · {labels.states[run.state]}</span>}
-    </header>
-    {run?.state === "completed" && <pre className="run-answer">{run.answer}</pre>}
-    {run?.state === "running" ? <div className="actions">
-      <span>{run.attached ? labels.connected : labels.running}</span>
-      <button className="danger" onClick={() => send({kind:"stop",run:run.id})}>{labels.stop}</button>
-    </div> : <form className="run-form" onSubmit={event => {
+    {run && <article className="run-exchange" aria-label={labels.latest}>
+      <header className="plugin-identity">
+        <h3>{labels.latest}</h3>
+        <span className="run-state" data-state={run.state} role="status">{labels.states[run.state]}</span>
+      </header>
+      <div className="run-message">
+        <strong>{labels.author}</strong>
+        <pre dir="auto">{run.prompt}</pre>
+      </div>
+      <div className="run-message">
+        <strong>{text.launcherNames[run.provider]} <span>· {run.server}</span></strong>
+        {run.state === "completed" && <pre dir="auto">{run.answer}</pre>}
+        {run.state === "running" && <div className="actions">
+          <span>{run.attached ? labels.connected : labels.running}</span>
+          <button className="danger" onClick={() => send({kind:"stop",run:run.id})}>{labels.stop}</button>
+        </div>}
+      </div>
+    </article>}
+    {run?.state !== "running" && <form className="run-form" onSubmit={event => {
       event.preventDefault();
       if (!selected || !consent) return;
       send({kind:"launch",id:selected.id,provider,prompt,consent});
       approve(false);
     }}>
+      <h3>{labels.request}</h3>
       <div className="actions">
         <label>{labels.provider} <select value={provider} onChange={event => { edit({provider: event.currentTarget.value as NativeProvider}); approve(false); }}>
           <option value="codex">Codex</option><option value="claude">Claude Code</option>
