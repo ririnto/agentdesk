@@ -61,6 +61,7 @@ h2 { font-size: 1.05rem; }
 .closed-worktrees button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .rail form { margin-block: 12px; }
 .rail label, .composer label { font-weight: 600; }
+.session-drafts summary { overflow-wrap: anywhere; }
 .session-drafts form, .draft-selection label { display: grid; gap: 6px; }
 .session-drafts form, .draft-selection { margin-block: 8px; }
 .draft-selection { align-items: end; }
@@ -75,6 +76,7 @@ h2 { font-size: 1.05rem; }
 .switch-dialog ul { list-style: none; padding: 2px; margin: 8px 0; max-height: min(20rem, 40vh); overflow: auto; }
 .switch-dialog li + li { margin-block-start: 6px; }
 .switch-dialog .worktree { width: 100%; }
+.switch-dialog .switch-draft { color: var(--accent); font-weight: 600; }
 .switch-dialog .worktree[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .switch-dialog p[role="status"] { margin-block: 12px; }
 .draft-dialog p, .draft-dialog .actions { margin-block-start: 8px; }

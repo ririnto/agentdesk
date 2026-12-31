@@ -1096,6 +1096,8 @@ try {
   await afterDelete.getByRole("region", { name: "연결된 워크트리" }).waitFor({ state: "hidden" });
   await afterDelete.keyboard.press("Control+k");
   const closedSwitcher = afterDelete.getByRole("dialog", { name: "워크트리 전환" });
+  await closedSwitcher.getByRole("searchbox").fill("Investigate");
+  assert.equal(await closedSwitcher.getByRole("listitem").count(), 0);
   await closedSwitcher.getByRole("searchbox").fill("atlas");
   assert.equal(await closedSwitcher.getByRole("listitem").count(), 1);
   await closedSwitcher.getByRole("button", { name: /atlas.*닫힘.*다시 열기/ }).waitFor();
@@ -1193,10 +1195,20 @@ try {
   await afterDuplicate.waitForFunction(() => document.activeElement?.querySelector("strong")?.textContent === "atlas-review");
 
   await afterDuplicate.getByRole("button", { name: "워크트리 전환", exact: true }).click();
-  await search.fill("docs");
+  for (const hidden of ["Unsaved variation before switching", "Investigate"]) {
+    await search.fill(hidden);
+    assert.equal(await switcher.getByRole("listitem").count(), 0);
+  }
+  await search.fill("VaRiAtIoN");
+  const variation = switcher.getByRole("button", { name: /orbit.*Variation/ });
+  assert.equal(await variation.count(), 1);
+  assert.ok(!(await variation.innerText()).includes("Unsaved variation before switching"));
+  assert.ok(await switcher.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await switcher.screenshot({ path: join(evidence, "draft-search-ko.png") });
   await search.press("Enter");
   await switcher.waitFor({ state: "hidden" });
   await afterDuplicate.waitForFunction(() => document.querySelector("#request-draft")?.value === "Unsaved variation before switching.");
+  await afterDuplicate.locator(".session-drafts summary").getByText("Variation", {exact:true}).waitFor();
   const savedProfile = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!savedProfile.includes("Prepare linked review") && !savedProfile.includes("recent_commits"));
   assert.ok(!savedProfile.includes("launchers"));
@@ -1397,6 +1409,10 @@ try {
   }
   await currentRail.getByRole("button", { name: "repo-extra-6 main" }).press("Enter");
   await afterDuplicate.getByRole("heading", { name: "repo-extra-6", exact: true }).waitFor();
+  await afterDuplicate.locator(".session-drafts summary").press("Enter");
+  await afterDuplicate.getByLabel("초안 이름").fill("Variation");
+  await afterDuplicate.getByRole("button", { name: "초안 만들기" }).press("Enter");
+  await afterDuplicate.locator(".session-drafts summary").getByText("Variation", { exact: true }).waitFor();
   await afterDuplicate.getByLabel("요청 초안").fill("Preserve this draft while browsing skills.");
   await afterDuplicate.getByRole("button", { name: "스킬", exact: true }).press("Enter");
   const skillCatalog = afterDuplicate.getByRole("region", { name: "프로젝트 스킬" });
@@ -1449,6 +1465,16 @@ try {
   const profileAfterSkills = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!profileAfterSkills.includes("Updated metadata") && !profileAfterSkills.includes("New instructions."));
   await afterDuplicate.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
+  await afterDuplicate.keyboard.press("Control+k");
+  const englishSwitcher = afterDuplicate.getByRole("dialog", { name: "Switch worktree" });
+  const draftSearch = englishSwitcher.getByRole("searchbox");
+  await draftSearch.fill("Variation");
+  await draftSearch.press("Enter");
+  assert.equal(await englishSwitcher.getByRole("listitem").count(), 2);
+  await englishSwitcher.getByRole("button", { name: /orbit.*Active draft: Variation/ }).waitFor();
+  await englishSwitcher.getByRole("button", { name: /repo-extra-6.*Active draft: Variation/ }).waitFor();
+  await englishSwitcher.screenshot({ path: join(evidence, "draft-search-en.png") });
+  await afterDuplicate.keyboard.press("Escape");
   await afterDuplicate.getByLabel("Request draft").fill("Keep draft while inspecting imported catalog.");
   await afterDuplicate.getByRole("button", { name: "Settings", exact: true }).click();
   await afterDuplicate.getByLabel("Language").selectOption("korean");

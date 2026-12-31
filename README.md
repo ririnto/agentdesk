@@ -7,8 +7,9 @@ Agent execution and remote automation are future milestones.
 ## Work with repositories
 
 Open a local Git worktree and switch between its linked worktrees in the sidebar.
-Use **Switch worktree** (Ctrl+K or Command+K) to find worktrees by name, branch,
-or path.
+Use **Switch worktree** (Ctrl+K or Command+K) to search by name, branch or path.
+For open worktrees, you can also search by the selected draft’s name.
+The switcher never searches draft text.
 Closing a worktree preserves its drafts, including after a restart.
 Duplicate named request drafts to edit variations independently.
 Deleting a named draft requires confirmation and returns to the default.

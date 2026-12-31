@@ -113,21 +113,21 @@ function App() {
   const destinations = [
     ...(view?.workspaces ?? []).filter(item => item.root !== view?.active)
       .map(item => ({
-        root: item.root, name: item.name, label: item.branch ?? text.detached,
+        root: item.root, name: item.name, label: item.branch ?? text.detached, draft: item.selected_session_draft,
         request: { kind: "select" as const, root: item.root }, action: text.switchToWorktree,
       })),
     ...closedWorktrees.map(item => ({
-      root: item.root, name: item.name, label: text.closedWorktree,
+      root: item.root, name: item.name, label: text.closedWorktree, draft: null,
       request: { kind: "reopen" as const, root: item.root }, action: text.reopenClosedWorktree,
     })),
     ...linkedWorktrees.map(item => ({
-      root: item.root, name: item.branch ?? text.detached, label: text.linkedWorktree,
+      root: item.root, name: item.branch ?? text.detached, label: text.linkedWorktree, draft: null,
       request: { kind: "open" as const, path: item.root }, action: text.openLinkedWorktree,
     })),
   ];
   const query = worktreeSearch.trim().toLowerCase();
   const matches = destinations.filter(item =>
-    [item.name, item.root, item.label].some(value => value.toLowerCase().includes(query)));
+    [item.name, item.root, item.label, item.draft].some(value => value?.toLowerCase().includes(query)));
   const canSwitch = destinations.length > 0 && !busy && !composing;
 
   const showSwitcher = useCallback(() => {
@@ -304,6 +304,7 @@ function App() {
               onClick={() => void update(item.request, true)}>
               <strong><bdi>{item.name}</bdi></strong>
               <span><bdi>{item.label}</bdi> · {item.action}</span>
+              {item.draft && <span className="switch-draft">{text.activeDraft}: <bdi>{item.draft}</bdi></span>}
               <span className="path"><bdi>{item.root}</bdi></span>
             </button>
           </li>)}
@@ -416,7 +417,9 @@ function App() {
             changed={active.changed} text={text} />
           <section className="panel composer">
             <details className="session-drafts">
-              <summary ref={sessionDraftsSummary}>{text.sessionDrafts}</summary>
+              <summary ref={sessionDraftsSummary}>
+                {text.sessionDrafts}{active.selected_session_draft && <> · <bdi>{active.selected_session_draft}</bdi></>}
+              </summary>
               {active.session_drafts.length > 0 && <div className="draft-selection actions">
                 <label>{text.activeDraft}
                   <select value={active.selected_session_draft ?? ""} disabled={busy || composing}
