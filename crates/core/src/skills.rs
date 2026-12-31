@@ -42,11 +42,44 @@ pub struct SourceScan {
     pub state: SourceState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SkillMetadata {
     pub name: String,
     pub description: String,
     pub compatibility: Option<String>,
+    pub invocation: SkillInvocationPolicy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct SkillInvocationPolicy {
+    pub model_invocable: bool,
+    pub user_invocable: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct SkillHeader {
+    name: String,
+    description: String,
+    compatibility: Option<String>,
+    #[serde(default)]
+    disable_model_invocation: bool,
+    #[serde(default = "enabled_by_default")]
+    user_invocable: bool,
+}
+
+#[derive(Deserialize)]
+struct OpenAiManifest {
+    policy: Option<OpenAiPolicy>,
+}
+
+#[derive(Deserialize)]
+struct OpenAiPolicy {
+    allow_implicit_invocation: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -229,11 +262,16 @@ fn valid_name(name: &str, directory: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn open_skill(source: &Dir, directory: &str) -> Result<BufReader<File>, SkillProblem> {
+fn open_skill(source: &Dir, directory: &str) -> Result<(Dir, BufReader<File>), SkillProblem> {
     let directory = source
         .open_dir_nofollow(directory)
         .map_err(|_| SkillProblem::Unavailable)?;
-    let metadata = directory.symlink_metadata("SKILL.md").map_err(|error| {
+    let file = open_regular(&directory, "SKILL.md")?;
+    Ok((directory, BufReader::new(file)))
+}
+
+fn open_regular(directory: &Dir, name: &str) -> Result<File, SkillProblem> {
+    let metadata = directory.symlink_metadata(name).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             SkillProblem::MissingFile
         } else {
@@ -248,10 +286,10 @@ fn open_skill(source: &Dir, directory: &str) -> Result<BufReader<File>, SkillPro
     #[cfg(unix)]
     options.nonblock(true);
     let file = directory
-        .open_with("SKILL.md", &options)
+        .open_with(name, &options)
         .map_err(|_| SkillProblem::Unavailable)?;
     regular_single_link(&file)?;
-    Ok(BufReader::new(file))
+    Ok(file)
 }
 
 fn delimiter(line: &[u8]) -> bool {
@@ -259,6 +297,7 @@ fn delimiter(line: &[u8]) -> bool {
 }
 
 fn read_metadata(
+    skill_dir: &Dir,
     reader: &mut BufReader<File>,
     directory: &str,
 ) -> Result<SkillMetadata, SkillProblem> {
@@ -293,19 +332,17 @@ fn read_metadata(
         header.extend_from_slice(&line);
     }
     let yaml = std::str::from_utf8(&header).map_err(|_| SkillProblem::InvalidMetadata)?;
-    let options = serde_saphyr::options! {
-        budget: serde_saphyr::budget! {
-            max_documents: 1,
-            max_depth: 16,
-            max_events: 2048,
-            max_nodes: 1024,
-            max_aliases: 0,
-            max_anchors: 0,
-            max_total_scalar_bytes: MAX_HEADER_BYTES,
+    let header: SkillHeader = parse_metadata(yaml)?;
+    let allow_implicit_invocation = read_openai_policy(skill_dir)?;
+    let metadata = SkillMetadata {
+        name: header.name,
+        description: header.description,
+        compatibility: header.compatibility,
+        invocation: SkillInvocationPolicy {
+            model_invocable: !header.disable_model_invocation && allow_implicit_invocation,
+            user_invocable: header.user_invocable,
         },
     };
-    let metadata: SkillMetadata = serde_saphyr::from_str_with_options(yaml, options)
-        .map_err(|_| SkillProblem::InvalidMetadata)?;
     if !valid_name(&metadata.name, directory)
         || metadata.description.trim().is_empty()
         || metadata.description.chars().count() > 1024
@@ -318,6 +355,51 @@ fn read_metadata(
     }
     regular_single_link(reader.get_ref())?;
     Ok(metadata)
+}
+
+fn parse_metadata<T: serde::de::DeserializeOwned>(yaml: &str) -> Result<T, SkillProblem> {
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_documents: 1,
+            max_depth: 16,
+            max_events: 2048,
+            max_nodes: 1024,
+            max_aliases: 0,
+            max_anchors: 0,
+            max_total_scalar_bytes: MAX_HEADER_BYTES,
+        },
+    };
+    serde_saphyr::from_str_with_options(yaml, options).map_err(|_| SkillProblem::InvalidMetadata)
+}
+
+fn read_openai_policy(skill_dir: &Dir) -> Result<bool, SkillProblem> {
+    let agents = match skill_dir.symlink_metadata("agents") {
+        Ok(metadata) if metadata.is_dir() => skill_dir
+            .open_dir_nofollow("agents")
+            .map_err(|_| SkillProblem::Unavailable)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        _ => return Err(SkillProblem::Unavailable),
+    };
+    let mut file = match open_regular(&agents, "openai.yaml") {
+        Ok(file) => file,
+        Err(SkillProblem::MissingFile) => return Ok(true),
+        Err(problem) => return Err(problem),
+    };
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take((MAX_HEADER_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| SkillProblem::Unavailable)?;
+    if bytes.len() > MAX_HEADER_BYTES {
+        return Err(SkillProblem::TooLarge);
+    }
+    regular_single_link(&file)?;
+    let yaml = std::str::from_utf8(&bytes).map_err(|_| SkillProblem::InvalidMetadata)?;
+    let manifest: OpenAiManifest = parse_metadata(yaml)?;
+    Ok(manifest
+        .policy
+        .and_then(|policy| policy.allow_implicit_invocation)
+        .unwrap_or(true))
 }
 
 fn scan_source(root: &Dir, source: SkillSource, entries: &mut Vec<SkillEntry>) -> SourceState {
@@ -355,7 +437,7 @@ fn scan_source(root: &Dir, source: SkillSource, entries: &mut Vec<SkillEntry>) -
     names.sort_unstable();
     for name in names {
         let evidence = match open_skill(&dir, &name)
-            .and_then(|mut reader| read_metadata(&mut reader, &name))
+            .and_then(|(skill_dir, mut reader)| read_metadata(&skill_dir, &mut reader, &name))
         {
             Ok(metadata) => SkillEvidence::Valid { metadata },
             Err(problem) => SkillEvidence::Invalid { problem },
@@ -426,10 +508,10 @@ fn read_body(root: &Dir, entry: &SkillEntry) -> SkillBody {
     let Ok(source) = source_dir(root, entry.source) else {
         return SkillBody::Unavailable;
     };
-    let Ok(mut reader) = open_skill(&source, &entry.directory) else {
+    let Ok((skill_dir, mut reader)) = open_skill(&source, &entry.directory) else {
         return SkillBody::Unavailable;
     };
-    match read_metadata(&mut reader, &entry.directory) {
+    match read_metadata(&skill_dir, &mut reader, &entry.directory) {
         Ok(current) if &current == metadata => {}
         Err(SkillProblem::Unavailable) => return SkillBody::Unavailable,
         _ => return SkillBody::Changed,
@@ -515,6 +597,10 @@ mod tests {
                     name: "review".into(),
                     description: "Read fictional changes.".into(),
                     compatibility: Some("Git".into()),
+                    invocation: SkillInvocationPolicy {
+                        model_invocable: true,
+                        user_invocable: true
+                    },
                 }
             }
         );
@@ -531,6 +617,140 @@ mod tests {
         fs::write(
             shared.join("SKILL.md"),
             "---\nname: review\ndescription: New metadata\n---\nUpdated.",
+        )
+        .unwrap();
+        assert_eq!(scanned.read_body(entry), SkillBody::Changed);
+    }
+
+    #[test]
+    fn scans_invocation_restrictions_and_refuses_stale_or_unsafe_policy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let make = |source, name, flags: &str| {
+            skill(
+                &root,
+                source,
+                name,
+                &format!(
+                    "---\nname: {name}\ndescription: Review changes\n{flags}---\nInstructions."
+                ),
+            )
+        };
+        make(".agents", "default", "");
+        for (name, content) in [
+            ("null-policy", "policy: null\n"),
+            ("null-flag", "policy:\n  allow_implicit_invocation: null\n"),
+        ] {
+            let path = make(".agents", name, "");
+            fs::create_dir(path.join("agents")).unwrap();
+            fs::write(path.join("agents/openai.yaml"), content).unwrap();
+        }
+
+        let codex = make(".agents", "codex", "");
+        fs::create_dir(codex.join("agents")).unwrap();
+        fs::write(
+            codex.join("agents/openai.yaml"),
+            "interface:\n  display_name: Review\npolicy:\n  allow_implicit_invocation: false\n",
+        )
+        .unwrap();
+        make(".claude", "claude", "disable-model-invocation: true\n");
+        make(".claude", "model-only", "user-invocable: false\n");
+        let both = make(
+            ".agents",
+            "both",
+            "disable-model-invocation: true\nuser-invocable: false\n",
+        );
+        fs::create_dir(both.join("agents")).unwrap();
+        fs::write(
+            both.join("agents/openai.yaml"),
+            "policy:\n  allow_implicit_invocation: true\n",
+        )
+        .unwrap();
+        let invalid = make(".agents", "invalid", "");
+        fs::create_dir(invalid.join("agents")).unwrap();
+        fs::write(invalid.join("agents/openai.yaml"), "policy: []\n").unwrap();
+        make(
+            ".claude",
+            "invalid-flag",
+            "disable-model-invocation: [true]\n",
+        );
+        #[cfg(unix)]
+        {
+            let symlinked = make(".agents", "symlinked", "");
+            std::os::unix::fs::symlink(codex.join("agents"), symlinked.join("agents")).unwrap();
+        }
+        let linked = make(".agents", "linked", "");
+        fs::create_dir(linked.join("agents")).unwrap();
+        fs::hard_link(
+            codex.join("agents/openai.yaml"),
+            linked.join("agents/openai.yaml"),
+        )
+        .unwrap();
+        let scanned = scan(root.to_str().unwrap());
+        for (name, model_invocable, user_invocable) in [
+            ("default", true, true),
+            ("null-policy", true, true),
+            ("null-flag", true, true),
+            ("claude", false, true),
+            ("model-only", true, false),
+            ("both", false, false),
+        ] {
+            let entry = scanned
+                .inventory
+                .entries
+                .iter()
+                .find(|entry| entry.directory == name)
+                .unwrap();
+            match &entry.evidence {
+                SkillEvidence::Valid { metadata } => assert_eq!(
+                    metadata.invocation,
+                    SkillInvocationPolicy {
+                        model_invocable,
+                        user_invocable
+                    }
+                ),
+                other => panic!("unexpected metadata for {name}: {other:?}"),
+            }
+            assert!(matches!(scanned.read_body(entry), SkillBody::Ready { .. }));
+        }
+        for name in ["codex", "linked", "invalid", "invalid-flag"] {
+            let entry = scanned
+                .inventory
+                .entries
+                .iter()
+                .find(|entry| entry.directory == name)
+                .unwrap();
+            assert!(matches!(entry.evidence, SkillEvidence::Invalid { .. }));
+            assert_eq!(scanned.read_body(entry), SkillBody::Unavailable);
+        }
+        #[cfg(unix)]
+        assert!(matches!(
+            scanned
+                .inventory
+                .entries
+                .iter()
+                .find(|entry| entry.directory == "symlinked")
+                .unwrap()
+                .evidence,
+            SkillEvidence::Invalid {
+                problem: SkillProblem::Unavailable
+            }
+        ));
+        fs::remove_file(linked.join("agents/openai.yaml")).unwrap();
+        let scanned = scan(root.to_str().unwrap());
+        let entry = scanned
+            .inventory
+            .entries
+            .iter()
+            .find(|entry| entry.directory == "codex")
+            .unwrap();
+        assert!(
+            matches!(&entry.evidence, SkillEvidence::Valid { metadata } if !metadata.invocation.model_invocable && metadata.invocation.user_invocable)
+        );
+        assert!(matches!(scanned.read_body(entry), SkillBody::Ready { .. }));
+        fs::write(
+            codex.join("agents/openai.yaml"),
+            "policy:\n  allow_implicit_invocation: true\n",
         )
         .unwrap();
         assert_eq!(scanned.read_body(entry), SkillBody::Changed);
