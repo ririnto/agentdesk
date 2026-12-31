@@ -126,6 +126,10 @@ jobs:
           sudo apt-get install -y --no-remove libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
       - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build:desktop --debug -- --locked
+      - name: Exercise linked worktrees in the native WebView2 window
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: node tests/webview2.mjs
       - name: Inspect Debian package
         if: runner.os == 'Linux'
         run: |
