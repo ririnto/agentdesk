@@ -108,7 +108,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
               <div className="plugin-row-heading"><strong><bdi>{entry.name}</bdi></strong><span>{entry.installed ? text.pluginInstalled : text.providerNotInstalled}</span></div>
               <p><bdi>{entry.id}</bdi></p>
               <dl>
-                <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi> · {entry.local_marketplace ? text.providerMarketplaceLocal : text.providerMarketplaceRemote}</dd></div>
+                <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi> · {observation?.scope === "local" ? text.providerMarketplaceLocal : text.providerMarketplaceRemote}</dd></div>
                 <div><dt>{text.providerAvailability}</dt><dd>{entry.availability === null ? text.providerAvailabilityUnknown : text.providerAvailabilityStates[entry.availability]}</dd></div>
                 <div><dt>{text.providerAdvertised}</dt><dd><bdi>{entry.advertised_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerLocal}</dt><dd><bdi>{entry.local_version ?? text.pluginUnknownVersion}</bdi></dd></div>
@@ -121,7 +121,7 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
                 <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
               </dl>
               <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
-              {observation?.scope === "local" && entry.local_marketplace && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
+              {observation?.scope === "local" && <button type="button" disabled={!consent || unavailable || evidence.port !== port} aria-label={`${text.providerInspect}: ${entry.id}`} onClick={() => { setConsent(false); focusInspection.current = true; setInspectedPlugin(entry.id); readPluginDetail(port, entry.id); }}>{text.providerInspect}</button>}
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">
