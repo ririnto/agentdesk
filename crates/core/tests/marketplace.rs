@@ -80,3 +80,56 @@ fn rejects_the_whole_marketplace_on_ambiguous_or_malformed_entries() {
         }
     );
 }
+
+#[test]
+fn codex_listings_do_not_infer_policy_or_installation_from_source() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut desk = Desk::load(profile.path(), "en").unwrap();
+    let mut load = |document: serde_json::Value| {
+        let input = PluginImportInput::Ready {
+            document: document.to_string(),
+        };
+        serde_json::to_value(
+            desk.dispatch(Request::ImportPluginInventory { input })
+                .unwrap()
+                .plugins,
+        )
+        .unwrap()
+    };
+    let doc = json!({"name":"community","plugins":[
+        {"name":"remote","source":{"source":"url","url":"https://example.invalid/fixture-private.git"}},
+        {"name":"nested","source":{"source":"git-subdir","url":"https://example.invalid/fixture-private.git","path":"tool"}},
+        {"name":"package","source":{"source":"npm","package":"fixture-private"}}
+    ]});
+    let result = load(doc.clone());
+    assert_eq!(result["state"], "codex_marketplace");
+    for (index, source) in ["git", "git_subdir", "npm"].iter().enumerate() {
+        let entry = &result["entries"][index];
+        assert_eq!(entry["source"], *source);
+        assert_eq!(
+            entry["policy"],
+            json!({"installation":null,"authentication":null})
+        );
+        assert!(entry.get("installed").is_none() && entry.get("enabled").is_none());
+    }
+    assert!(!result.to_string().contains("fixture-private"));
+    for entry in [
+        json!({"name":"other","source":"./../outside"}),
+        json!({"name":"other","source":{"source":"command","command":"fixture-private"}}),
+        json!({"name":"other","source":"./ok","policy":{"installation":"unspecified"}}),
+    ] {
+        let mut malformed = doc.clone();
+        malformed["plugins"][1] = entry;
+        assert_eq!(
+            load(malformed),
+            json!({"state":"invalid","problem":"invalid"})
+        );
+    }
+    let mut mixed = doc.clone();
+    mixed["installed"] = json!([]);
+    mixed["available"] = json!([]);
+    assert_eq!(load(mixed)["state"], "invalid");
+    let mut duplicate = doc;
+    duplicate["plugins"][1]["name"] = json!("remote");
+    assert_eq!(load(duplicate)["problem"], "duplicate");
+}

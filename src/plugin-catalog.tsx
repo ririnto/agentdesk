@@ -25,13 +25,13 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "installed" | "available">("all");
   const [page, setPage] = useState(0);
-  const entries = inventory?.state === "ready" ? inventory.entries
-    : inventory?.state === "marketplace" ? inventory.entries
+  const entries = inventory && "entries" in inventory ? inventory.entries
     : inventory?.state === "declared" ? [{ manifest: inventory.manifest }] : [];
   const installed = entries.filter(entry => "installed" in entry && entry.installed).length;
   const search = query.trim().toLocaleLowerCase();
   const visible = entries.filter(entry => "manifest" in entry
     ? entry.manifest.name.toLocaleLowerCase().includes(search)
+    : "policy" in entry ? entry.name.toLocaleLowerCase().includes(search)
     : (filter === "all" || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
@@ -102,8 +102,10 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
             })}
           </div>
         </> : <div className="plugin-provenance">
-          <strong>{inventory.state === "marketplace" ? <>{text.pluginMarketProvenance} · <bdi>{inventory.name}</bdi></> : text.pluginClaudeProvenance}</strong>
-          <span>{text.pluginClaudeHelp}</span>
+          <strong>{inventory.state === "declared" ? text.pluginClaudeProvenance : <>
+            {inventory.state === "marketplace" ? text.pluginMarketProvenance : text.pluginCodexMarket} · <bdi>{inventory.name}</bdi>
+          </>}</strong>
+          <span>{inventory.state === "codex_marketplace" ? text.pluginCodexMarketHelp : text.pluginClaudeHelp}</span>
         </div>}
         {inventory.state !== "declared" && <>
           <label htmlFor={searchId}>{text.pluginSearch}</label>
@@ -118,20 +120,19 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
                 <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{entry.manifest[key]}</dd></div>)}
               </dl>
-            </li> : <li key={entry.id}>
+            </li> : <li key={"id" in entry ? entry.id : entry.name}>
               <div className="plugin-row-heading">
                 <strong><bdi>{entry.name}</bdi></strong>
-                <span>{entry.installed ? text.pluginInstalled : text.pluginAvailable}</span>
+                <span>{"policy" in entry ? text.pluginInstallationUnknown : entry.installed ? text.pluginInstalled : text.pluginAvailable}</span>
               </div>
-              <p><bdi>{entry.id}</bdi></p>
+              {"id" in entry && <p><bdi>{entry.id}</bdi></p>}
               <dl>
-                <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi></dd></div>
+                {"marketplace" in entry && <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi></dd></div>}
                 <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>
-                <div><dt>{text.pluginInstallPolicy}</dt><dd>{text.pluginInstallPolicies[entry.install_policy]}</dd></div>
-                <div><dt>{text.pluginAuthPolicy}</dt><dd>{text.pluginAuthPolicies[entry.auth_policy]}</dd></div>
+                <Policies text={text} policy={"policy" in entry ? entry.policy : {installation: entry.install_policy, authentication: entry.auth_policy}} />
               </dl>
-              <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>
+              {"enabled" in entry && <span>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</span>}
             </li>)}
           </ul>
           {visible.length > PAGE_SIZE && <div className="actions plugin-pagination">
@@ -168,4 +169,11 @@ function PackageDetails({ item, text }: { item: PluginPackage; text: Copy }) {
     {features.length > 0 && <span>{features.map(key => text.packageFeatures[key]).join(" · ")}</span>}
     <p>{text.packageHelp}</p>
   </div>;
+}
+
+function Policies({ policy, text }: { policy: Extract<PluginInventory, { state: "codex_marketplace" }>["entries"][number]["policy"]; text: Copy }) {
+  return <>
+    <div><dt>{text.pluginInstallPolicy}</dt><dd>{policy.installation ? text.pluginInstallPolicies[policy.installation] : text.pluginUnknownVersion}</dd></div>
+    <div><dt>{text.pluginAuthPolicy}</dt><dd>{policy.authentication ? text.pluginAuthPolicies[policy.authentication] : text.pluginUnknownVersion}</dd></div>
+  </>;
 }

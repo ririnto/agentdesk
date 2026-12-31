@@ -80,7 +80,7 @@ a portable root, AgentDesk rejects the ambiguity.
 replace the legacy overlay as a whole. Neither changes portable discovery.
 Counts do not prove that a component can run. No plugin is activated.
 
-For single-file inspection choose a [Codex plugin list JSON export], a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
+For single-file inspection choose a [Codex plugin list JSON export], a [Codex marketplace](https://developers.openai.com/plugins/build/plugins), a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
 AgentDesk reads only the selected file and does not start a provider.
 For Claude, the counts cover declarations in that file only.
 A marketplace entry can omit components declared in the plugin itself.
