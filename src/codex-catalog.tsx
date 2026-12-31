@@ -110,6 +110,8 @@ export default function CodexCatalog({ observation, pluginDetail, skills, mcp, m
               <dl>
                 <div><dt>{text.pluginMarketplace}</dt><dd><bdi>{entry.marketplace}</bdi> · {observation?.scope === "local" ? text.providerMarketplaceLocal : text.providerMarketplaceRemote}</dd></div>
                 <div><dt>{text.providerAvailability}</dt><dd>{entry.availability === null ? text.providerAvailabilityUnknown : text.providerAvailabilityStates[entry.availability]}</dd></div>
+                {(entry.disabled_reason !== null || entry.availability === "disabled_by_admin") &&
+                  <div><dt>{text.providerDisabledReason}</dt><dd>{entry.disabled_reason === null ? text.providerAvailabilityUnknown : text.providerDisabledReasons[entry.disabled_reason]}</dd></div>}
                 <div><dt>{text.providerAdvertised}</dt><dd><bdi>{entry.advertised_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerLocal}</dt><dd><bdi>{entry.local_version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 <div><dt>{text.providerVersionComparison}</dt><dd>{text.providerVersionStates[versionEvidence(entry)]}</dd></div>
