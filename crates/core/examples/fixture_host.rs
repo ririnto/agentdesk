@@ -40,14 +40,25 @@ fn catalog_fixture() -> io::Result<u16> {
                 if expected == "initialize" {
                     socket.send(Message::Text(json!({"id":1,"result":{"userAgent":"fixture","platformFamily":"unix","platformOs":"linux","codexHome":"/fixture-private-marker"}}).to_string().into())).unwrap();
                 } else if request["method"] == "plugin/list" {
-                    assert_eq!(
-                        request["params"],
-                        json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
-                    );
-                    socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
+                    if request["params"]["marketplaceKinds"] == json!(["vertical"]) {
+                        assert_eq!(
+                            request["params"],
+                            json!({"cwds":[],"marketplaceKinds":["vertical"],"forceRefetch":false})
+                        );
+                        socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
+                            "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
+                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_USE","availability":"DISABLED_BY_ADMIN"
+                        }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
+                    } else {
+                        assert_eq!(
+                            request["params"],
+                            json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
+                        );
+                        socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
                         "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
+                    }
                 } else if request["method"] == "plugin/read" {
                     assert_eq!(
                         request["params"],
