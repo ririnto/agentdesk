@@ -71,9 +71,18 @@ export type CodexCatalogEvidence<T = CodexCatalogEntry> =
   | { state: "ready"; port: number; observed_at: number | null; entries: T[]; partial: boolean }
   | { state: "unavailable"; stage: "connection" | "initialize" | "catalog"; problem: CodexCatalogProblem };
 
+export type McpConnection = "not_started" | "starting" | "connected" | "authentication_required" | "failed" | "cancelled" | "disabled";
+export type McpAuthentication = "unknown" | "unsupported" | "not_logged_in" | "bearer_token" | "o_auth";
+export type McpTransport = "http" | "stdio" | "unknown";
+export type CodexMcpEntry = { thread_id: string; server_name: string; environment_id: string | null; result:
+  | { state: "missing" }
+  | { state: "observed"; connection: McpConnection | null; authentication: McpAuthentication; transport: McpTransport; capabilities_reported: boolean; tools: number | null; resources: number; resource_templates: number };
+};
+
 export type Snapshot = {
   codex_catalog: CodexCatalogEvidence | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
+  codex_mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
   launchers: LauncherEvidence[];
   skills: SkillInventory | null;
   plugins: PluginInventory | null;
@@ -96,8 +105,9 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" }
   | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_mcp"; input: { port: number; consent: boolean; thread_id: string; server_name: string; environment_id: string | null } }
   | { kind: "import_plugin_inventory"; input: PluginImportInput }
   | { kind: "scan_skills"; root: string }
   | { kind: "read_skill"; root: string; row: number }

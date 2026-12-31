@@ -173,7 +173,7 @@ function App() {
   async function update(operation: Request | { kind: "read_plugin_file"; file: File }, focusOpened = false) {
     if (inFlight.current || composing) return;
     inFlight.current = true;
-    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_skills") ? "provider_read" : "workspace");
+    setPending(operation.kind === "read_plugin_file" ? "plugin_import" : (operation.kind === "observe_codex_catalog" || operation.kind === "observe_codex_skills" || operation.kind === "observe_codex_mcp") ? "provider_read" : "workspace");
     setError(undefined);
     try {
       const request: Request = operation.kind === "read_plugin_file"
@@ -368,11 +368,13 @@ function App() {
             onClick={() => setWorkspaceView("provider")}>{text.providerView}</button>
         </nav>
         {view && workspaceView === "provider" ? <Suspense fallback={null}>
-          <CodexCatalog evidence={view.codex_catalog} skills={view.codex_skills} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+          <CodexCatalog evidence={view.codex_catalog} skills={view.codex_skills} mcp={view.codex_mcp} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
             read={port => void update({ kind: "observe_codex_catalog", port, consent: true })}
             clear={() => void update({ kind: "clear_codex_catalog" })}
             readSkills={port => void update({ kind: "observe_codex_skills", port, consent: true })}
-            clearSkills={() => void update({ kind: "clear_codex_skills" })} />
+            clearSkills={() => void update({ kind: "clear_codex_skills" })}
+            readMcp={(port, thread_id, server_name, environment_id) => void update({ kind: "observe_codex_mcp", input: { port, consent: true, thread_id, server_name, environment_id } })}
+            clearMcp={() => void update({ kind: "clear_codex_mcp" })} />
         </Suspense> : view && workspaceView === "plugins" ? <Suspense fallback={null}>
           <PluginCatalog inventory={view.plugins} text={text} language={language}
             unavailable={busy || composing} reading={pending === "plugin_import"}

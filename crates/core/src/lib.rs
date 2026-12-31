@@ -9,8 +9,9 @@ mod skills;
 pub mod synthetic_trials;
 
 pub use codex_catalog::{
-    CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage,
-    CodexSkillEntry, CodexSkillScope,
+    CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage, CodexMcpEntry,
+    CodexSkillEntry, CodexSkillScope, McpAuthentication, McpConnection, McpInspection,
+    McpReadRequest, McpTransport,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -71,6 +72,8 @@ pub enum Request {
     ClearCodexCatalog,
     ObserveCodexSkills { port: u16, consent: bool },
     ClearCodexSkills,
+    ObserveCodexMcp { input: McpReadRequest },
+    ClearCodexMcp,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -157,6 +160,7 @@ pub struct Snapshot {
     pub plugins: Option<PluginInventory>,
     pub codex_catalog: Option<CodexCatalogEvidence>,
     pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
+    pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -223,6 +227,7 @@ pub struct Desk {
     plugins: Option<PluginInventory>,
     codex_catalog: Option<CodexCatalogEvidence>,
     codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
+    codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -250,6 +255,7 @@ impl Desk {
             plugins: None,
             codex_catalog: None,
             codex_skills: None,
+            codex_mcp: None,
             path,
             system_language,
             state,
@@ -290,6 +296,20 @@ impl Desk {
         }
         if matches!(request, Request::ClearCodexSkills) {
             self.codex_skills = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexMcp { input } = &request {
+            self.codex_mcp = Some(codex_catalog::observe_mcp(
+                input.port,
+                input.consent,
+                &input.thread_id,
+                &input.server_name,
+                input.environment_id.as_deref(),
+            ));
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexMcp) {
+            self.codex_mcp = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -377,6 +397,8 @@ impl Desk {
             | Request::ClearCodexCatalog
             | Request::ObserveCodexSkills { .. }
             | Request::ClearCodexSkills
+            | Request::ObserveCodexMcp { .. }
+            | Request::ClearCodexMcp
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -562,6 +584,7 @@ impl Desk {
             plugins: self.plugins.clone(),
             codex_catalog: self.codex_catalog.clone(),
             codex_skills: self.codex_skills.clone(),
+            codex_mcp: self.codex_mcp.clone(),
             workspaces: self
                 .state
                 .workspaces
