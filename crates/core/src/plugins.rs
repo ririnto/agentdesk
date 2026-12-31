@@ -1,3 +1,4 @@
+mod codex_market;
 mod marketplace;
 mod package;
 
@@ -72,6 +73,10 @@ pub enum PluginImportInput {
 pub enum PluginInventory {
     Portable(package::Package),
     Codex(package::Codex),
+    CodexMarketplace {
+        name: String,
+        entries: Vec<codex_market::Listing>,
+    },
     Ready {
         imported_at: Option<u64>,
         entries: Vec<PluginEntry>,
@@ -165,12 +170,21 @@ pub(crate) fn safe_version(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.+".contains(&byte))
 }
 
-fn parse(document: &str) -> Result<Vec<PluginEntry>, ImportProblem> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CodexDocument {
+    Inventory(ExportInventory),
+    Marketplace(codex_market::Marketplace),
+}
+
+fn parse(document: &str) -> Result<PluginInventory, ImportProblem> {
     if document.len() > MAX_IMPORT_BYTES {
         return Err(ImportProblem::TooLarge);
     }
-    let export: ExportInventory =
-        serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)?;
+    let export = match serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)? {
+        CodexDocument::Marketplace(market) => return market.inspect(),
+        CodexDocument::Inventory(export) => export,
+    };
     if ["name", "plugins", "$schema"]
         .iter()
         .any(|key| export.other.contains_key(*key))
@@ -216,7 +230,13 @@ fn parse(document: &str) -> Result<Vec<PluginEntry>, ImportProblem> {
             });
         }
     }
-    Ok(entries)
+    Ok(PluginInventory::Ready {
+        imported_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs()),
+        entries,
+    })
 }
 
 #[derive(Deserialize)]
@@ -513,16 +533,7 @@ pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
 }
 
 fn import(document: &str) -> PluginInventory {
-    match parse(document) {
-        Ok(entries) => PluginInventory::Ready {
-            imported_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .map(|duration| duration.as_secs()),
-            entries,
-        },
-        Err(problem) => PluginInventory::Invalid { problem },
-    }
+    parse(document).unwrap_or_else(|problem| PluginInventory::Invalid { problem })
 }
 
 #[cfg(test)]

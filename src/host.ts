@@ -69,6 +69,10 @@ export type PluginPackage = { name: string; version: string | null } & (
 export type PluginInventory =
   | PluginPackage
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
+  | { state: "codex_marketplace"; name: string; entries: {
+      name: string; source: PluginSource; version: string | null;
+      policy: { installation: PluginEntry["install_policy"] | null; authentication: PluginEntry["auth_policy"] | null };
+    }[] }
   | { state: "marketplace"; name: string; entries: { source: "local" | "github" | "url" | "git_subdir" | "npm" | "archive" | "command"; manifest: ClaudeManifest }[] }
   | { state: "declared"; manifest: ClaudeManifest }
   | { state: "invalid"; problem: PluginImportProblem };
