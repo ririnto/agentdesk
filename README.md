@@ -192,10 +192,13 @@ Native interaction evidence remains separate from browser or compile results:
   its disk image.
   Verified pointer and keyboard worktree selection, named draft isolation
   and restoration after restart, Korean/system dark and English/light layouts.
-- Windows WebView2: native app launch and interaction verification pending.
+- Windows WebView2: the hosted Windows package job silently installs the NSIS
+  build and opens it through Windows UI Automation. It saves a draft on `main`,
+  checks that the linked checkout starts empty, and returns to the original
+  draft without restarting the app.
 
-Native physical IME composition, assistive technology, hardware rendering, and
-installer behavior remain unverified.
+Physical IME composition, screen reader use, hardware rendering, and interactive
+installer dialogs remain unverified.
 Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
 windows, restart persistence, and worktree selection without WebGL2.
