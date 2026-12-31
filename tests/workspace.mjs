@@ -162,8 +162,12 @@ try {
   await writeFile(duplicateFile, JSON.stringify({ installed: [localPlugin, localPlugin], available: [] }));
   await writeFile(oversizedFile, " ".repeat(1024 * 1024 + 1));
   await writeFile(invalidEncoding, Buffer.from([0xff]));
+  const claudeManifestFile = join(fixture, "claude-plugin.json");
+  await writeFile(claudeManifestFile, JSON.stringify({name:"fixture-plugin",version:"1.2.3",skills:["./skills/"],commands:{about:{content:"fixture-private-command"}},agents:"./agents/reviewer.md",hooks:{PostToolUse:[{hooks:[{type:"command",command:"echo fixture-private-hook"}]}]},mcpServers:{example:{command:"echo",args:["fixture-private-mcp"]}}}));
+  const portableManifestFile = join(fixture, "portable-plugin.json");
+  await writeFile(portableManifestFile, JSON.stringify({$schema:"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",name:"portable-fixture"}));
   await page.getByRole("button", { name: "Plugins", exact: true }).press("Enter");
-  const plugins = page.getByRole("region", { name: "Codex plugin inventory" });
+  const plugins = page.getByRole("region", { name: "Plugin inventory" });
   const chooseInventory = plugins.getByRole("button", { name: "Choose Codex inventory JSON" });
   await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
@@ -401,7 +405,7 @@ try {
   await plugins.getByRole("alert").filter({ hasText: "Inventory contains duplicate plugin IDs." }).waitFor();
   assert.equal(await plugins.getByRole("listitem").count(), 0);
   await selectInventory(page, chooseInventory, missingFile);
-  await plugins.getByRole("alert").filter({ hasText: "This file is not a supported Codex inventory export." }).waitFor();
+  await plugins.getByRole("alert").filter({ hasText: "This file is not supported for the chosen import format." }).waitFor();
   await selectInventory(page, chooseInventory, inventoryFile);
   await plugins.getByText("Imported snapshot · runtime unverified", { exact: true }).waitFor();
   await selectInventory(page, chooseInventory, oversizedFile);
@@ -409,6 +413,21 @@ try {
   assert.equal(await plugins.getByRole("listitem").count(), 0);
   await selectInventory(page, chooseInventory, invalidEncoding);
   await plugins.getByRole("alert").filter({ hasText: "Could not read this file as UTF-8 text." }).waitFor();
+  const chooseClaude = plugins.getByRole("button", {name:"Choose Claude plugin manifest JSON"});
+  await selectInventory(page, chooseClaude, claudeManifestFile);
+  await plugins.getByText("Claude manifest · runtime unverified", {exact:true}).waitFor();
+  await plugins.getByText("Installation unknown", {exact:true}).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Choose Claude plugin manifest JSON");
+  assert.equal(await plugins.locator("dd").getByText("1", {exact:true}).count(), 5);
+  assert.ok(!(await plugins.textContent()).includes("fixture-private"));
+  assert.equal(await plugins.getByRole("searchbox").count(), 0);
+  await plugins.screenshot({path:join(evidence,"claude-manifest-en.png")});
+  await selectInventory(page, chooseClaude, portableManifestFile);
+  await plugins.getByRole("alert").filter({hasText:"This file is not supported for the chosen import format."}).waitFor();
+  assert.equal(await plugins.getByText("fixture-plugin", {exact:true}).count(), 0);
+  await selectInventory(page, chooseInventory, inventoryFile);
+  await plugins.getByText("Imported snapshot · runtime unverified", {exact:true}).waitFor();
+  assert.equal(await plugins.getByText("fixture-plugin", {exact:true}).count(), 0);
   await plugins.getByRole("button", { name: "Clear imported inventory" }).press("Enter");
   await plugins.getByText("Choose an existing inventory export to inspect it.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
@@ -1639,7 +1658,7 @@ try {
   await afterDuplicate.getByRole("button", { name: "워크스페이스", exact: true }).press("Enter");
   assert.equal(await afterDuplicate.getByLabel("요청 초안").inputValue(), "Keep draft while inspecting imported catalog.");
   await afterDuplicate.getByRole("button", { name: "플러그인", exact: true }).press("Enter");
-  const compactPlugins = afterDuplicate.getByRole("region", { name: "Codex 플러그인 목록" });
+  const compactPlugins = afterDuplicate.getByRole("region", { name: "플러그인 목록" });
   const compactChoose = compactPlugins.getByRole("button", { name: "Codex 목록 JSON 선택" });
   await selectInventory(afterDuplicate, compactChoose, inventoryFile);
   await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", { exact: true }).waitFor();
@@ -1649,6 +1668,14 @@ try {
   assert.equal(await compactPlugins.getByRole("listitem").count(), 2);
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactPlugins.screenshot({ path: join(evidence, "plugin-inventory-ko.png") });
+  const compactClaude = compactPlugins.getByRole("button", {name:"Claude 플러그인 매니페스트 JSON 선택"});
+  await selectInventory(afterDuplicate, compactClaude, claudeManifestFile);
+  await compactPlugins.getByText("Claude 매니페스트 · 런타임 미확인", {exact:true}).waitFor();
+  await compactPlugins.getByText("설치 여부 미확인", {exact:true}).waitFor();
+  assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPlugins.screenshot({path:join(evidence,"claude-manifest-ko.png")});
+  await selectInventory(afterDuplicate, compactChoose, inventoryFile);
+  await compactPlugins.getByText("가져온 스냅샷 · 런타임 미확인", {exact:true}).waitFor();
   const delayedInventory = join(fixture, "delayed-inventory.json");
   await writeFile(delayedInventory, JSON.stringify({ installed: [localPlugin], available: [] }));
   await afterDuplicate.evaluate(() => {
