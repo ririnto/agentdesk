@@ -4,7 +4,7 @@ import * as T from "three";
 
 export type Connection = readonly [from: number, to: number];
 
-export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, drawConnections = true }: {
+export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, drawConnections = true, hardwareAcceleration }: {
   nodes: { id: string; label: string; detail: string; title: string; description?: string }[];
   connections: Connection[];
   active: string;
@@ -13,6 +13,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   label: string;
   fallback: string;
   drawConnections?: boolean;
+  hardwareAcceleration: boolean;
 }) {
   const graph = useRef<HTMLDivElement>(null);
   const descriptionId = useId();
@@ -43,6 +44,10 @@ export default function Topology({ nodes, connections, active, choose, unavailab
 
   useEffect(() => {
     const host = surface.current;
+    if (!hardwareAcceleration) {
+      setFailed(false);
+      return;
+    }
     if (!host || failed || !drawConnections) return;
     let renderer: T.WebGLRenderer;
     try {
@@ -86,14 +91,20 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       geometry.dispose();
       material.dispose();
       renderer.dispose();
+      if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
     };
-  }, [connections, drawConnections, failed, positions]);
+  }, [connections, drawConnections, failed, hardwareAcceleration, positions]);
 
   return <>
     <div className={drawConnections ? "topology" : "topology topology-summary"} ref={graph}
       style={drawConnections ? { minHeight: rows * 64 + 4 } : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
       role="group" aria-label={label}>
-      {drawConnections && !failed && <div className="topology-lines" aria-hidden="true" ref={surface} />}
+      {drawConnections && (hardwareAcceleration && !failed
+        ? <div className="topology-lines" aria-hidden="true" ref={surface} />
+        : <svg className="topology-lines topology-lines-software" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          {connections.map(([from, to]) => <line key={`${from}:${to}`} x1={positions[from].x * 100} y1={positions[from].y * 100}
+            x2={positions[to].x * 100} y2={positions[to].y * 100} vectorEffect="non-scaling-stroke" />)}
+        </svg>)}
       {nodes.map((node, index) => {
         const { x, y } = positions[index];
         return <button className="topology-node" type="button" key={node.id}
@@ -108,6 +119,6 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         </button>;
       })}
     </div>
-    {drawConnections && failed && <p className="topology-note" role="status">{fallback}</p>}
+    {drawConnections && hardwareAcceleration && failed && <p className="topology-note" role="status">{fallback}</p>}
   </>;
 }

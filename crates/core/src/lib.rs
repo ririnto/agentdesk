@@ -60,10 +60,20 @@ pub enum Appearance {
     Dark,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HardwareAcceleration {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Preferences {
     pub language: Language,
     pub appearance: Appearance,
+    #[serde(default)]
+    pub hardware_acceleration: HardwareAcceleration,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1331,6 +1341,24 @@ mod tests {
     }
 
     #[test]
+    fn restores_existing_preferences_without_an_acceleration_field() {
+        let profile = tempfile::tempdir().unwrap();
+        fs::write(
+            profile.path().join("workspace-v1.json"),
+            r#"{"preferences":{"language":"korean","appearance":"dark"}}"#,
+        )
+        .unwrap();
+        let mut desk = Desk::load(profile.path(), "en-US").unwrap();
+        let snapshot = desk.dispatch(Request::Snapshot).unwrap();
+        assert_eq!(snapshot.preferences.language, Language::Korean);
+        assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+        assert_eq!(
+            snapshot.preferences.hardware_acceleration,
+            HardwareAcceleration::On
+        );
+    }
+
+    #[test]
     fn keeps_worktree_drafts_and_settings_independent_after_reopen() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
@@ -1367,6 +1395,7 @@ mod tests {
             preferences: Preferences {
                 language: Language::Korean,
                 appearance: Appearance::Dark,
+                hardware_acceleration: HardwareAcceleration::Off,
             },
         })
         .unwrap();
@@ -1384,6 +1413,10 @@ mod tests {
         assert_eq!(snapshot.workspaces[1].root, orbit);
         assert_eq!(snapshot.preferences.language, Language::Korean);
         assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+        assert_eq!(
+            snapshot.preferences.hardware_acceleration,
+            HardwareAcceleration::Off
+        );
     }
 
     #[test]
