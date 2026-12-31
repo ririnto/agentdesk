@@ -32,7 +32,11 @@ def launch(home):
     service.start()
     try:
         with Remote(command_executor=service.service_url, options=options) as driver:
-            yield WebDriverWait(driver, 15)
+            try:
+                yield WebDriverWait(driver, 15)
+            except Exception:
+                print(driver.find_element(By.TAG_NAME, 'body').text[:600])
+                raise
     finally:
         service.stop()
 
@@ -47,9 +51,12 @@ def verify(root):
     message = 'Inspect the linked branch'
     with launch(root) as wait:
         folder = wait.until(expected.element_to_be_clickable((By.ID, 'worktree-path')))
-        folder.send_keys(str(repository), Keys.ENTER)
-        linked = (By.XPATH, "//button[strong='review']")
-        wait.until(expected.element_to_be_clickable(linked)).send_keys(Keys.ENTER)
+        folder.send_keys(str(repository))
+        assert folder.get_property('value') == str(repository)
+        wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, 'aside form button'))).click()
+        wait.until(expected.visibility_of_element_located((By.XPATH, "//h2[bdi='coast']")))
+        linked = (By.CSS_SELECTOR, 'section[aria-labelledby="linked-worktrees"] button')
+        wait.until(expected.element_to_be_clickable(linked)).send_keys(Keys.SPACE)
         wait.until(expected.visibility_of_element_located((By.XPATH, "//h2[bdi='study']")))
         wait.until(expected.element_to_be_clickable(draft)).send_keys(message)
         save = (By.XPATH, "//button[normalize-space(.)='Save draft']")
@@ -60,7 +67,7 @@ def verify(root):
         restored = wait.until(expected.visibility_of_element_located(draft))
         assert restored.get_property('value') == message
         coast = (By.CSS_SELECTOR, "nav button[aria-label='coast main']")
-        wait.until(expected.element_to_be_clickable(coast)).send_keys(Keys.ENTER)
+        wait.until(expected.element_to_be_clickable(coast)).send_keys(Keys.SPACE)
         wait.until(expected.visibility_of_element_located((By.XPATH, "//h2[bdi='coast']")))
         assert wait.until(expected.visibility_of_element_located(draft)).get_property('value') == ''
     print('WebKitGTK: restored linked draft after restart and kept main checkout separate.')
