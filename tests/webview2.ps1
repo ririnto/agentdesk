@@ -15,7 +15,10 @@ function Find-Control($Type, $Name) {
     do {
         $controls = $window.FindAll([TreeScope]::Descendants, $condition)
         foreach ($control in $controls) {
-            if ($control.Current.Name -like $Name -and $control.Current.IsEnabled) { return $control }
+            if ($control.Current.Name -like $Name -and $control.Current.IsEnabled) {
+                Write-Host $Name ($control.GetSupportedPatterns().ProgrammaticName -join ', ')
+                return $control
+            }
         }
     } while ($timer.Elapsed.TotalSeconds -lt 15)
     $tree = $window.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition)
@@ -27,7 +30,13 @@ function Find-Control($Type, $Name) {
 
 function Invoke-Button($Name) {
     $button = Find-Control ([ControlType]::Button) $Name
-    $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    # WebView2 exposes aria-pressed worktree buttons as toggles.
+    $toggle = $null
+    if ($button.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
+        $toggle.Toggle()
+    } else {
+        $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    }
 }
 
 function Field($Name) {
