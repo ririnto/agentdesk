@@ -726,6 +726,7 @@ pub struct CodexPluginDetail {
 #[serde(rename_all = "camelCase")]
 struct ProviderPluginDetail {
     marketplace_name: String,
+    marketplace_path: String,
     summary: ProviderPlugin,
     skills: Vec<PluginDetailSkill>,
     mcp_servers: Vec<String>,
@@ -778,7 +779,11 @@ fn local_plugin_path(
     Ok((paths, !catalog.marketplace_load_errors.is_empty()))
 }
 
-fn decode_plugin_detail(value: Value, plugin_id: &str) -> CatalogEntries<CodexPluginDetail> {
+fn decode_plugin_detail(
+    value: Value,
+    plugin_id: &str,
+    marketplace_path: &str,
+) -> CatalogEntries<CodexPluginDetail> {
     let detail: ProviderPluginDetail = serde_json::from_value(
         value
             .get("plugin")
@@ -786,7 +791,8 @@ fn decode_plugin_detail(value: Value, plugin_id: &str) -> CatalogEntries<CodexPl
             .ok_or(CodexCatalogProblem::InvalidProtocol)?,
     )
     .map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
-    if detail.summary.id != plugin_id
+    if detail.marketplace_path != marketplace_path
+        || detail.summary.id != plugin_id
         || format!("{}@{}", detail.summary.name, detail.marketplace_name) != plugin_id
     {
         return Err(CodexCatalogProblem::InvalidProtocol);
@@ -1032,7 +1038,7 @@ pub(crate) fn observe_plugin_detail(
             "plugin/read",
             json!({"marketplacePath":path,"pluginName":plugin_name}),
             false,
-            |value| decode_plugin_detail(value, &input.plugin_id),
+            |value| decode_plugin_detail(value, &input.plugin_id, &path),
         )?;
         Ok((entries, partial || detail_partial))
     })
@@ -1287,8 +1293,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reads_local_plugin_details_without_exposing_hook_keys_or_paths() {
+    fn read_local_detail(
+        reported_path: Option<std::path::PathBuf>,
+    ) -> CodexCatalogEvidence<CodexPluginDetail> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let path = std::env::temp_dir().join("private-marker");
@@ -1319,7 +1326,7 @@ mod tests {
             );
             send(
                 &mut socket,
-                json!({"id":2,"result":{"plugin":{"marketplaceName":"local","marketplacePath":path,
+                json!({"id":2,"result":{"plugin":{"marketplaceName":"local","marketplacePath":reported_path,
                 "summary":summary,"skills":[{"name":"review:inspect","enabled":true,"description":"private-marker","path":"/private-marker"}, {"name":"unrelated:bad","enabled":true}],
                 "mcpServers":["fixture-docs","/private-marker"],"hooks":[{"eventName":"preToolUse","key":"private-marker"}],"description":"private-marker"}}}),
             );
@@ -1331,6 +1338,25 @@ mod tests {
             plugin_id: "review@local".to_owned(),
         });
         worker.join().unwrap();
+        evidence
+    }
+
+    #[test]
+    fn rejects_local_plugin_details_from_another_or_unspecified_marketplace() {
+        for path in [None, Some(std::env::temp_dir().join("other-market"))] {
+            assert!(matches!(
+                read_local_detail(path),
+                CodexCatalogEvidence::Unavailable {
+                    stage: CodexCatalogStage::Catalog,
+                    problem: CodexCatalogProblem::InvalidProtocol,
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn reads_local_plugin_details_without_exposing_hook_keys_or_paths() {
+        let evidence = read_local_detail(Some(std::env::temp_dir().join("private-marker")));
         let CodexCatalogEvidence::Ready {
             entries, partial, ..
         } = &evidence
