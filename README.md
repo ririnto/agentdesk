@@ -19,6 +19,15 @@ Drill into a repository or inspect a node without switching the editor.
 Use **Switch to worktree** in the inspector to change the active editor.
 Keyboard selection also works without WebGL2.
 
+Choose **Repositories → Worktree districts** to compare open worktrees.
+Each platform groups one repository’s worktrees. Amber towers mark worktrees
+with changes at the last Git check. Select a platform to see its worktrees.
+If the graphics context is lost, the same repository buttons stay available in 2D.
+
+In Settings, **Auto** leaves WebGL device selection to the desktop webview.
+**On** requests high performance but cannot guarantee a hardware device.
+**Off** keeps the 2D list and draws connections with SVG instead of WebGL.
+
 ## Read local evidence
 
 The overview and topology report the last Git observation, not live activity.

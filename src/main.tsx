@@ -7,7 +7,7 @@ import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
-import { send, type Appearance, type Language, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
+import { send, type Acceleration, type Appearance, type Language, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const ManagedConnections = lazy(() => import("./managed-connections"));
 const SkillCatalog = lazy(() => import("./skill-catalog"));
@@ -22,7 +22,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   choose: (root: string) => void;
   unavailable: boolean;
   selectionRevision: number;
-  hardwareAcceleration: boolean;
+  hardwareAcceleration: Acceleration;
 }) {
   const document = parseStageDocument({
     version: 1, id: "worktree-overview", events: [],
@@ -109,7 +109,7 @@ function App() {
   const closedWorktrees = view?.closed_worktrees ?? [];
   const knownRoots = new Set([...(view?.workspaces ?? []), ...closedWorktrees].map(item => item.root));
   const linkedWorktrees = active?.linked_worktrees.filter(item => !knownRoots.has(item.root)) ?? [];
-  const preferences = view?.preferences ?? { language: "system", appearance: "system", hardware_acceleration: "auto" };
+  const preferences = view?.preferences ?? { language: "system", appearance: "system", hardware_acceleration: "auto" as const };
   const language = preferences.language === "system" ? view?.system_language ?? "english" : preferences.language;
   const text = catalog[language];
   const launcherCheckDisabled = !view || busy || composing;
@@ -300,11 +300,14 @@ function App() {
         <label>{text.hardwareAcceleration}
           <select value={preferences.hardware_acceleration} disabled={!view || busy}
             onChange={event => void update({ kind: "set_preferences",
-              preferences: { ...preferences, hardware_acceleration: event.currentTarget.value === "off" ? "off" : "auto" } })}>
-            <option value="auto">{text.accelerationAuto}</option><option value="off">{text.accelerationOff}</option>
+              preferences: { ...preferences, hardware_acceleration: event.currentTarget.value as Acceleration } })}>
+            <option value="auto">{text.accelerationAuto}</option>
+            <option value="on">{text.accelerationOn}</option>
+            <option value="off">{text.accelerationOff}</option>
           </select>
         </label>
       </div>
+      <p className="topology-note">{text.accelerationHelp}</p>
       <div className="actions provider-check">
         <button type="button" aria-disabled={launcherCheckDisabled} onClick={() => {
           if (!launcherCheckDisabled) void update({ kind: "check_launchers" });
@@ -549,7 +552,7 @@ function App() {
               changed={active.changed} text={text} />
             <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
               text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
-              hardwareAcceleration={preferences.hardware_acceleration === "auto"} />
+              hardwareAcceleration={preferences.hardware_acceleration} />
           </div>
           </>}
         </> : <p className="panel empty">{text.empty}</p>}

@@ -2,7 +2,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export type Language = "system" | "english" | "korean";
 export type Appearance = "system" | "light" | "dark";
-export type Preferences = { language: Language; appearance: Appearance; hardware_acceleration: "auto" | "off" };
+export type Acceleration = "auto" | "on" | "off";
+export type Preferences = { language: Language; appearance: Appearance; hardware_acceleration: Acceleration };
 export type ActivityKind =
   | "worktree_opened" | "worktree_reopened" | "worktree_closed"
   | "draft_saved" | "draft_created" | "draft_duplicated" | "draft_renamed" | "draft_deleted";

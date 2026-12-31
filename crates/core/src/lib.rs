@@ -65,8 +65,8 @@ pub enum Appearance {
 #[serde(rename_all = "snake_case")]
 pub enum HardwareAcceleration {
     #[default]
-    #[serde(alias = "on")]
     Auto,
+    On,
     Off,
 }
 
@@ -1385,10 +1385,16 @@ mod tests {
     }
 
     #[test]
-    fn restores_legacy_preferences_as_automatic_acceleration() {
-        for legacy in [
-            r#"{"preferences":{"language":"korean","appearance":"dark"}}"#,
-            r#"{"preferences":{"language":"korean","appearance":"dark","hardware_acceleration":"on"}}"#,
+    fn preserves_explicit_acceleration_and_defaults_missing_preferences_to_auto() {
+        for (legacy, expected) in [
+            (
+                r#"{"preferences":{"language":"korean","appearance":"dark"}}"#,
+                HardwareAcceleration::Auto,
+            ),
+            (
+                r#"{"preferences":{"language":"korean","appearance":"dark","hardware_acceleration":"on"}}"#,
+                HardwareAcceleration::On,
+            ),
         ] {
             let profile = tempfile::tempdir().unwrap();
             fs::write(profile.path().join("workspace-v1.json"), legacy).unwrap();
@@ -1396,10 +1402,7 @@ mod tests {
             let snapshot = desk.dispatch(Request::Snapshot).unwrap();
             assert_eq!(snapshot.preferences.language, Language::Korean);
             assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
-            assert_eq!(
-                snapshot.preferences.hardware_acceleration,
-                HardwareAcceleration::Auto
-            );
+            assert_eq!(snapshot.preferences.hardware_acceleration, expected);
             desk.dispatch(Request::SetPreferences {
                 preferences: snapshot.preferences,
             })
@@ -1411,7 +1414,7 @@ mod tests {
                     .unwrap()
                     .preferences
                     .hardware_acceleration,
-                HardwareAcceleration::Auto
+                expected
             );
         }
     }

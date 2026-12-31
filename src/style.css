@@ -383,3 +383,30 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .managed-grid textarea { min-height: 4rem; }
 .managed-sessions .actions input:not([type=checkbox]) { flex: 1 1 12rem; min-width: 0; }
 .managed-tool { padding-block: 8px; border-top: 1px solid var(--border); }
+
+.topology.districts {
+  --grid: color-mix(in srgb, var(--border) 36%, transparent);
+  padding: 8px;
+  background:
+    repeating-linear-gradient(27deg, var(--grid) 0 1px, transparent 1px 20px),
+    repeating-linear-gradient(-27deg, var(--grid) 0 1px, transparent 1px 20px),
+    radial-gradient(ellipse at top, var(--panel), var(--paper));
+}
+.schema-stage .districts .topology-node {
+  position: relative;
+  padding: 6px;
+  background: transparent;
+  border-color: transparent;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.schema-stage .districts .topology-node:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.districts canvas { filter: drop-shadow(0 6px 6px light-dark(#10245445, #0009)); }
+.districts .district-plot { height: 126px; }
+.districts .topology-node strong { color: var(--accent); }
+.districts .topology-node span:last-child { margin-top: 4px; font-variant-numeric: tabular-nums; }
