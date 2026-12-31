@@ -100,11 +100,14 @@ export type CodexSubagentObservation = {
   evidence: CodexCatalogEvidence<CodexSubagentEntry>;
 };
 
+export type CodexWorkspaceCapacity = { workspace_root: string; port: number; evidence: CodexCatalogEvidence<number> };
+
 export type Snapshot = {
   codex_catalog: CodexCatalogEvidence | null;
   codex_skills: CodexCatalogEvidence<CodexSkillEntry> | null;
   codex_mcp: CodexCatalogEvidence<CodexMcpEntry> | null;
   codex_subagents: CodexSubagentObservation | null;
+  codex_workspace_capacity: CodexWorkspaceCapacity | null;
   launchers: LauncherEvidence[];
   skills: SkillInventory | null;
   plugins: PluginInventory | null;
@@ -127,8 +130,9 @@ export type Snapshot = {
   system_language: "english" | "korean";
 };
 export type Request =
-  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" }
+  | { kind: "snapshot" | "check_launchers" | "clear_plugin_inventory" | "clear_codex_catalog" | "clear_codex_skills" | "clear_codex_mcp" | "clear_codex_subagents" | "clear_codex_workspace_capacity" }
   | { kind: "observe_codex_catalog" | "observe_codex_skills"; port: number; consent: boolean }
+  | { kind: "observe_codex_workspace_capacity"; input: { port: number; consent: boolean; root: string } }
   | { kind: "observe_codex_subagents"; input: { port: number; consent: boolean; parent_thread_id: string } }
   | { kind: "observe_codex_mcp"; input: { port: number; consent: boolean; thread_id: string; server_name: string; environment_id: string | null } }
   | { kind: "import_plugin_inventory"; input: PluginImportInput }

@@ -11,8 +11,9 @@ pub mod synthetic_trials;
 pub use codex_catalog::{
     CodexCatalogEntry, CodexCatalogEvidence, CodexCatalogProblem, CodexCatalogStage, CodexMcpEntry,
     CodexSkillEntry, CodexSkillScope, CodexSubagentEntry, CodexSubagentObservation,
-    McpAuthentication, McpConnection, McpInspection, McpReadRequest, McpTransport,
-    SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
+    CodexWorkspaceCapacity, McpAuthentication, McpConnection, McpInspection, McpReadRequest,
+    McpTransport, SubagentActiveFlag, SubagentReadRequest, SubagentStatus,
+    WorkspaceCapacityReadRequest,
 };
 pub use git::{
     Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
@@ -77,6 +78,8 @@ pub enum Request {
     ClearCodexMcp,
     ObserveCodexSubagents { input: SubagentReadRequest },
     ClearCodexSubagents,
+    ObserveCodexWorkspaceCapacity { input: WorkspaceCapacityReadRequest },
+    ClearCodexWorkspaceCapacity,
     ScanSkills { root: String },
     ReadSkill { root: String, row: usize },
     Open { path: String },
@@ -165,6 +168,7 @@ pub struct Snapshot {
     pub codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     pub codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     pub codex_subagents: Option<CodexSubagentObservation>,
+    pub codex_workspace_capacity: Option<CodexWorkspaceCapacity>,
     pub workspaces: Vec<Workspace>,
     pub closed_worktrees: Vec<ClosedWorktree>,
     pub active: Option<String>,
@@ -233,6 +237,7 @@ pub struct Desk {
     codex_skills: Option<CodexCatalogEvidence<CodexSkillEntry>>,
     codex_mcp: Option<CodexCatalogEvidence<CodexMcpEntry>>,
     codex_subagents: Option<CodexSubagentObservation>,
+    codex_workspace_capacity: Option<CodexWorkspaceCapacity>,
     path: PathBuf,
     system_language: Language,
     state: SavedState,
@@ -262,6 +267,7 @@ impl Desk {
             codex_skills: None,
             codex_mcp: None,
             codex_subagents: None,
+            codex_workspace_capacity: None,
             path,
             system_language,
             state,
@@ -329,6 +335,31 @@ impl Desk {
         }
         if matches!(request, Request::ClearCodexSubagents) {
             self.codex_subagents = None;
+            return Ok(self.snapshot());
+        }
+        if let Request::ObserveCodexWorkspaceCapacity { input } = &request {
+            if self.state.active.as_ref() != Some(&input.root)
+                || !self
+                    .state
+                    .workspaces
+                    .iter()
+                    .any(|item| item.root == input.root && !item.closed)
+            {
+                return Err(Error::UnknownWorkspace);
+            }
+            self.codex_workspace_capacity = Some(CodexWorkspaceCapacity {
+                workspace_root: input.root.clone(),
+                port: input.port,
+                evidence: codex_catalog::observe_workspace_capacity(
+                    input.port,
+                    input.consent,
+                    &input.root,
+                ),
+            });
+            return Ok(self.snapshot());
+        }
+        if matches!(request, Request::ClearCodexWorkspaceCapacity) {
+            self.codex_workspace_capacity = None;
             return Ok(self.snapshot());
         }
         if let Request::ScanSkills { root } = &request {
@@ -420,6 +451,8 @@ impl Desk {
             | Request::ClearCodexMcp
             | Request::ObserveCodexSubagents { .. }
             | Request::ClearCodexSubagents
+            | Request::ObserveCodexWorkspaceCapacity { .. }
+            | Request::ClearCodexWorkspaceCapacity
             | Request::ScanSkills { .. }
             | Request::ReadSkill { .. }
             | Request::ReadStagedDiff { .. }
@@ -607,6 +640,11 @@ impl Desk {
             codex_skills: self.codex_skills.clone(),
             codex_mcp: self.codex_mcp.clone(),
             codex_subagents: self.codex_subagents.clone(),
+            codex_workspace_capacity: self
+                .codex_workspace_capacity
+                .as_ref()
+                .filter(|capacity| self.state.active.as_ref() == Some(&capacity.workspace_root))
+                .cloned(),
             workspaces: self
                 .state
                 .workspaces
@@ -911,6 +949,68 @@ mod tests {
             desk.dispatch(Request::ClearPluginInventory)
                 .unwrap()
                 .plugins
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn workspace_capacity_is_scoped_to_the_active_workspace_and_not_persisted() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state");
+        let atlas = worktree(home.path(), "atlas");
+        let orbit = worktree(home.path(), "orbit");
+        let mut desk = Desk::load(&state, "en").unwrap();
+        let root = desk
+            .dispatch(Request::Open {
+                path: atlas.to_string_lossy().into(),
+            })
+            .unwrap()
+            .active
+            .unwrap();
+        let observation = desk
+            .dispatch(Request::ObserveCodexWorkspaceCapacity {
+                input: WorkspaceCapacityReadRequest {
+                    root: root.clone(),
+                    port: 1,
+                    consent: false,
+                },
+            })
+            .unwrap()
+            .codex_workspace_capacity
+            .unwrap();
+        assert_eq!(observation.workspace_root, root);
+        assert!(matches!(
+            observation.evidence,
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::ConsentRequired,
+                ..
+            }
+        ));
+        assert!(
+            desk.dispatch(Request::Open {
+                path: orbit.to_string_lossy().into()
+            })
+            .unwrap()
+            .codex_workspace_capacity
+            .is_none()
+        );
+        assert_eq!(
+            desk.dispatch(Request::ObserveCodexWorkspaceCapacity {
+                input: WorkspaceCapacityReadRequest {
+                    root: root.clone(),
+                    port: 1,
+                    consent: true
+                },
+            })
+            .unwrap_err(),
+            Error::UnknownWorkspace
+        );
+        assert!(
+            Desk::load(&state, "en")
+                .unwrap()
+                .dispatch(Request::Snapshot)
+                .unwrap()
+                .codex_workspace_capacity
                 .is_none()
         );
     }

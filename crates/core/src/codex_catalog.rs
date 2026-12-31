@@ -217,6 +217,40 @@ pub struct CodexSubagentObservation {
     pub evidence: CodexCatalogEvidence<CodexSubagentEntry>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceCapacityReadRequest {
+    pub port: u16,
+    pub consent: bool,
+    pub root: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CodexWorkspaceCapacity {
+    pub workspace_root: String,
+    pub port: u16,
+    pub evidence: CodexCatalogEvidence<u64>,
+}
+
+fn decode_workspace_capacity(value: Value) -> CatalogEntries<u64> {
+    let config = value
+        .get("config")
+        .and_then(Value::as_object)
+        .ok_or(CodexCatalogProblem::InvalidProtocol)?;
+    let origins = value
+        .get("origins")
+        .and_then(Value::as_object)
+        .ok_or(CodexCatalogProblem::InvalidProtocol)?;
+    let limit = origins
+        .get("agents.max_concurrent_threads_per_session")
+        .filter(|origin| origin.is_object())
+        .and_then(|_| config.get("agents"))
+        .and_then(|agents| agents.get("max_concurrent_threads_per_session"))
+        .and_then(Value::as_u64)
+        .filter(|limit| (1..=9_007_199_254_740_991).contains(limit));
+    Ok((limit.into_iter().collect(), false))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SubagentResponse {
@@ -781,6 +815,23 @@ pub(crate) fn observe_subagents(
     })
 }
 
+pub(crate) fn observe_workspace_capacity(
+    port: u16,
+    consent: bool,
+    workspace_root: &str,
+) -> CodexCatalogEvidence<u64> {
+    observe_read(port, consent, |port, budget| {
+        read_provider(
+            port,
+            budget,
+            "config/read",
+            json!({"cwd":workspace_root,"includeLayers":false,"excludeOrigins":false}),
+            false,
+            decode_workspace_capacity,
+        )
+    })
+}
+
 fn observe_read<T>(
     port: u16,
     consent: bool,
@@ -905,6 +956,106 @@ mod tests {
             "cwd": "/private-marker",
             "turns": [{"message": "private-marker"}]
         })
+    }
+
+    #[test]
+    fn observes_only_explicit_workspace_capacity_and_discards_private_config() {
+        let root = "/fictional/workspace";
+        let (port, worker) = server(move |mut socket| {
+            initialize_for(
+                &mut socket,
+                "config/read",
+                json!({"cwd":root,"includeLayers":false,"excludeOrigins":false}),
+            );
+            send(
+                &mut socket,
+                json!({"id":2,"result":{
+                    "config":{"agents":{"max_concurrent_threads_per_session":2},"api_key":"private-marker"},
+                    "origins":{"agents.max_concurrent_threads_per_session":{"name":{"type":"user","file":"/private-marker"},"version":"fictional"}},
+                    "layers":[{"config":{"secret":"private-marker"}}]
+                }}),
+            );
+            assert!(matches!(socket.read().unwrap(), Message::Close(_)));
+        });
+        let evidence = observe_workspace_capacity(port, true, root);
+        worker.join().unwrap();
+        let CodexCatalogEvidence::Ready {
+            ref entries,
+            partial,
+            ..
+        } = evidence
+        else {
+            panic!("{evidence:?}");
+        };
+        assert_eq!(entries, &[2]);
+        assert!(!partial);
+        assert!(
+            !serde_json::to_string(&evidence)
+                .unwrap()
+                .contains("private-marker")
+        );
+    }
+
+    #[test]
+    fn workspace_capacity_does_not_infer_defaults_or_invalid_limits() {
+        for (limit, origin) in [
+            (json!(4), json!({})),
+            (
+                json!(0),
+                json!({"agents.max_concurrent_threads_per_session":{"version":"fixture"}}),
+            ),
+            (
+                json!(-1),
+                json!({"agents.max_concurrent_threads_per_session":{"version":"fixture"}}),
+            ),
+            (
+                json!("4"),
+                json!({"agents.max_concurrent_threads_per_session":{"version":"fixture"}}),
+            ),
+            (
+                json!(9_007_199_254_740_992_u64),
+                json!({"agents.max_concurrent_threads_per_session":{"version":"fixture"}}),
+            ),
+        ] {
+            let (port, worker) = server(move |mut socket| {
+                initialize_for(
+                    &mut socket,
+                    "config/read",
+                    json!({"cwd":"/fictional/workspace","includeLayers":false,"excludeOrigins":false}),
+                );
+                send(
+                    &mut socket,
+                    json!({"id":2,"result":{"config":{"agents":{"max_concurrent_threads_per_session":limit}},"origins":origin}}),
+                );
+            });
+            let evidence = observe_workspace_capacity(port, true, "/fictional/workspace");
+            worker.join().unwrap();
+            assert!(
+                matches!(evidence, CodexCatalogEvidence::Ready { entries, partial: false, .. } if entries.is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_capacity_requires_consent_before_connecting() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let evidence = observe_workspace_capacity(
+            listener.local_addr().unwrap().port(),
+            false,
+            "/fictional/workspace",
+        );
+        assert!(matches!(
+            evidence,
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::ConsentRequired,
+                ..
+            }
+        ));
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 
     #[test]
