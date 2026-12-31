@@ -92,10 +92,16 @@ The source timestamp is unknown; the import time records when you opened it.
 Imports are limited to 1 MiB and 512 entries, and stay in memory until cleared.
 Use **Provider catalog** for a one-time read from a trusted, already running
 local Codex app-server.
-The selected local plugin can be inspected separately with fresh consent.
-AgentDesk re-resolves its marketplace on the trusted endpoint and displays only
-reported skill names and enablement, declared MCP server names, and hook event
-names; it does not execute or enable them.
+Choose **Read curated remote catalog** to query the remote collection.
+If it returns no listings, **Try default discovery** asks Codex to search its default marketplaces, including local ones.
+AgentDesk keeps only the remote `openai-curated-remote` marketplace from that search.
+
+Confirm your consent again to inspect a listing.
+AgentDesk repeats the same search and checks the marketplace, plugin identity and advertised version before requesting details.
+For a remote listing, Codex reports remote skills and MCP server names but takes hook events [from the installed copy](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L2459).
+An empty hook list does not prove the remote package has no hooks.
+AgentDesk does not request installation or run setup.
+The server can still sync its installed plugins using its own account.
 Provider skills are scoped to the server’s default working directory, not the
 selected AgentDesk worktree.
 Only skill names, scopes, reported enablement and owning plugin IDs are shown.

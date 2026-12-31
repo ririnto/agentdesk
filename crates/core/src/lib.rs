@@ -79,6 +79,14 @@ pub struct Preferences {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogRequest {
+    pub port: u16,
+    pub consent: bool,
+    pub scope: PluginCatalogScope,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
@@ -86,8 +94,7 @@ pub enum Request {
     CheckLaunchers,
     ImportPluginInventory { input: PluginImportInput },
     ClearPluginInventory,
-    ObserveCodexCatalog { port: u16, consent: bool },
-    ObserveCodexRemoteCatalog { port: u16, consent: bool },
+    ObserveCodexCatalog(CatalogRequest),
     ClearCodexCatalog,
     ObserveCodexPluginDetail { input: PluginDetailReadRequest },
     ObserveCodexSkills { port: u16, consent: bool },
@@ -353,16 +360,12 @@ impl Desk {
             self.plugins = None;
             return Ok(self.snapshot());
         }
-        let catalog = match &request {
-            Request::ObserveCodexCatalog { port, consent } => {
-                Some((*port, *consent, PluginCatalogScope::Local))
-            }
-            Request::ObserveCodexRemoteCatalog { port, consent } => {
-                Some((*port, *consent, PluginCatalogScope::CuratedRemote))
-            }
-            _ => None,
-        };
-        if let Some((port, consent, scope)) = catalog {
+        if let Request::ObserveCodexCatalog(CatalogRequest {
+            port,
+            consent,
+            scope,
+        }) = request
+        {
             self.codex_catalog = Some(PluginCatalogObservation {
                 scope,
                 evidence: codex_catalog::observe(port, consent, scope),
@@ -376,7 +379,10 @@ impl Desk {
             return Ok(self.snapshot());
         }
         if let Request::ObserveCodexPluginDetail { input } = &request {
-            self.codex_plugin_detail = Some(codex_catalog::observe_plugin_detail(input));
+            self.codex_plugin_detail = Some(codex_catalog::observe_plugin_detail(
+                input,
+                self.codex_catalog.as_ref(),
+            ));
             return Ok(self.snapshot());
         }
         if let Request::ObserveCodexSkills { port, consent } = &request {
@@ -549,8 +555,7 @@ impl Desk {
             | Request::CheckLaunchers
             | Request::ImportPluginInventory { .. }
             | Request::ClearPluginInventory
-            | Request::ObserveCodexCatalog { .. }
-            | Request::ObserveCodexRemoteCatalog { .. }
+            | Request::ObserveCodexCatalog(_)
             | Request::ClearCodexCatalog
             | Request::ObserveCodexPluginDetail { .. }
             | Request::ObserveCodexSkills { .. }

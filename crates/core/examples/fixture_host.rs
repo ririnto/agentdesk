@@ -9,6 +9,12 @@ use std::{
 };
 use tungstenite::{Message, accept};
 
+fn remote_summary() -> Value {
+    json!({"id":"review@openai-curated-remote","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
+            "source":{"type":"remote"},"remotePluginId":"plugins~fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_INSTALL","availability":"DISABLED_BY_ADMIN",
+            "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]})
+}
+
 fn catalog_fixture() -> io::Result<u16> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
@@ -40,16 +46,22 @@ fn catalog_fixture() -> io::Result<u16> {
                 if expected == "initialize" {
                     socket.send(Message::Text(json!({"id":1,"result":{"userAgent":"fixture","platformFamily":"unix","platformOs":"linux","codexHome":"/fixture-private-marker"}}).to_string().into())).unwrap();
                 } else if request["method"] == "plugin/list" {
-                    if request["params"]["marketplaceKinds"] == json!(["vertical"]) {
-                        assert_eq!(
-                            request["params"],
-                            json!({"cwds":[],"marketplaceKinds":["vertical"],"forceRefetch":false})
-                        );
-                        socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"curated","path":null,"plugins":[{
-                            "id":"review@curated","name":"review","version":"2.0.0","localVersion":null,"installed":false,"enabled":false,
-                            "source":{"type":"remote"},"remotePluginId":"fixture-private-marker","installPolicy":"AVAILABLE","authPolicy":"ON_INSTALL","availability":"DISABLED_BY_ADMIN",
-                            "disabledReason":"required_app_unavailable","eligiblePlanTypes":["fixture-private-marker"]
-                        }]}],"marketplaceLoadErrors":[]}}).to_string().into())).unwrap();
+                    if request["params"]["forceRefetch"] == true {
+                        let mut markets = vec![
+                            json!({"name":"openai-curated-remote","path":null,"plugins":[remote_summary()]}),
+                        ];
+                        if request["params"].get("marketplaceKinds").is_none() {
+                            markets.push(json!({"name":"local","path":std::env::temp_dir(),"plugins":[{"name":"review","id":"review@local","installed":true,"enabled":true,"source":{"type":"local","path":"/private"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"}]}));
+                        } else {
+                            assert_eq!(request["params"]["marketplaceKinds"], json!(["vertical"]));
+                        }
+                        socket
+                            .send(Message::Text(
+                                json!({"id":2,"result":{"marketplaces":markets}})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .unwrap();
                     } else {
                         assert_eq!(
                             request["params"],
@@ -66,6 +78,18 @@ fn catalog_fixture() -> io::Result<u16> {
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","installPolicySource":"UNRECOGNIZED_PROVIDER_SOURCE","authPolicy":"ON_USE"
                     }]}],"marketplaceLoadErrors":[{"message":"fixture-private-marker"}]}}).to_string().into())).unwrap();
                     }
+                } else if request["method"] == "plugin/read"
+                    && request["params"].get("remoteMarketplaceName").is_some()
+                {
+                    assert_eq!(
+                        request["params"],
+                        json!({"remoteMarketplaceName":"openai-curated-remote","pluginName":"plugins~fixture-private-marker"})
+                    );
+                    socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
+                        "marketplaceName":"openai-curated-remote","marketplacePath":null,"summary":remote_summary(),
+                        "skills":[{"name":"remote-check","enabled":false,"description":"fixture-private-marker"}],
+                        "mcpServers":["remote-docs"],"hooks":[]
+                    }}}).to_string().into())).unwrap();
                 } else if request["method"] == "plugin/read" {
                     let name = request["params"]["pluginName"].as_str().unwrap();
                     assert!(matches!(name, "review" | "notes"));
