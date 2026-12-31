@@ -50,6 +50,24 @@ The inventory and preview stay in memory and clear on worktree switch.
 Declared compatibility is not proof of compatibility with a running agent.
 See the [Agent Skills specification].
 
+### Using project skills over MCP
+
+Build `cargo build --locked --bin agentdesk-skills`. Start a separate stdio
+process for each trusted project and channel. Pass `tools` or `prompts` as
+its first argument and the absolute project folder as its second.
+
+- Connect a model to **tools**. It sees descriptions only for skills that
+  allow implicit use. A tool call returns the selected instructions.
+- Connect a user-controlled prompt picker to **prompts**. Request a prompt
+  only after the user selects it. Never give this connection to the model.
+
+The server checks both providers' restrictions again on every request.
+A denial in either project directory wins for that skill name and channel.
+Otherwise the shared definition takes precedence. Restart the process if
+you replace the project folder. The server returns no partial instructions,
+runs no scripts and grants no permissions. It does not control a provider's
+own filesystem access or native skill discovery.
+
 ## Imported plugin inventory
 
 In **Plugins**, enter an absolute folder path and choose **Inspect folder**.
