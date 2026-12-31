@@ -1,3 +1,5 @@
+mod marketplace;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -71,6 +73,10 @@ pub enum PluginInventory {
     },
     Declared {
         manifest: ClaudeManifest,
+    },
+    Marketplace {
+        name: String,
+        entries: Vec<marketplace::Listing>,
     },
     Invalid {
         problem: ImportProblem,
@@ -369,100 +375,124 @@ struct ClaudeManifestInput {
     other: serde_json::Map<String, serde_json::Value>,
 }
 
-fn parse_claude_manifest(document: &str) -> Result<ClaudeManifest, ImportProblem> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ClaudeDocument {
+    Marketplace(marketplace::Marketplace),
+    Plugin(ClaudeManifestInput),
+}
+
+fn inspect_claude(document: &str) -> Result<PluginInventory, ImportProblem> {
     if document.len() > MAX_IMPORT_BYTES {
         return Err(ImportProblem::TooLarge);
     }
-    let input: ClaudeManifestInput =
-        serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)?;
-    if !safe_identifier(&input.name)
-        || input
-            .version
-            .as_deref()
-            .is_some_and(|version| !safe_version(version))
-        || input
-            .schema
-            .as_deref()
-            .is_some_and(|schema| schema.contains("agent-plugins.org"))
-        || ["installed", "available", "plugins", "extensions"]
-            .iter()
-            .any(|key| input.other.contains_key(*key))
-    {
-        return Err(ImportProblem::Invalid);
+    match serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)? {
+        ClaudeDocument::Marketplace(market) => market.inspect(),
+        ClaudeDocument::Plugin(plugin) => Ok(PluginInventory::Declared {
+            manifest: plugin.inspect()?,
+        }),
     }
-    let manifest = ClaudeManifest {
-        name: input.name,
-        version: input.version,
-        skills: count_paths(input.skills, |path| {
-            path == "." || safe_path_declaration(path)
-        })?,
-        commands: count_commands(input.commands)?,
-        agents: count_paths(input.agents, |path| {
-            safe_path_declaration(path) && path.ends_with(".md")
-        })?,
-        hooks: count_components(
-            input.hooks,
-            |path| safe_path_declaration(path) && path.ends_with(".json"),
-            |entry| {
-                entry.as_array().is_some_and(|items| {
-                    !items.is_empty()
-                        && items.iter().all(|group| {
-                            group
-                                .get("hooks")
-                                .and_then(serde_json::Value::as_array)
-                                .is_some_and(|handlers| {
-                                    !handlers.is_empty()
-                                        && handlers.iter().all(|handler| {
-                                            handler
-                                                .get("type")
-                                                .and_then(serde_json::Value::as_str)
-                                                .is_some_and(|kind| !kind.is_empty())
-                                        })
-                                })
-                        })
-                })
-            },
-        )?,
-        mcp_servers: count_components(
-            input.mcp_servers,
-            |path| {
-                (safe_path_declaration(path)
-                    && [".json", ".mcpb", ".dxt"]
-                        .iter()
-                        .any(|suffix| path.ends_with(suffix)))
-                    || (path.starts_with("https://")
-                        && path.len() <= 8192
-                        && !path.chars().any(char::is_control)
-                        && [".mcpb", ".dxt"]
+}
+
+impl ClaudeManifestInput {
+    fn inspect(self) -> Result<ClaudeManifest, ImportProblem> {
+        if !safe_identifier(&self.name)
+            || self
+                .version
+                .as_deref()
+                .is_some_and(|version| !safe_version(version))
+            || self
+                .schema
+                .as_deref()
+                .is_some_and(|schema| schema.contains("agent-plugins.org"))
+            || [
+                "installed",
+                "available",
+                "plugins",
+                "extensions",
+                "owner",
+                "source",
+                "installedByDefault",
+                "policy",
+            ]
+            .iter()
+            .any(|key| self.other.contains_key(*key))
+        {
+            return Err(ImportProblem::Invalid);
+        }
+        let manifest = ClaudeManifest {
+            name: self.name,
+            version: self.version,
+            skills: count_paths(self.skills, |path| {
+                path == "." || safe_path_declaration(path)
+            })?,
+            commands: count_commands(self.commands)?,
+            agents: count_paths(self.agents, |path| {
+                safe_path_declaration(path) && path.ends_with(".md")
+            })?,
+            hooks: count_components(
+                self.hooks,
+                |path| safe_path_declaration(path) && path.ends_with(".json"),
+                |entry| {
+                    entry.as_array().is_some_and(|items| {
+                        !items.is_empty()
+                            && items.iter().all(|group| {
+                                group
+                                    .get("hooks")
+                                    .and_then(serde_json::Value::as_array)
+                                    .is_some_and(|handlers| {
+                                        !handlers.is_empty()
+                                            && handlers.iter().all(|handler| {
+                                                handler
+                                                    .get("type")
+                                                    .and_then(serde_json::Value::as_str)
+                                                    .is_some_and(|kind| !kind.is_empty())
+                                            })
+                                    })
+                            })
+                    })
+                },
+            )?,
+            mcp_servers: count_components(
+                self.mcp_servers,
+                |path| {
+                    (safe_path_declaration(path)
+                        && [".json", ".mcpb", ".dxt"]
                             .iter()
                             .any(|suffix| path.ends_with(suffix)))
-            },
-            |entry| entry.is_object(),
-        )?,
-    };
-    if [
-        manifest.skills,
-        manifest.commands,
-        manifest.agents,
-        manifest.hooks,
-        manifest.mcp_servers,
-    ]
-    .iter()
-    .sum::<usize>()
-        > MAX_ENTRIES
-    {
-        return Err(ImportProblem::TooMany);
+                        || (path.starts_with("https://")
+                            && path.len() <= 8192
+                            && !path.chars().any(char::is_control)
+                            && [".mcpb", ".dxt"]
+                                .iter()
+                                .any(|suffix| path.ends_with(suffix)))
+                },
+                |entry| entry.is_object(),
+            )?,
+        };
+        if [
+            manifest.skills,
+            manifest.commands,
+            manifest.agents,
+            manifest.hooks,
+            manifest.mcp_servers,
+        ]
+        .iter()
+        .sum::<usize>()
+            > MAX_ENTRIES
+        {
+            return Err(ImportProblem::TooMany);
+        }
+        Ok(manifest)
     }
-    Ok(manifest)
 }
 
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
         PluginImportInput::Ready { document } => import(document),
-        PluginImportInput::ClaudeManifest { document } => match parse_claude_manifest(document) {
-            Ok(manifest) => PluginInventory::Declared { manifest },
-            Err(problem) => PluginInventory::Invalid { problem },
-        },
+        PluginImportInput::ClaudeManifest { document } => {
+            inspect_claude(document).unwrap_or_else(|problem| PluginInventory::Invalid { problem })
+        }
         PluginImportInput::TooLarge => PluginInventory::Invalid {
             problem: ImportProblem::TooLarge,
         },

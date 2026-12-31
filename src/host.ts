@@ -61,6 +61,7 @@ export type PluginEntry = {
 export type ClaudeManifest = { name: string; version: string | null; skills: number; commands: number; agents: number; hooks: number; mcp_servers: number };
 export type PluginInventory =
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
+  | { state: "marketplace"; name: string; entries: { source: "local" | "github" | "url" | "git_subdir" | "npm" | "archive" | "command"; manifest: ClaudeManifest }[] }
   | { state: "declared"; manifest: ClaudeManifest }
   | { state: "invalid"; problem: PluginImportProblem };
 

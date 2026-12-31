@@ -52,8 +52,11 @@ See the [Agent Skills specification].
 
 ## Imported plugin inventory
 
-Open **Plugins** to inspect an existing [Codex plugin list JSON export].
-AgentDesk reads only the selected file and does not invoke Codex.
+Open **Plugins** and choose a [Codex plugin list JSON export], a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
+AgentDesk reads only the selected file and does not start a provider.
+For Claude, the counts cover declarations in that file only.
+A marketplace entry can omit components declared in the plugin itself.
+AgentDesk does not follow references or infer installation status.
 Reported installation, enablement, source, version, and policies are not live
 runtime or authorization evidence.
 Raw source paths and URLs are not displayed.

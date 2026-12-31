@@ -1,0 +1,76 @@
+{
+  "name": "fictional-market",
+  "owner": {
+    "name": "Example"
+  },
+  "description": "Test marketplace",
+  "plugins": [
+    {
+      "name": "editor",
+      "source": "./fixture-private",
+      "skills": "./skills/",
+      "commands": "./commands/",
+      "agents": "./agents/review.md",
+      "hooks": {
+        "PostToolUse": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "fixture-private-hook"
+              }
+            ]
+          }
+        ]
+      },
+      "mcpServers": {
+        "docs": {
+          "command": "fixture-private-mcp"
+        }
+      }
+    },
+    {
+      "name": "hosted",
+      "source": {
+        "source": "github",
+        "repo": "fixture-private/demo"
+      }
+    },
+    {
+      "name": "git-host",
+      "source": {
+        "source": "url",
+        "url": "https://example.invalid/fixture-private.git"
+      }
+    },
+    {
+      "name": "folder",
+      "source": {
+        "source": "git-subdir",
+        "url": "fixture-private/demo",
+        "path": "plugins/test"
+      }
+    },
+    {
+      "name": "package",
+      "source": {
+        "source": "npm",
+        "package": "fixture-private"
+      }
+    },
+    {
+      "name": "zip",
+      "source": {
+        "source": "archive",
+        "url": "https://example.invalid/fixture-private.zip"
+      }
+    },
+    {
+      "name": "generated",
+      "source": {
+        "source": "command",
+        "command": "fixture-private-generator"
+      }
+    }
+  ]
+}
