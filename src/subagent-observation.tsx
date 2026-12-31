@@ -1,6 +1,23 @@
 import { useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { CodexSubagentObservation } from "./host";
+import type { CodexSubagentEntry, CodexSubagentObservation } from "./host";
+
+function LifecycleSummary({ entries, partial, text }: { entries: CodexSubagentEntry[]; partial: boolean; text: Copy }) {
+  const active = entries.filter(entry => entry.status.type === "active");
+  const waiting = (flag: "waiting_on_approval" | "waiting_on_user_input") => active.filter(entry => entry.status.type === "active" && entry.status.active_flags.includes(flag)).length;
+  const counts = [
+    [partial ? text.subagentObservedPage : text.subagentObservedChildren, entries.length],
+    [text.subagentStatuses.active, active.length],
+    [text.subagentFlags.waiting_on_approval, waiting("waiting_on_approval")],
+    [text.subagentFlags.waiting_on_user_input, waiting("waiting_on_user_input")],
+    ...(["idle", "not_loaded", "system_error", "unknown"] as const).map(status => [text.subagentStatuses[status], entries.filter(entry => entry.status.type === status).length]),
+    [text.subagentConfiguredCapacity, text.mcpUnknown],
+    [text.subagentTerminalOutcome, text.mcpUnknown]
+  ];
+  return <dl className="subagent-summary" aria-label={text.subagentLifecycle}>
+    {counts.map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
+  </dl>;
+}
 
 export default function SubagentObservation({ observation, text, language, port, validPort, unavailable, reading, read, clear }: {
   observation: CodexSubagentObservation | null;
@@ -53,7 +70,8 @@ export default function SubagentObservation({ observation, text, language, port,
           <span><bdi>ws://127.0.0.1:{evidence.port}/</bdi></span>
           <span>{text.providerObservedAt}: {evidence.observed_at === null ? text.providerUnknownTime : new Intl.DateTimeFormat(language === "korean" ? "ko-KR" : "en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(evidence.observed_at * 1000))}</span>
         </div>
-        <p>{text.subagentCapacityUnknown}</p>
+        <LifecycleSummary entries={evidence.entries} partial={evidence.partial} text={text} />
+        <p>{text.subagentLifecycleHelp}</p>
         {evidence.partial && <p role="status">{text.subagentPartial}</p>}
         {evidence.entries.length === 0 ? <p role="status">{text.subagentEmpty}</p> :
           <ul className="plugin-results">{evidence.entries.map(entry => <li key={entry.id}>
