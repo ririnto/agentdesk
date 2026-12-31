@@ -60,13 +60,23 @@ fn catalog_fixture() -> io::Result<u16> {
                                 json!({
                                     "id":"22222222-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
                                     "agentNickname":"Reviewer", "agentRole":"reviewer", "modelProvider":"fixture", "model":"fixture/model",
-                                    "reasoningEffort":"max", "ephemeral":true, "status":{"type":"active","activeFlags":["waitingOnApproval"]},
+                                    "reasoningEffort":"max", "ephemeral":true, "status":{"type":"active","activeFlags":["waitingOnApproval", "waitingOnUserInput"]},
                                     "preview":"fixture-private-marker","cwd":"/fixture-private-marker"
                                 }),
                                 json!({
                                     "id":"33333333-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
                                     "agentNickname":"Builder", "agentRole":"builder", "modelProvider":"fixture", "model":null,
                                     "reasoningEffort":null, "ephemeral":false, "status":{"type":"notLoaded"}
+                                }),
+                                json!({
+                                    "id":"66666666-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
+                                    "agentNickname":"Failed worker", "agentRole":"builder", "modelProvider":"fixture", "model":null,
+                                    "reasoningEffort":null, "ephemeral":false, "status":{"type":"systemError"}
+                                }),
+                                json!({
+                                    "id":"77777777-2222-4333-8444-555555555555", "parentThreadId":parent, "sessionId":parent,
+                                    "agentNickname":"Unrecognized worker", "agentRole":"builder", "modelProvider":"fixture", "model":null,
+                                    "reasoningEffort":null, "ephemeral":false, "status":{"type":"futureStatus"}
                                 }),
                             ],
                             json!("opaque-cursor"),

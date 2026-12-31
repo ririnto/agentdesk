@@ -222,6 +222,18 @@ try {
   await reviewer.getByText("fixture/model", {exact:true}).waitFor();
   await builder.getByText("Not loaded", {exact:true}).waitFor();
   await subagents.getByText("The result is partial. More direct children may exist.").waitFor();
+  const lifecycle = subagents.getByLabel("Observed lifecycle");
+  const lifecycleCount = async (label) => lifecycle.getByText(label, {exact:true}).locator("..").locator("dd").textContent();
+  assert.equal(await lifecycleCount("Children on this page"), "4");
+  assert.equal(await lifecycleCount("Active"), "1");
+  assert.equal(await lifecycleCount("Waiting for approval"), "1");
+  assert.equal(await lifecycleCount("Waiting for input"), "1");
+  assert.equal(await lifecycleCount("Not loaded"), "1");
+  assert.equal(await lifecycleCount("System error"), "1");
+  assert.equal(await lifecycleCount("Unknown"), "1");
+  assert.equal(await lifecycleCount("Configured concurrency"), "Not reported");
+  assert.equal(await lifecycleCount("Terminal outcome"), "Not reported");
+
   assert.ok(!(await subagents.textContent()).includes("fixture-private-marker"));
   await subagents.screenshot({path:join(evidence,"subagents-en.png")});
   await reviewer.getByRole("button", {name:"Inspect children of Reviewer"}).press("Enter");
@@ -231,6 +243,9 @@ try {
   await subagentConsent.check();
   await subagentRead.press("Enter");
   await subagents.getByText("Nested reviewer", {exact:true}).waitFor();
+  assert.equal(await lifecycleCount("Observed direct children"), "1");
+  assert.equal(await lifecycleCount("Idle"), "1");
+  assert.equal(await lifecycleCount("Terminal outcome"), "Not reported");
   assert.equal(await reviewer.count(), 0);
   await subagents.getByRole("button", {name:"Previous parent"}).press("Enter");
   assert.equal(await parentInput.inputValue(), "11111111-2222-4333-8444-555555555555");
@@ -1229,7 +1244,10 @@ try {
   await compactSubagents.getByLabel("상위 스레드 ID").fill("11111111-2222-4333-8444-555555555555");
   await compactSubagents.getByRole("checkbox").check();
   await compactSubagents.getByRole("button", {name:"직접 하위 스레드 읽기"}).press("Enter");
-  await compactSubagents.getByText("승인 대기", {exact:false}).waitFor();
+  const compactLifecycle = compactSubagents.getByLabel("관찰된 실행 상태");
+  await compactLifecycle.getByText("승인 대기", {exact:true}).waitFor();
+  assert.ok(await compactLifecycle.evaluate(element => new Set([...element.children].map(cell => cell.getBoundingClientRect().x)).size >= 2));
+  assert.equal(await compactLifecycle.getByText("승인 대기", {exact:true}).locator("..").locator("dd").textContent(), "1");
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSubagents.screenshot({path:join(evidence,"subagents-ko.png")});
 
