@@ -43,10 +43,11 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $app = Start-Process -FilePath $Application -PassThru
-    if (!$app.WaitForInputIdle(15000)) { throw 'AgentDesk did not start' }
-    if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.MainWindowHandle -ne 0 }, 15000)) {
+    # The debug build starts as a console process before Tauri creates its window.
+    if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.HasExited -or $app.MainWindowHandle -ne 0 }, 15000)) {
         throw 'Missing AgentDesk window'
     }
+    if ($app.HasExited) { throw "AgentDesk exited during startup: $($app.ExitCode)" }
     $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
     (Field 'Git worktree folder').SetValue($repo)
     Invoke-Button 'Open worktree'
