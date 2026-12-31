@@ -1,3 +1,4 @@
+import { exerciseManagedMcp, exerciseCompactMcp } from "./managed-mcp.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink, link, copyFile } from "node:fs/promises";
@@ -497,6 +498,7 @@ try {
   await page.getByRole("heading", { name: "atlas" }).waitFor();
   await page.getByRole("button", { name: "Provider catalog", exact: true }).press("Enter");
   await portInput.fill(String(await host.providerPort));
+  await exerciseManagedMcp(provider, fixture, evidence);
   const capacity = provider.getByRole("region", { name: "Workspace configured concurrency" });
   const capacityRead = capacity.getByRole("button", { name: "Read configured concurrency" });
   const capacityConsent = capacity.getByRole("checkbox");
@@ -1689,6 +1691,7 @@ try {
   await compactSkills.getByRole("listitem").filter({hasText:"review@local"}).getByText("저장소", {exact:true}).waitFor();
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactSkills.screenshot({path: join(evidence, "provider-skills-ko.png")});
+  await exerciseCompactMcp(compactProvider, evidence);
   const compactMcpConfig = compactProvider.getByRole("region", {name:"작업 공간 MCP 설정"});
   await compactMcpConfig.getByRole("checkbox").check();
   await compactMcpConfig.getByRole("button", {name:"설정된 MCP 서버 읽기"}).press("Enter");

@@ -101,7 +101,21 @@ selected AgentDesk worktree.
 Only skill names, scopes, reported enablement and owning plugin IDs are shown.
 The workspace MCP configuration and selected-thread connection evidence are separate reads.
 Selecting a configured server does not initiate an MCP connection or grant tool access.
-Marketplace installation, updates, and MCP tool invocation remain separate work.
+Marketplace installation and updates remain separate work.
+
+### Sharing MCP servers
+
+Open a worktree and go to **Provider catalog → AgentDesk MCP connections**.
+Start a tool session, define a trusted server and choose who can discover it.
+Sharing a definition does not start the server. Each session must connect and
+approve its own tools before calling them. The panel reports whether a call
+succeeded without displaying its output.
+
+For a stateful STDIO server, choose an isolated process unless the sessions
+can safely share its state. To share a child between linked worktrees, use a
+project definition with a common working directory. Closing a worktree ends
+its sessions. Quitting clears definitions and grants. See [MCP sharing](docs/mcp-sharing.md)
+for inheritance, connection lifetimes and authentication boundaries.
 
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.

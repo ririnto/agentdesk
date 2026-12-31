@@ -1,3 +1,4 @@
+mod desktop;
 mod invocation;
 use crate::{
     McpTransport,
@@ -5,6 +6,8 @@ use crate::{
     skills::{open_root, root_identity},
 };
 use cap_std::fs::Dir;
+pub(crate) use desktop::Desktop;
+pub use desktop::{Action, Management, Operation, View};
 use invocation::Routing;
 pub use invocation::{Invocation, Progress};
 use rmcp::{
@@ -126,7 +129,7 @@ pub enum Problem {
     Timeout,
     Limit,
 }
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Listing {
     pub name: String,
     pub scope: Scope,
@@ -137,7 +140,7 @@ pub struct Listing {
     pub fixed_directory: bool,
     pub connection: Option<Connection>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Connection {
     pub id: String,
     pub tools: BTreeSet<String>,

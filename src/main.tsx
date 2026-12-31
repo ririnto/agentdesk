@@ -229,6 +229,17 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    if (workspaceView !== "provider" || busy || !view?.managed_mcp?.sessions.some(session => session.call?.state === "running")) return;
+    const timer = window.setTimeout(() => {
+      if (inFlight.current) return;
+      send({ kind: "snapshot" }).then(next => {
+        setView(current => current === view ? { ...current, managed_mcp: next.managed_mcp } : current);
+      }).catch(() => setError("unknown"));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [busy, view, workspaceView]);
+
   function open(event: FormEvent) {
     event.preventDefault();
     if (folder.trim()) void update({ kind: "open", path: folder });
@@ -410,7 +421,7 @@ function App() {
           </div>
         </div>}
         {view && workspaceView === "provider" ? <Suspense fallback={null}>
-          <CodexCatalog observation={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
+          <CodexCatalog managed={view.managed_mcp} manage={action => { if (active) void update({ kind: "manage_mcp", input: { root: active.root, action } }); }} observation={view.codex_catalog} pluginDetail={view.codex_plugin_detail} skills={view.codex_skills} mcp={view.codex_mcp} mcpConfig={view.codex_mcp_config} subagents={view.codex_subagents} capacity={view.codex_workspace_capacity} workspaceRoot={active?.root} text={text} language={language} unavailable={busy || composing} reading={pending === "provider_read"}
             read={(port, scope) => void update({ kind: scope === "local" ? "observe_codex_catalog" : "observe_codex_remote_catalog", port, consent: true })}
             clear={() => void update({ kind: "clear_codex_catalog" })}
             readPluginDetail={(port, plugin_id) => void update({ kind: "observe_codex_plugin_detail", input: { port, consent: true, plugin_id } })}
