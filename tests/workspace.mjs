@@ -474,8 +474,14 @@ try {
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
   const headChecks = pullIdentity.getByRole("region", { name: "Reported checks on PR head" });
-  for (const [name, outcome] of [["Build", "Completed · Succeeded"], ["Browser", "Completed · Skipped"], ["Formal", "In progress"]]) {
-    await headChecks.getByRole("listitem").filter({ hasText: name }).getByText(outcome, { exact: true }).waitFor();
+  for (const [name, reporter, outcome] of [
+    ["Build", "Reporting app ID: 9007199254740993", "Completed · Succeeded"],
+    ["Build", "Reporting app ID: 52", "Completed · Failed"],
+    ["Browser", "Reporting app unknown", "Completed · Skipped"],
+    ["Formal", "Reporting app unknown", "In progress"],
+  ]) {
+    const row = headChecks.getByRole("listitem").filter({ hasText: name }).filter({ hasText: reporter });
+    await row.getByText(outcome, { exact: true }).waitFor();
   }
 
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
@@ -778,6 +784,7 @@ try {
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
   await compactPull.getByRole("region", { name: "PR 헤드에 보고된 검사" }).getByText("완료 · 건너뜀", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await compactPull.getByRole("listitem").filter({ hasText: "보고 앱 ID: 52" }).getByText("완료 · 실패").waitFor();
   await compactPull.screenshot({ path: join(evidence, "pull-identity-ko.png") });
   await compactCheckout.screenshot({ path: join(evidence, "checkout-identity-ko.png") });
   assert.deepEqual(await compact.locator(".upstream-status dd").allTextContents(), ["tracking", "1", "0"]);

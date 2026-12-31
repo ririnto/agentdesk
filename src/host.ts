@@ -116,7 +116,7 @@ export type CodexWorkspaceMcpConfig = CodexWorkspaceConfiguration<McpConfiguredE
 export type HeadCheckStatus = "queued" | "in_progress" | "waiting" | "requested" | "pending" | "completed" | "other";
 export type HeadCheckConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | "other";
 export type HeadCheckObservation =
-  | { state: "reported"; partial: boolean; checks: { id: string; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
+  | { state: "reported"; partial: boolean; checks: { id: string; app_id: string | null; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
   | { state: "unavailable" };
 
 export type PullIdentityObservation =
