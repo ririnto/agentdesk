@@ -1,21 +1,49 @@
 //! Fixed local synthetic trials. They cannot produce live model qualification.
 
-use crate::execution::{BlindArm, Evaluation, EvaluationPlan, TrialOutcome};
+use crate::execution::{
+    BlindArm, Evaluation, EvaluationPlan, EvaluationScope, ExecutionBoundary, Gates, TrialOutcome,
+};
+use std::num::NonZero;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::Path,
     process::{Command, ExitStatus, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
 pub const MODEL: &str = "synthetic-fake-provider@1";
-pub const RUNNER: &str = "synthetic-worktree@1";
+pub const RUNNER: &str = "synthetic-worktree@2";
 pub const STRUCTURED: &str = "synthetic-structured@1";
-pub const SHELL: &str = "synthetic-shell-first@1";
+pub const SHELL: &str = "synthetic-bash@1";
 pub const POLICY: &str = "synthetic-local-fixture@1";
 pub const FIXTURE_IDS: [&str; 3] = ["bug-fix@1", "feature@1", "performance@1"];
+
+pub fn plan() -> EvaluationPlan<'static> {
+    EvaluationPlan {
+        id: "synthetic-suite",
+        scope: EvaluationScope {
+            model_revision: MODEL,
+            effort: "synthetic",
+            runner_revision: RUNNER,
+            structured_revision: STRUCTURED,
+            shell_first_revision: SHELL,
+            boundary: ExecutionBoundary {
+                policy: POLICY,
+                time_limit_ms: NonZero::new(30_000).unwrap(),
+                token_limit: NonZero::new(1).unwrap(),
+                cost_limit_micros: NonZero::new(1).unwrap(),
+                memory_limit_bytes: NonZero::new(1).unwrap(),
+            },
+        },
+        fixtures: &FIXTURE_IDS,
+        gates: Gates {
+            minimum_fixtures: NonZero::new(3).unwrap(),
+            minimum_wall_time_improvement_percent: NonZero::new(10).unwrap(),
+            maximum_peak_memory_increase_percent: 5,
+        },
+    }
+}
 
 struct Fixture {
     initial: &'static str,
@@ -121,6 +149,7 @@ pub struct SyntheticRow {
     pub harness: SyntheticHarness,
     pub grade: TrialOutcome,
     pub elapsed: Duration,
+    pub edit_elapsed: Duration,
     pub local_edits: u64,
     pub policy: &'static str,
     pub model_tokens: Option<u64>,
@@ -208,7 +237,13 @@ fn run_with<'a>(
     {
         return Err(TrialError::InvalidPlan);
     }
-    let limit = Duration::from_millis(plan.scope.boundary.time_limit_ms.get());
+    let runner = Runner {
+        runtime: tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| TrialError::SetupUnavailable)?,
+        limit: Duration::from_millis(plan.scope.boundary.time_limit_ms.get()),
+    };
     let mut fixtures = BTreeMap::new();
     for fixture_id in FIXTURE_IDS {
         let specification = fixture(fixture_id);
@@ -220,12 +255,11 @@ fn run_with<'a>(
         git(&repository, &["add", "candidate.rs"])?;
         git(&repository, &["commit", "-qm", "synthetic fixture"])?;
         let commit = git(&repository, &["rev-parse", "HEAD"])?;
-        let baseline = verify(
+        let baseline = runner.verify(
             root.path(),
             specification.initial,
             specification.verifier,
             Instant::now(),
-            limit,
         );
         fixtures.insert(fixture_id, (repository, commit, specification, baseline));
     }
@@ -279,9 +313,14 @@ fn run_with<'a>(
         if candidate != specification.candidate && candidate != specification.initial {
             return Err(TrialError::SetupUnavailable);
         }
-        fs::write(&path, candidate).map_err(|_| TrialError::SetupUnavailable)?;
+        let edit_started = Instant::now();
+        runner.edit(harness, &worktree, &candidate, started)?;
+        let edit_elapsed = edit_started.elapsed();
         let source = fs::read_to_string(&path).map_err(|_| TrialError::SetupUnavailable)?;
-        let verification = verify(root.path(), &source, specification.verifier, started, limit);
+        if source != candidate {
+            return Err(TrialError::Incomplete);
+        }
+        let verification = runner.verify(root.path(), &source, specification.verifier, started);
         let artifact = BlindArtifact {
             id,
             fixture: fixture_id,
@@ -298,6 +337,7 @@ fn run_with<'a>(
             arm: slot.arm,
             harness,
             elapsed,
+            edit_elapsed,
             local_edits: 1,
             policy,
             model_tokens: None,
@@ -376,108 +416,116 @@ fn git(path: &Path, args: &[&str]) -> Result<String, TrialError> {
         .map_err(|_| TrialError::SetupUnavailable)
 }
 
-fn verify(
-    root: &Path,
-    source: &str,
-    verifier: &str,
-    started: Instant,
+struct Runner {
+    runtime: tokio::runtime::Runtime,
     limit: Duration,
-) -> Verification {
-    let run = || -> io::Result<Verification> {
-        let directory = tempfile::tempdir_in(root)?;
-        fs::write(directory.path().join("candidate.rs"), source)?;
-        let entry = directory.path().join("verify.rs");
-        fs::write(&entry, verifier)?;
-        let executable = directory
-            .path()
-            .join(format!("verify{}", std::env::consts::EXE_SUFFIX));
-        let mut compiler = Command::new("rustc");
-        compiler
-            .args(["--edition=2024", "--test"])
-            .arg(entry)
-            .arg("-o")
-            .arg(&executable);
-        match wait_with_limit(&mut compiler, started, limit)? {
-            Some(status) if status.success() => {}
-            Some(_) => return Ok(Verification::CompileFailed),
-            None => return Ok(Verification::DeadlineExceeded),
+}
+
+impl Runner {
+    fn edit(
+        &self,
+        harness: SyntheticHarness,
+        worktree: &Path,
+        candidate: &str,
+        started: Instant,
+    ) -> Result<(), TrialError> {
+        if started.elapsed() >= self.limit {
+            return Err(TrialError::Incomplete);
         }
-        Ok(
-            match wait_with_limit(
-                Command::new(executable).arg("--test-threads=1"),
-                started,
-                limit,
-            )? {
+        match harness {
+            SyntheticHarness::Structured => fs::write(worktree.join("candidate.rs"), candidate)
+                .map_err(|_| TrialError::SetupUnavailable),
+            SyntheticHarness::ShellFirst => {
+                #[cfg(windows)]
+                let bash = std::path::PathBuf::from(
+                    std::env::var_os("ProgramFiles").ok_or(TrialError::SetupUnavailable)?,
+                )
+                .join("Git/bin/bash.exe");
+                #[cfg(not(windows))]
+                let bash = "/bin/bash";
+                let mut command = Command::new(bash);
+                // Keep the fixed trusted source out of the command language and startup files.
+                command.current_dir(worktree).env_clear().args([
+                    "--noprofile",
+                    "--norc",
+                    "-c",
+                    r#"printf '%s' "$1" > candidate.rs"#,
+                    "bash",
+                    candidate,
+                ]);
+                #[cfg(windows)]
+                command.env(
+                    "SystemRoot",
+                    std::env::var_os("SystemRoot").ok_or(TrialError::SetupUnavailable)?,
+                );
+                match self.wait(command, started) {
+                    Ok(Some(status)) if status.success() => Ok(()),
+                    Ok(None) => Err(TrialError::Incomplete),
+                    _ => Err(TrialError::SetupUnavailable),
+                }
+            }
+        }
+    }
+
+    fn verify(&self, root: &Path, source: &str, verifier: &str, started: Instant) -> Verification {
+        let run = || -> io::Result<Verification> {
+            let directory = tempfile::tempdir_in(root)?;
+            fs::write(directory.path().join("candidate.rs"), source)?;
+            let entry = directory.path().join("verify.rs");
+            fs::write(&entry, verifier)?;
+            let executable = directory
+                .path()
+                .join(format!("verify{}", std::env::consts::EXE_SUFFIX));
+            let mut compiler = Command::new("rustc");
+            compiler
+                .args(["--edition=2024", "--test"])
+                .arg(entry)
+                .arg("-o")
+                .arg(&executable);
+            match self.wait(compiler, started)? {
+                Some(status) if status.success() => {}
+                Some(_) => return Ok(Verification::CompileFailed),
+                None => return Ok(Verification::DeadlineExceeded),
+            }
+            let mut tests = Command::new(executable);
+            tests.arg("--test-threads=1");
+            Ok(match self.wait(tests, started)? {
                 Some(status) if status.success() => Verification::Passed,
                 Some(status) if status.code() == Some(101) => Verification::AssertionFailed,
                 Some(_) => Verification::Unavailable,
                 None => Verification::DeadlineExceeded,
-            },
-        )
-    };
-    run().unwrap_or(Verification::Unavailable)
-}
-
-fn wait_with_limit(
-    command: &mut Command,
-    started: Instant,
-    limit: Duration,
-) -> io::Result<Option<ExitStatus>> {
-    if started.elapsed() >= limit {
-        return Ok(None);
+            })
+        };
+        run().unwrap_or(Verification::Unavailable)
     }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok((started.elapsed() < limit).then_some(status));
-        }
-        if started.elapsed() >= limit {
-            let _ = child.kill();
-            child.wait()?;
+
+    fn wait(&self, command: Command, started: Instant) -> io::Result<Option<ExitStatus>> {
+        if started.elapsed() >= self.limit {
             return Ok(None);
         }
-        thread::sleep(Duration::from_millis(5));
+        self.runtime.block_on(async {
+            let mut child = tokio::process::Command::from(command)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()?;
+            let remaining = self.limit.saturating_sub(started.elapsed());
+            match tokio::time::timeout(remaining, child.wait()).await {
+                Ok(status) => Ok((started.elapsed() < self.limit).then_some(status?)),
+                Err(_) => {
+                    child.kill().await?;
+                    Ok(None)
+                }
+            }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::{
-        EvaluationScope, ExecutionBoundary, Gates, StrategyDecision, StrategyPreference,
-        choose_strategy,
-    };
-    use std::num::NonZero;
-
-    fn plan() -> EvaluationPlan<'static> {
-        EvaluationPlan {
-            id: "synthetic-suite",
-            scope: EvaluationScope {
-                model_revision: MODEL,
-                effort: "synthetic",
-                runner_revision: RUNNER,
-                structured_revision: STRUCTURED,
-                shell_first_revision: SHELL,
-                boundary: ExecutionBoundary {
-                    policy: POLICY,
-                    time_limit_ms: NonZero::new(30_000).unwrap(),
-                    token_limit: NonZero::new(1).unwrap(),
-                    cost_limit_micros: NonZero::new(1).unwrap(),
-                    memory_limit_bytes: NonZero::new(1).unwrap(),
-                },
-            },
-            fixtures: &FIXTURE_IDS,
-            gates: Gates {
-                minimum_fixtures: NonZero::new(3).unwrap(),
-                minimum_wall_time_improvement_percent: NonZero::new(10).unwrap(),
-                maximum_peak_memory_increase_percent: 5,
-            },
-        }
-    }
+    use crate::execution::{StrategyDecision, StrategyPreference, choose_strategy};
 
     fn grades(batch: &SyntheticBatch<'_>) -> Vec<BlindGrade> {
         batch
@@ -545,7 +593,8 @@ mod tests {
                     .all(|row| row.artifact.fixture == FIXTURE_IDS[index]
                         && row.fixture_commit == group[0].fixture_commit
                         && row.grade == TrialOutcome::Pass
-                        && !row.elapsed.is_zero()
+                        && !row.edit_elapsed.is_zero()
+                        && row.edit_elapsed <= row.elapsed
                         && row.local_edits == 1)
             );
             assert_eq!(
@@ -588,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn inherited_git_redirects_cannot_modify_an_external_repository() {
+    fn ignores_bash_startup_files_and_inherited_git_redirects() {
         fn snapshot(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
             fn collect(path: &Path, files: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) {
                 for entry in fs::read_dir(path).unwrap() {
@@ -614,8 +663,10 @@ mod tests {
         fs::write(external.path().join("sentinel.txt"), "outside fixture").unwrap();
         git(external.path(), &["add", "sentinel.txt"]).unwrap();
         git(external.path(), &["commit", "-qm", "sentinel"]).unwrap();
-        let before = snapshot(external.path());
 
+        let startup = external.path().join("bash-startup");
+        fs::write(&startup, "exit 44").unwrap();
+        let before = snapshot(external.path());
         let object_directory = external.path().join(".git/objects");
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -623,6 +674,7 @@ mod tests {
                 "synthetic_trials::tests::verifies_actual_fixed_tasks_before_unblinding_and_cleans_disposable_worktrees",
                 "--nocapture",
             ])
+            .env("BASH_ENV", &startup)
             .env("GIT_OBJECT_DIRECTORY", &object_directory)
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &object_directory)
             .env("GIT_INDEX_FILE", external.path().join(".git/index"))
