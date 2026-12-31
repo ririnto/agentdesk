@@ -127,6 +127,20 @@ jobs:
             webkit2gtk-driver python3-selenium xvfb xauth
       - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build:desktop --debug -- --locked
+      - name: Install AgentDesk and exercise linked worktrees in WebView2
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $package = Get-Item target/debug/bundle/nsis/*.exe
+          $installed = Join-Path $env:RUNNER_TEMP AgentDesk
+          $setup = Start-Process -FilePath $package.FullName -ArgumentList '/S', "/D=$installed" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "NSIS failed: $($setup.ExitCode)" }
+          $runtime = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\WOW6432Node\$runtime", "HKCU:\Software\$runtime" -Name pv -ErrorAction SilentlyContinue
+          if (!$version) { throw 'WebView2 runtime missing after installation' }
+          Write-Host "WebView2 runtime: $version"
+          powershell.exe -NoProfile -NonInteractive -File tests/webview2.ps1 (Resolve-Path "$installed\agentdesk.exe").Path
       - name: Verify draft recovery in WebKitGTK after restart
         if: runner.os == 'Linux'
         timeout-minutes: 3
