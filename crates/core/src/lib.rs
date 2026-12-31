@@ -17,7 +17,8 @@ pub use codex_catalog::{
     SubagentReadRequest, SubagentStatus, WorkspaceConfigReadRequest,
 };
 pub use git::{
-    Change, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree, Upstream,
+    Change, CheckoutIdentity, CommitSummary, DiffPreview, Divergence, FileStatus, LinkedWorktree,
+    Upstream,
 };
 use git::{InspectError, Worktree, WorktreeEvidence};
 pub use launchers::{Discovery, Launcher, LauncherEvidence};
@@ -182,6 +183,7 @@ pub struct Snapshot {
     pub active_changes: Option<Vec<Change>>,
     pub recent_commits: Option<Vec<CommitSummary>>,
     pub active_upstream: Option<Upstream>,
+    pub active_checkout: Option<CheckoutIdentity>,
     pub staged_diff: Option<DiffPreview>,
     pub staged_path_diff: Option<StagedPathDiff>,
     pub commit_diff: Option<CommitDiff>,
@@ -721,6 +723,7 @@ impl Desk {
             active_changes: evidence.map(|entry| entry.changes.clone()),
             recent_commits: evidence.and_then(|entry| entry.recent_commits.clone()),
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
+            active_checkout: evidence.and_then(|entry| entry.checkout.clone()),
             staged_diff: self.staged_diff.clone(),
             staged_path_diff: self.staged_path_diff.clone(),
             commit_diff: self.commit_diff.clone(),

@@ -109,6 +109,9 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .upstream-status > div { display: flex; flex-wrap: wrap; min-width: 0; gap: 2px 6px; align-items: baseline; }
 .upstream-status dt { color: var(--muted); }
 .upstream-status dd { margin: 0; font-weight: 600; }
+.checkout-ids { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin-block: 8px 0; }
+.checkout-ids dt { color: var(--muted); }
+.checkout-ids dd { margin: 0; overflow-wrap: anywhere; }
 .worktree-evidence details + details { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
 .worktree-evidence p, .worktree-evidence ul, .worktree-evidence ol { margin: 8px 0 0; }
 .worktree-evidence ul, .worktree-evidence ol { list-style: none; padding: 0; }

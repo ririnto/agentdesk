@@ -3,11 +3,12 @@ import type { Copy } from "./copy";
 import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
+  checkout: Snapshot["active_checkout"];
   activity: WorktreeActivity[];
   locale: string;
   recentCommits: Snapshot["recent_commits"];
@@ -22,6 +23,17 @@ export function WorktreeEvidence({
   text: Copy;
 }) {
   return <section className="panel worktree-evidence" aria-label={text.evidence}>
+    <details className="checkout-identity">
+      <summary>{text.checkoutIdentity}</summary>
+      {activeChanges === null ? <p>{text.checkoutNotChecked}</p>
+        : checkout === null ? <p>{text.checkoutUnavailable}</p> : <>
+          <dl className="checkout-ids">
+            <dt>{text.checkoutCommit}</dt><dd><code>{checkout.commit}</code></dd>
+            <dt>{text.checkoutTree}</dt><dd><code>{checkout.tree}</code></dd>
+          </dl>
+          <p>{text.checkoutScope}</p>
+        </>}
+    </details>
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
