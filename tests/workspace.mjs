@@ -947,8 +947,12 @@ try {
   execFileSync("git", ["-C", orbit, "--literal-pathspecs", "add", "--", "guide notes.txt", "[guide].txt", "g.txt"]);
   // The rail exposes the last successful observation, not a fabricated live count.
   await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
+  const beforeRefresh = await scopedGraph.locator("canvas").elementHandle();
   await page.getByRole("button", { name: "Refresh" }).click();
   await orbitRailButton.getByText("Last checked: 4 changed entries", { exact: true }).waitFor();
+  await scopedGraph.getByRole("button", { name:"orbit docs" }).getByText("4",{exact:true}).waitFor();
+  assert.ok(await beforeRefresh.evaluate(canvas => canvas.isConnected && !canvas.getContext("webgl2").isContextLost()),
+    "A Git status refresh must not discard the graph's live WebGL context");
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await page.getByText("guide notes.txt", { exact: true }).waitFor();
   await page.getByText("Staged · Added", { exact: true }).first().waitFor();
