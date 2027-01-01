@@ -62,7 +62,7 @@ try {
     assert.match(program,/^\/[a-zA-Z0-9_.+@ /-]+$/);
     const wrapper=name==='claude'?`export ANTHROPIC_BASE_URL=${url}\nexec "${program}" "$@"`:
       `shift\nexec "${program}" exec -m gpt-5.4 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="${url}/v1",wire_api="responses"}' "$@"`;
-    await writeFile(join(root,name),`#!/bin/sh\n${wrapper}\n`,{mode:0o700});
+    await writeFile(join(root,name),`#!/bin/sh\nif [ -e .fixture-exit ]; then exit 17; fi\n${wrapper}\n`,{mode:0o700});
   }
   const work=join(root,'work');
   execFileSync('git',['init','-q','-b','main',work]);
@@ -148,6 +148,16 @@ Include repository totals in the result.
     const exchange = panel.getByRole('article',{name:'Latest run'});
     await exchange.getByText(request(provider),{exact:true}).waitFor({timeout:4000});
     assert.ok(await exchange.getByText('Measured.',{exact:true}).isVisible());
+    const timeline = exchange.getByText('Run timeline',{exact:true});
+    await timeline.press('Enter',{timeout:4000});
+    const events = exchange.getByRole('listitem');
+    assert.equal(await events.count(),3);
+    assert.match(await events.nth(1).innerText(),/MCP attached/);
+    assert.match(await events.last().innerText(),/Completed/);
+    const times = (await events.locator('time').allTextContents()).map(value=>parseInt(value,10));
+    assert.ok(times[0]===0 && times[1]>0 && times[2]>=times[1]);
+    assert.ok(await timeline.evaluate(node=>node===document.activeElement));
+    await timeline.press('Enter');
   }
   assert.deepEqual(results,new Set(['codex','claude']));
   assert.deepEqual([...skillExposure],[]);
@@ -180,6 +190,8 @@ Include repository totals in the result.
   assert.ok(await compactSearch.evaluate(node=>node.getBoundingClientRect().right<=innerWidth));
   await compactSearch.press('Escape');
   await compact.getByText(request('claude'),{exact:true}).waitFor();
+  await compact.getByText('실행 타임라인',{exact:true}).press('Enter');
+  await compact.getByRole('listitem').filter({hasText:'MCP 연결'}).waitFor();
   assert.ok(await compact.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
   if(process.env.EVIDENCE_DIR) await compact.screenshot({path:join(process.env.EVIDENCE_DIR,'native-compact.png')});
   await page.getByRole('button',{name:'설정',exact:true}).press('Enter');
@@ -230,12 +242,23 @@ Include repository totals in the result.
   await search.fill('no matching session');
   assert.equal(await matches.count(),0);
   await panel.getByRole('button',{name:'Stop run'}).press('Enter');
-  await search.press('Escape');
   await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  await search.press('Escape');
+  assert.equal(await matches.count(),2);
   assert.equal(await running.count(),0);
   const stopped = panel.getByRole('article',{name:'Latest run'});
+  await stopped.getByText('Run timeline',{exact:true}).press('Enter');
+  assert.match(await stopped.getByRole('listitem').last().innerText(),/Stopped/);
   assert.ok(await stopped.getByText('Wait for cancellation',{exact:true}).isVisible());
   assert.equal(await stopped.getByText('Measured.',{exact:true}).count(),0);
+  await writeFile(join(work,'.fixture-exit'),'');
+  await submit('claude','Exit before attachment');
+  const failed = panel.getByRole('article',{name:'Latest run'});
+  await failed.getByRole('status').filter({hasText:'Run failed'}).waitFor({timeout:5000});
+  await failed.getByText('Run timeline',{exact:true}).press('Enter');
+  await failed.getByText('No MCP attachment observed.',{exact:true}).waitFor();
+  assert.equal(await failed.getByRole('listitem').count(),2);
+  assert.equal(await failed.getByText(/MCP attached/).count(),0);
   const end=()=>panel.getByRole('button',{name:'End session'}).press('Enter');
   await end();
   await panel.getByText('Sessions on this process: 1').waitFor();
