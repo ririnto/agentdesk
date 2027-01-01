@@ -192,6 +192,23 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     let packet = writer().assign(1, &scope, &pull, pr, agent(3)).unwrap();
     let assigned = history(&root, &pull)["roles"].clone();
     assert_eq!(assigned, json!({"lane":"Feature","builder":1,"reviewer":2}));
+    let check_target = |expected| {
+        let original = history(&root, &pull);
+        assert_eq!(original["state"], expected);
+        assert_eq!(original["roles"], assigned);
+        let mut retargeted = (*pull).clone();
+        retargeted.base_branch = "release".into();
+        let mut renamed = (*pull).clone();
+        renamed.repository = "fictional/renamed".into();
+        for changed in [retargeted, renamed] {
+            assert_eq!(
+                history(&root, &changed),
+                json!({"state":"stale_observation"}),
+                "{expected}"
+            );
+        }
+    };
+    check_target("awaiting_review");
     let artifact = String::from_utf8(packet.patch.clone()).unwrap();
     assert!(
         artifact.contains("+approved change")
@@ -214,6 +231,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     writer()
         .grade_with(2, &scope, &input, pr, verdict.clone(), provider)
         .unwrap();
+    check_target("reviewed");
     assert_eq!(
         writer().grade_with(3, &scope, &input, pr, verdict, provider),
         Err(Block::Untrusted)
@@ -313,6 +331,22 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         fs::copy(root.join(journal), profile.path().join(journal)).unwrap();
         profile
     };
+    for (field, invalid) in [
+        ("/assignments", json!({})),
+        ("/receipts/1/result", json!(ReviewResult::RequestChanges)),
+        ("/receipts/1/assignment/binding/branch", json!("release")),
+    ] {
+        let profile = copy_profile();
+        let file = profile.path().join("queue-9-observed.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        *record.pointer_mut(field).unwrap() = invalid;
+        fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert_eq!(
+            history(profile.path(), &pull),
+            json!({"state":"unreadable"}),
+            "{field}"
+        );
+    }
     let withdrawn = |profile: &Path, expected| {
         assert_eq!(
             history(profile, &pull),

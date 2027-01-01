@@ -57,7 +57,7 @@ struct Binding {
 }
 
 /// Private audit mapping. Never send this or the queue journal to a grader.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct Assignment {
     nonce: String,
     binding: Binding,
@@ -256,6 +256,28 @@ impl Scope<'_> {
 }
 
 impl Assignment {
+    // Local history can compare recorded identities, not re-establish authority.
+    pub(super) fn matches_review(&self, candidate: &super::Candidate, coordinator: Agent) -> bool {
+        let saved = &self.binding;
+        let (ticket, reviewer) = match candidate.review {
+            ReviewState::Assigned { ticket, reviewer }
+            | ReviewState::Complete {
+                ticket, reviewer, ..
+            } => (ticket, reviewer),
+            ReviewState::Unassigned => return false,
+        };
+        saved.build == candidate.build
+            && saved.coordinator == coordinator
+            && saved.ticket == ticket
+            && saved.reviewer == reviewer
+    }
+
+    pub(super) fn matches_target(&self, pull: &PullIdentity) -> bool {
+        self.binding.repository_id == pull.repository_id
+            && self.binding.repository == pull.repository
+            && self.binding.branch == pull.base_branch
+    }
+
     pub fn issue(
         scope: &Scope<'_>,
         queue: &Queue,
@@ -312,6 +334,10 @@ struct User {
 }
 
 impl Receipt {
+    pub(super) fn records(&self, assignment: &Assignment, result: ReviewResult) -> bool {
+        self.assignment == *assignment && self.result == result
+    }
+
     pub(super) fn checkout(&self) -> &GitId {
         &self.assignment.binding.checkout
     }

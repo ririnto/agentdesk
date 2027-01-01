@@ -47,6 +47,11 @@ in that journal. Replaying the same journal after restart preserves the
 numbers. Do not compare them across journals. An unassigned review has no
 reviewer. Stale, unreadable and withdrawn entries show no current owners.
 These labels are for operators only and are not part of a review packet.
+For an observed review, the stored assignment must still name the repository
+and target branch. Retargeting at the same commit makes the display stale
+even before hosted assessment. A missing assignment or inconsistent receipt
+makes the journal unreadable. These local comparisons do not check a signature
+or renew reviewer authority.
 
 ### Independent review
 
