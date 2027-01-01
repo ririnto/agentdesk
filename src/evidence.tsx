@@ -121,10 +121,12 @@ function JournalAudit({ enabled: available, audit, locale, text, history, cadenc
     if (due === interval) run();
   }, [due, enabled, interval]);
   const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
+  const pending = cadence.status === "pending" || due === interval;
+  const failed = !pending && cadence.status === "failed";
   return <div className="journal-audit">
-    {cadence.status === "pending" || due === interval ? <strong>{text.auditPending}</strong>
-      : cadence.status === "failed" ? <strong role="alert">{text.auditFailed}</strong>
-      : history.change && <strong>{text.auditChanges[history.change]}</strong>}
+    <strong role="status">{pending ? text.auditPending
+      : !failed && history.change && text.auditChanges[history.change]}</strong>
+    {failed && <strong role="alert">{text.auditFailed}</strong>}
     <div className="candidate-pair">
       <CandidateHistory label={text.queueObserved} candidate={history.observed} text={text} />
       <CandidateHistory label={text.queueSimulation} candidate={history.simulation} text={text} />
@@ -248,8 +250,8 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
       </div>
     </form>
     {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
-    {observation?.state === "ready" && <div role="status">
-      <p><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
+    {observation?.state === "ready" && <div>
+      <p role="status"><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
       <IntegrationStatus key={`${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
         pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} cadence={cadence} locale={locale}
         policy={() => policy.current?.focus()} jobs={() => jobs.current?.focus()} />

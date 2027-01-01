@@ -32,6 +32,11 @@ If a new observation replaces the candidate, a late audit response cannot
 replace its history. A failed read leaves the last completed evidence visible
 with a warning. Use **Audit local journals** to retry.
 
+The pull identity and local audit have separate polite status regions.
+An audit failure is a separate alert. Neither region includes the cadence
+selector, account, check results or candidate controls. This keeps a local
+change from requesting an announcement of the whole pull request panel.
+
 Each local audit identifies which candidate evidence changed since the last
 read: observed, simulated, both or neither. The comparison excludes timestamps
 and unrelated PRs. Reading GitHub identity starts a new baseline.
