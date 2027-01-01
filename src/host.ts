@@ -168,6 +168,7 @@ export type NativeRun = { id: string; prompt: string; provider: NativeProvider; 
   | { state: "completed"; answer: string }
 );
 export type McpOperation =
+  | { kind: "archive"; consent: true; draft: string; provider: NativeProvider }
   | { kind: "launch"; provider: NativeProvider; id: string; prompt: string; consent: boolean }
   | { kind: "stop"; run: string }
   | { kind: "define"; name: string; scope: McpScope; definition: McpDefinition }
@@ -178,7 +179,10 @@ export type McpOperation =
   | { kind: "call"; id: string; tool: string; arguments: Record<string, unknown> }
   | { kind: "cancel"; call: string }
   | { kind: "end" };
-export type McpAction = { kind: "start"; agent: string } | { kind: "manage"; session: string; operation: McpOperation };
+export type HistoryRequest = {kind: "browse" | "dismiss"} | {kind:"read" | "cancel"; id:string}
+  | {kind:"compress"; id:string; revision:number} | {kind:"set_archived"; id:string; revision:number; archived:boolean};
+export type McpAction = { kind: "start"; agent: string } | { kind: "manage"; session: string; operation: McpOperation }
+  | { kind:"history"; operation: HistoryRequest };
 export type ManagedCall = { id: string; tool: string } & (
   | { state: "running"; completed: number | null; total: number | null }
   | { state: "completed"; succeeded: boolean }
@@ -186,9 +190,15 @@ export type ManagedCall = { id: string; tool: string } & (
   | { state: "cancel_requested" }
 );
 export type ManagedMcp = {
+  packing: boolean;
+  history: {
+    entries: {id:string; agent:string; closed_at:number; archived:boolean; revision:number; runs:number; calls:number; gzip:boolean; original_bytes:number; stored_bytes:number}[];
+    unreadable: number; packing: string | null; result: "saved" | "kept_original" | "cancelled" | "failed" | null;
+    opened: {id:string; agent:string; draft:string; provider:NativeProvider; transcript:{runs:NativeRun[]; calls:ManagedCall[]}} | null;
+  } | null;
   running_by_worktree: Partial<Record<string, number>>;
   sessions: { id: string; agent: string; servers: ManagedServer[]; call: ManagedCall | null; run: NativeRun | null }[];
-  problem: "missing_key" | "skill_policy" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | null;
+  problem: "missing_key" | "skill_policy" | "invalid" | "stale" | "denied" | "unavailable" | "timeout" | "limit" | "archive_unavailable" | "archive_busy" | null;
 };
 export type Snapshot = {
   managed_mcp: ManagedMcp | null;

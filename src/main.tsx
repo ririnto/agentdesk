@@ -7,6 +7,7 @@ import "./style.css";
 import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
+import type { RequestBuffer } from "./managed-connections";
 import { send, type Acceleration, type Appearance, type Language, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const ManagedConnections = lazy(() => import("./managed-connections"));
@@ -84,6 +85,7 @@ function App() {
   const [view, setView] = useState<Snapshot>();
   const [workspaceView, setWorkspaceView] = useState<"workspace" | "sessions" | "skills" | "plugins" | "provider">("workspace");
   const [linkedRun, setLinkedRun] = useState<string>();
+  const [buffers, setBuffers] = useState(new Map<string,RequestBuffer>());
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -224,6 +226,7 @@ function App() {
         switchDialog.current?.close();
         restoreWorkspaceFocus.current = true;
       }
+      return next;
     } catch (reason) {
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
@@ -236,7 +239,7 @@ function App() {
     const managed = view?.managed_mcp;
     if (busy || !managed) return;
     const watchingCall = workspaceView === "sessions" && managed.sessions.some(session => session.call?.state === "running");
-    if (!watchingCall && !Object.keys(managed.running_by_worktree).length) return;
+    if (!managed.packing && !watchingCall && !Object.keys(managed.running_by_worktree).length) return;
     const timer = window.setTimeout(() => {
       if (inFlight.current) return;
       send({ kind: "snapshot" }).then(next => {
@@ -458,7 +461,8 @@ function App() {
           {workspaceView === "sessions" ? <Suspense fallback={null}>
             <ManagedConnections key={active.root} view={view.managed_mcp} initialRun={linkedRun} text={text} busy={busy || composing} launchers={view.launchers}
               check={() => void update({kind:"check_launchers"})} draft={draft}
-              send={action => void update({ kind: "manage_mcp", input: { root: active.root, action } })} />
+              buffers={buffers} setBuffers={setBuffers}
+              send={async action => (await update({ kind: "manage_mcp", input: { root: active.root, action } }))?.managed_mcp} />
           </Suspense> : workspaceView === "skills" ? <Suspense fallback={null}>
             <SkillCatalog key={active.root} inventory={view.skills} text={text}
               unavailable={busy || composing} scan={() => void update({ kind: "scan_skills", root: active.root })}

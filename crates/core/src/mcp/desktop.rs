@@ -1,4 +1,4 @@
-use super::{Broker, Definition, Invocation, Listing, Problem, Scope, Session, native};
+use super::{Broker, Definition, Invocation, Listing, Problem, Scope, Session, archive, native};
 use crate::{Workspace, plugins::safe_identifier};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,6 +29,9 @@ impl fmt::Debug for Management {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    History {
+        operation: archive::Request,
+    },
     Start {
         agent: String,
     },
@@ -80,9 +83,14 @@ pub enum Operation {
         run: String,
     },
     End,
+    Archive {
+        consent: bool,
+        draft: String,
+        provider: native::Provider,
+    },
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum CallState {
     Running {
@@ -98,12 +106,17 @@ pub enum CallState {
     CancelRequested,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
     id: String,
     tool: String,
     #[serde(flatten)]
     state: CallState,
+}
+impl ToolCall {
+    pub(super) fn running(&self) -> bool {
+        matches!(self.state, CallState::Running { .. })
+    }
 }
 
 fn observe(runtime: &Runtime, tool: String, invocation: Invocation) -> watch::Receiver<ToolCall> {
@@ -150,12 +163,16 @@ pub struct SessionView {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct View {
+    pub history: Option<archive::View>,
+    pub packing: bool,
     pub sessions: Vec<SessionView>,
     pub running_by_worktree: HashMap<std::path::PathBuf, usize>,
     pub problem: Option<Problem>,
 }
 
 pub(crate) struct Desktop {
+    pub archive: archive::Library,
+    earlier: HashMap<String, archive::Transcript>,
     runtime: Runtime,
     broker: Broker,
     sessions: Vec<Session>,
@@ -163,12 +180,14 @@ pub(crate) struct Desktop {
     runs: HashMap<String, native::Run>,
 }
 impl Desktop {
-    pub fn new() -> std::io::Result<Self> {
+    pub fn new(base: std::path::PathBuf) -> std::io::Result<Self> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?;
         Ok(Self {
+            archive: archive::Library::new(base),
+            earlier: HashMap::new(),
             runtime,
             broker: Broker::default(),
             sessions: Vec::new(),
@@ -203,6 +222,8 @@ impl Desktop {
             }
         }
         View {
+            history: self.archive.view(root),
+            packing: self.archive.busy(),
             sessions,
             running_by_worktree,
             problem: None,
@@ -219,6 +240,7 @@ impl Desktop {
             .as_ref()
             .map(|repo| Path::new(&repo.common_directory).to_owned());
         let (id, operation) = match action {
+            Action::History { operation } => return self.archive.apply(&workspace.root, operation),
             Action::Start { agent } => {
                 if !safe_identifier(&agent) {
                     return Err(Problem::Invalid);
@@ -226,6 +248,7 @@ impl Desktop {
                 if self.sessions.len() >= 64 {
                     return Err(Problem::Limit);
                 }
+                self.archive.forget();
                 self.sessions.push(Session {
                     workspace: workspace.root.clone().into(),
                     project,
@@ -243,6 +266,11 @@ impl Desktop {
                 s.session == id && s.workspace == Path::new(&workspace.root) && s.project == project
             })
             .ok_or(Problem::Stale)?;
+        if matches!(operation, Operation::Call { .. } | Operation::Launch { .. })
+            && self.earlier.get(&id).is_some_and(archive::Transcript::full)
+        {
+            return Err(Problem::Limit);
+        }
         let broker = &mut self.broker;
         let runtime = &self.runtime;
         match operation {
@@ -284,6 +312,13 @@ impl Desktop {
                 }
                 let _entered = runtime.enter();
                 let request = broker.call(session, &id, &tool, arguments)?;
+                if let Some(old) = self.calls.get(&session.session) {
+                    self.earlier
+                        .entry(session.session.clone())
+                        .or_default()
+                        .calls
+                        .push(old.borrow().clone());
+                }
                 self.calls
                     .insert(session.session.clone(), observe(runtime, tool, request));
             }
@@ -319,7 +354,13 @@ impl Desktop {
                     agent,
                     prompt,
                 ))?;
-                self.runs.insert(id, run);
+                if let Some(old) = self.runs.insert(id.clone(), run) {
+                    self.earlier
+                        .entry(id)
+                        .or_default()
+                        .runs
+                        .push(old.view.borrow().clone());
+                }
             }
             Operation::Stop { run } => {
                 let current = self
@@ -329,7 +370,46 @@ impl Desktop {
                     .ok_or(Problem::Stale)?;
                 current.stop.cancel();
             }
-            Operation::End => {
+            Operation::End | Operation::Archive { .. } => {
+                if let Operation::Archive {
+                    consent,
+                    draft,
+                    provider,
+                } = operation
+                {
+                    if !consent {
+                        return Err(Problem::Denied);
+                    }
+                    if draft.len() > 256 * 1024 {
+                        return Err(Problem::Limit);
+                    }
+                    let mut transcript = self.earlier.get(&id).cloned().unwrap_or_default();
+                    if let Some(run) = self.runs.get(&id) {
+                        let run = run.view.borrow();
+                        if matches!(run.outcome, native::Outcome::Running) {
+                            return Err(Problem::ArchiveBusy);
+                        }
+                        transcript.runs.push(run.clone());
+                    }
+                    if let Some(call) = self.calls.get(&id) {
+                        let call = call.borrow();
+                        if call.running() {
+                            return Err(Problem::ArchiveBusy);
+                        }
+                        transcript.calls.push(call.clone());
+                    }
+                    self.archive.save(
+                        &workspace.root,
+                        &archive::Record {
+                            id: id.clone(),
+                            agent: session.agent.clone(),
+                            draft,
+                            provider,
+                            transcript,
+                        },
+                    )?;
+                }
+                self.earlier.remove(&id);
                 self.runs.remove(&id);
                 self.calls.remove(&id);
                 runtime.block_on(broker.end(session));
@@ -349,6 +429,7 @@ impl Desktop {
                             .map(|repo| Path::new(&repo.common_directory))
             });
             if !current {
+                self.earlier.remove(&s.session);
                 self.runs.remove(&s.session);
                 self.calls.remove(&s.session);
                 self.runtime.block_on(self.broker.end(s));

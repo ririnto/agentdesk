@@ -9,6 +9,12 @@ Read the [session draft coverage](references/session-drafts/README.md)
 before changing draft selection, validation, duplication, or persistence.
 Read the [checked merge queue coverage](references/merge-queue/README.md)
 before changing authorization, receipts, attempts, or permits.
+Read the [session archive contract](../../../docs/session-archive.md) before
+changing closed records, publication or compression. The [archive model](assets/session-archive/SessionArchive.tla)
+checks close, verified publication, stale writers and concurrent moves. The
+[proof](assets/session-archive/SessionArchive.lean) checks read equivalence
+and cancellation. The [desktop replay](../../../crates/core/tests/managed_sessions.rs)
+exercises actual storage and recovery separately from the abstract codec.
 From the repository root, install the locked dependencies and run both
 tools and their implementation replay:
 

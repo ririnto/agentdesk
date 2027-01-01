@@ -1,4 +1,5 @@
 mod agent;
+pub mod archive;
 mod codegraph;
 mod desktop;
 mod invocation;
@@ -132,7 +133,7 @@ pub enum Definition {
         process: ProcessMode,
     },
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
     MissingKey,
@@ -143,6 +144,8 @@ pub enum Problem {
     Unavailable,
     Timeout,
     Limit,
+    ArchiveUnavailable,
+    ArchiveBusy,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Listing {

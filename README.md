@@ -207,6 +207,20 @@ Switch sessions to monitor another run. **Stop run** leaves the session connecte
 **End session** stops the run and releases its leases. Neither action undoes prior tool effects.
 See [native transport and verification](docs/mcp-sharing.md#native-runs).
 
+### Archive a local session
+
+In **Sessions**, finish active work, then choose **Archive and close**.
+Confirm only if you want to save the session text and unsent request locally.
+This releases connections after a verified save. **End session** does not
+save an archive. Neither operation archives a provider's conversation.
+
+Open **Session history** to search this worktree by agent or session ID.
+Select a row to read runs, answers, call outcomes and the request draft.
+**Unarchive** moves it to **Restored**. **Continue in new session** copies
+the draft and provider into a fresh session without sending anything or
+restoring permissions. **Archive again** moves the closed record back.
+See [storage, compression and recovery](docs/session-archive.md).
+
 Settings follow the system language and appearance by default.
 English is the fallback for unsupported languages; Korean is supported.
 

@@ -53,7 +53,7 @@ pub enum Provider {
     Claude,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
     Running,
@@ -63,7 +63,7 @@ pub enum Outcome {
     TimedOut,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunView {
     pub id: String,
     pub prompt: String,

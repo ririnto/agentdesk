@@ -238,6 +238,12 @@ Include repository totals in the result.
   })();
   await launch('claude','Wait for cancellation');
   await thirdCall;
+  assert.ok(await panel.getByRole('button',{name:'Archive and close'}).isDisabled());
+  const live = (await dispatch({kind:'snapshot'})).managed_mcp.sessions.find(s=>s.agent==='claude');
+  const rejected = await dispatch({kind:'manage_mcp',input:{root:active,action:{kind:'manage',session:live.id,
+    operation:{kind:'archive',consent:true,draft:'',provider:'claude'}}}});
+  assert.equal(rejected.managed_mcp.problem,'archive_busy');
+  assert.equal(rejected.managed_mcp.sessions.find(s=>s.id===live.id).run.state,'running');
   const original = page.getByRole('navigation',{name:'Worktrees'}).getByRole('button',{name:'work main',exact:true});
   const running = original.getByText('1 agent running',{exact:true});
   await page.getByRole('region',{name:'Linked worktrees'}).getByRole('button',{name:/^review/}).press('Enter');
@@ -297,7 +303,19 @@ Include repository totals in the result.
   await failedRun.press('Enter');
   await failed.getByText('No MCP attachment observed.',{exact:true}).waitFor();
   const end=()=>panel.getByRole('button',{name:'End session'}).press('Enter');
-  await end();
+  await panel.getByRole('button',{name:'Archive and close'}).press('Enter');
+  await page.getByRole('dialog').getByRole('button',{name:'Archive and close'}).press('Enter');
+  const history=panel.getByRole('region',{name:'Session history'});
+  await history.getByRole('button',{name:/claude.*Runs: 3/i}).press('Enter',{timeout:5000});
+  const archived=history.getByRole('article');
+  await archived.last().waitFor({timeout:5000});
+  assert.equal(await archived.count(),3);
+  await archived.first().getByText('Measured.',{exact:true}).waitFor();
+  await archived.nth(1).getByText('Wait for cancellation',{exact:true}).waitFor();
+  await archived.last().getByText('Run failed',{exact:true}).waitFor();
+  await archived.last().getByText('Run timeline',{exact:true}).press('Enter');
+  await archived.last().getByText('No MCP attachment observed.',{exact:true}).waitFor();
+  await history.getByRole('button',{name:'Close history'}).press('Enter');
   await panel.getByText('Sessions on this process: 1').waitFor();
   assert.equal((await events()).some(e=>e.event==='eof'),false);
   await end();

@@ -350,8 +350,10 @@ impl Desk {
                 })
                 .ok_or(Error::UnknownWorkspace)?;
             if self.managed_mcp.is_none() {
-                self.managed_mcp =
-                    Some(mcp::Desktop::new().map_err(|_| Error::StorageUnavailable)?);
+                self.managed_mcp = Some(
+                    mcp::Desktop::new(self.path.with_file_name("sessions-v1"))
+                        .map_err(|_| Error::StorageUnavailable)?,
+                );
             }
             let result =
                 self.managed_mcp
@@ -365,6 +367,9 @@ impl Desk {
             return Ok(snapshot);
         }
         if matches!(request, Request::Snapshot) {
+            if let Some(managed) = &mut self.managed_mcp {
+                managed.archive.poll();
+            }
             return Ok(self.snapshot());
         }
         if matches!(request, Request::CheckLaunchers) {
@@ -770,6 +775,9 @@ impl Desk {
         if next != self.state {
             persist(&self.path, &next).map_err(|_| Error::StorageUnavailable)?;
             if let Some(managed) = &mut self.managed_mcp {
+                if switched_worktree {
+                    managed.archive.forget();
+                }
                 managed.retain_open(&next.workspaces);
             }
             self.state = next;
@@ -947,14 +955,24 @@ impl SavedState {
 }
 
 fn persist(path: &Path, state: &impl Serialize) -> std::io::Result<()> {
+    let file = stage(path, |file| {
+        serde_json::to_writer(&mut *file, state)?;
+        file.write_all(b"\n")
+    })?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn stage(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<tempfile::NamedTempFile> {
     let directory = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(&mut file, state)?;
-    file.write_all(b"\n")?;
+    write(file.as_file_mut())?;
     file.as_file().sync_all()?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(file)
 }
 
 #[cfg(test)]

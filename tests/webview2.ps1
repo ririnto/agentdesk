@@ -142,12 +142,32 @@ try {
     Invoke-Button 'Save draft'
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
     Check-Confirmation $linkedMessage
+    Invoke-Button 'Sessions'
+    (Field 'Agent label').SetValue('Notes')
+    Invoke-Button 'Start MCP session'
+    Invoke-Button 'Use workspace draft'
+    $null = Field 'Agent request' $linkedMessage
+    Invoke-Button 'Archive and close'
+    $null = Find-Control ([ControlType]::Button) 'Cancel' -Focused
+    Invoke-Button 'Archive and close'
+    $null = Find-Control ([ControlType]::Button) 'Notes*'
     if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
     if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
     if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
     $app.Dispose()
     Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
+    $null = Field 'Request draft' $linkedMessage
+    Invoke-Button 'Sessions'
+    Invoke-Button 'Session history'
+    Invoke-Button 'Notes*'
+    Invoke-Button 'Unarchive'
+    $null = Find-Control ([ControlType]::Button) 'Restored*1'
+    Invoke-Button 'Notes*'
+    Invoke-Button 'Continue in new session'
+    $null = Field 'Agent request' $linkedMessage
+    Write-Host 'WebView2: verified archived request after restart and continued in a new session.'
+    Invoke-Button 'Workspace'
     $null = Field 'Request draft' $linkedMessage
     Invoke-Button 'coast main'
     $null = Field 'Request draft' $message

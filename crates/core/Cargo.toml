@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+flate2 = "1"
 cap-std = "4"
 cap-fs-ext = "4"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
