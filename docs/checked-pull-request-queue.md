@@ -19,10 +19,13 @@ local journals against the last observed PR head and base. Choose a manual
 check or a recurring interval while the inspector is open. Closing the
 inspector or selecting another candidate stops the timer. AgentDesk saves
 only the interval in the desktop preferences. Older profiles default to
-manual checks. Reopening the journal starts a new interval, not a catch-up
-run. These checks
-do not contact GitHub, revalidate signatures, write the queue or grant
-permission to merge. Read GitHub identity again for current remote evidence.
+manual checks. If a check falls due during text composition or a workspace
+operation, the inspector marks it as pending. Missed intervals trigger
+one check when the desktop is available again. Closing the panel or
+changing the interval discards a pending check. Reopening the journal
+starts a new interval. These checks do not contact GitHub, revalidate
+signatures, write the queue or grant permission to merge. Read GitHub
+identity again for current remote evidence.
 
 Each local audit identifies which candidate evidence changed since the last
 read: observed, simulated, both or neither. The comparison excludes timestamps

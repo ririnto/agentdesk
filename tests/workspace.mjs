@@ -724,6 +724,7 @@ try {
   await blockers.getByRole("button", {name:"Audit local journals"}).press("Enter");
   await blockers.getByText("No change in either journal’s candidate evidence.").waitFor();
   await roles.getByText("Reviewer · Agent 2").waitFor();
+  const beforeDismiss = audits;
   const composingDraft = page.getByLabel("Request draft");
   await composingDraft.dispatchEvent("compositionstart");
   await page.clock.fastForward(61000);
@@ -734,7 +735,7 @@ try {
   await blockers.getByText("Journal history").press("Enter");
   assert.equal(await cadence.inputValue(),"1");
   await page.clock.fastForward(30000);
-  assert.equal(audits,3);
+  assert.equal(audits,beforeDismiss);
   assert.equal(await blockers.getByText(/Audit pending/).count(),0);
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
@@ -1158,8 +1159,19 @@ try {
   await blocked.screenshot({path:join(evidence,"audit-roles-ko.png")});
   await blocked.getByText(/후보를 수정하고 독립 검토를 다시 요청하세요/).waitFor();
   const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
+  await compact.clock.install();
   await koreanCadence.selectOption("5");
   await compactPull.page().waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '5');
+  const pendingDraft = compact.getByLabel("요청 초안");
+  await pendingDraft.dispatchEvent("compositionstart");
+  await compact.clock.fastForward(301000);
+  const pendingAudit = blocked.getByText(/점검 대기 중입니다/);
+  await pendingAudit.waitFor({timeout:4000});
+  assert.ok(await blocked.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await blocked.screenshot({path:join(evidence,"audit-pending-ko.png")});
+  await pendingDraft.dispatchEvent("compositionend");
+  await pendingAudit.waitFor({state:"detached",timeout:4000});
+  await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
   await blocked.getByText(/최근 점검/).waitFor();
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();

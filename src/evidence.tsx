@@ -105,16 +105,23 @@ function CandidateHistory({ label, candidate, text }: { label: string; candidate
 }
 
 function JournalAudit({ enabled, audit, locale, text, history, cadence }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
-  const minutes = Number(cadence.interval);
-  const run = useEffectEvent(() => { if (enabled) audit(); });
+  const {interval} = cadence;
+  const [due, setDue] = useState<AuditInterval>();
+  const run = useEffectEvent(audit);
   useEffect(() => {
-    if (!minutes) return;
-    const timer = window.setInterval(run, minutes * 60_000);
+    if (interval === "0") return;
+    const timer = window.setInterval(() => setDue(interval), Number(interval) * 60_000);
     return () => window.clearInterval(timer);
-  }, [minutes]);
+  }, [interval]);
+  useEffect(() => {
+    if (!due || !enabled) return;
+    setDue(undefined);
+    if (due === interval) run();
+  }, [due, enabled, interval]);
   const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
   return <div className="journal-audit">
-    {history.change && <strong>{text.auditChanges[history.change]}</strong>}
+    {due === interval ? <strong>{text.auditPending}</strong>
+      : history.change && <strong>{text.auditChanges[history.change]}</strong>}
     <div className="candidate-pair">
       <CandidateHistory label={text.queueObserved} candidate={history.observed} text={text} />
       <CandidateHistory label={text.queueSimulation} candidate={history.simulation} text={text} />
