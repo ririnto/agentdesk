@@ -146,11 +146,14 @@ try {
     (Field 'Agent label').SetValue('Notes')
     Invoke-Button 'Start MCP session'
     Invoke-Button 'Use workspace draft'
-    $null = Field 'Agent request' $linkedMessage
+    $request = 'Verify the linked review. ' * 400 + 'End of request.'
+    (Field 'Agent request' $linkedMessage).SetValue($request)
+    $null = Field 'Agent request' $request
     Invoke-Button 'Archive and close'
     $null = Find-Control ([ControlType]::Button) 'Cancel' -Focused
     Invoke-Button 'Archive and close'
-    $null = Find-Control ([ControlType]::Button) 'Notes*'
+    $null = Find-Control ([ControlType]::Text) 'Compression verified.'
+    Write-Host 'WebView2: verified compression before restart.'
     if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
     if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
     if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
@@ -165,7 +168,7 @@ try {
     $null = Find-Control ([ControlType]::Button) 'Restored*1'
     Invoke-Button 'Notes*'
     Invoke-Button 'Continue in new session'
-    $null = Field 'Agent request' $linkedMessage
+    $null = Field 'Agent request' $request
     Write-Host 'WebView2: verified archived request after restart and continued in a new session.'
     Invoke-Button 'Workspace'
     $null = Field 'Request draft' $linkedMessage

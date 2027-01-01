@@ -298,6 +298,13 @@ linked checkout. Cancel must preserve its unsaved edit and return focus to
 Delete draft. Confirm must return focus to Session drafts and restore the
 linked default, which must also survive a process restart.
 
+The three desktop checks copy the linked draft into a managed session and
+edit the request independently. They wait for verified compression before
+closing the process. After restart, unarchive and continue must recover the
+entire edited request in a new session, not the shorter workspace draft.
+The browser course separately checks completed and failed tool calls without
+replaying them or exposing call arguments in the compressed record.
+
 - Linux WebKitGTK: Debian 13, software-rendered X11.
   Verified keyboard and graph selection, draft isolation and restart, Korean
   labels, and compact and 2× layouts.

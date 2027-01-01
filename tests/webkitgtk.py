@@ -68,6 +68,8 @@ def check_confirmation(wait, draft, message):
 
 
 def session_history(wait, message, restore=False):
+    request = message + ' Verify the linked review.' * 400
+
     def press(label):
         target = (By.XPATH, f"//button[normalize-space(.)='{label}']")
         wait.until(expected.element_to_be_clickable(target)).send_keys(Keys.SPACE)
@@ -77,22 +79,28 @@ def session_history(wait, message, restore=False):
         agent = wait.until(expected.element_to_be_clickable((By.NAME, 'agent')))
         agent.send_keys('Notes', Keys.ENTER)
         press('Use workspace draft')
+        editor = wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, '.run-form textarea')))
+        assert editor.get_property('value') == message
+        editor.send_keys(Keys.END, request[len(message):])
+        assert editor.get_property('value') == request
         press('Archive and close')
         confirm = (By.CSS_SELECTOR, 'dialog[open] button.primary')
         wait.until(expected.element_to_be_clickable(confirm)).send_keys(Keys.SPACE)
-        wait.until(expected.visibility_of_element_located((By.CSS_SELECTOR, '.history-rows button')))
+        verified = (By.XPATH, "//*[@role='status' and .='Compression verified.']")
+        wait.until(expected.visibility_of_element_located(verified))
+        print('WebKitGTK: verified compression before restart.')
         return
     press('Session history')
     row = (By.CSS_SELECTOR, '.history-rows button')
     wait.until(expected.element_to_be_clickable(row)).send_keys(Keys.SPACE)
-    assert wait.until(expected.visibility_of_element_located((By.CSS_SELECTOR, '.saved-record pre'))).text == message
+    assert wait.until(expected.visibility_of_element_located((By.CSS_SELECTOR, '.saved-record pre'))).text == request
     press('Unarchive')
     restored = (By.XPATH, "//button[@aria-pressed='true' and normalize-space(.)='Restored · 1']")
     wait.until(expected.visibility_of_element_located(restored))
     wait.until(expected.element_to_be_clickable(row)).send_keys(Keys.SPACE)
     press('Continue in new session')
     draft = (By.CSS_SELECTOR, '.run-form textarea')
-    assert wait.until(expected.visibility_of_element_located(draft)).get_property('value') == message
+    assert wait.until(expected.visibility_of_element_located(draft)).get_property('value') == request
     press('Workspace')
     print('WebKitGTK: verified archived request after restart and continued in a new session.')
 
