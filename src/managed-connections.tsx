@@ -120,8 +120,9 @@ type SessionEditor = Editor & Launchers & {
   edit: (change: Partial<RequestBuffer>) => void;
 };
 
-function RunEvent({ms, label}: {ms: number; label: string}) {
-  return <li><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>{label}</li>;
+function RunEvent({ms, label, tool, failed}: {ms: number; label: string; tool?: string; failed?: boolean}) {
+  return <li data-failed={failed}><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>
+    <span>{tool && <code>{tool}</code>}{label}</span></li>;
 }
 
 function RunExchange({run,text,timeline,title,stop}: {
@@ -152,8 +153,12 @@ function RunExchange({run,text,timeline,title,stop}: {
         <ol>
           <RunEvent ms={0} label={labels.spawned} />
           {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}
+          {run.calls?.map(({ms,tool,succeeded},index) => <RunEvent key={index} ms={ms} tool={tool} failed={succeeded === false}
+            label={succeeded === null ? (run.state === "running" ? labels.awaitingResult : labels.noResult)
+              : succeeded ? labels.toolSuccess : labels.toolFailure} />)}
           {run.finished_ms !== null && <RunEvent ms={run.finished_ms} label={labels.states[run.state]} />}
         </ol>
+        {run.omitted_calls > 0 && <p>{labels.omittedCalls(run.omitted_calls)}</p>}
         {run.finished_ms !== null && run.attached_ms === null && <p>{labels.noAttachment}</p>}
       </details>
     </article>;

@@ -22,6 +22,19 @@ const skillExposure = new Set();
 let allowedSkill = false;
 let directTools;
 let combined;
+function script(request,args) {
+  if (request.includes('Recover after error')) return `
+    await tools.mcp__agentdesk__measure({action:'rejected',detail:'private argument'});
+    text('Handled');`;
+  if (request.includes('Batch measurements')) return `
+    for(let i=0;i<33;i++) await tools.mcp__agentdesk__measure({action:'pid'});
+    text('Batch complete');`;
+  return `
+    const visible = Object.keys(tools).sort();
+    const a = await tools.mcp__agentdesk__measure(${args});
+    const b = await tools.mcp__agentdesk__measure({action:'pid'});
+    text({visible, values:[a,b].map(reply=>reply.content[0].text)});`;
+}
 const api = createServer(async (req,res) => {
   const codex = req.url === '/v1/responses';
   if (!codex && !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
@@ -39,26 +52,23 @@ const api = createServer(async (req,res) => {
   if (codex && raw.includes('Include repository totals in the result.')) allowedSkill = true;
   const tool = codex ? 'mcp__agentdesk' : 'mcp__agentdesk__measure';
   const history=codex?body.input:body.messages;
+  const request=JSON.stringify(history.filter(item=>item.role==='user').map(item=>item.content));
   const result=codex ? history.find(item => item.type===(composed?'custom_tool_call_output':'function_call_output'))?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
   const done=Boolean(result);
   if (done) {
-    if(composed) combined = JSON.parse(result.at(-1).text);
+    if(composed && request.includes('Combine two measurements.')) combined = JSON.parse(result.at(-1).text);
     const [start]=await events();
     if (result.some(block=>block.text===String(start.pid))) results.add(provider);
   }
-  const hold=history.some(item=>item.role==='user' && JSON.stringify(item.content).includes('Wait for cancellation'));
+  const hold=request.includes('Wait for cancellation');
   const args=JSON.stringify({action:hold?'hold':'pid'});
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
   const send=(type,payload={})=>res.write(`event: ${type}\ndata: ${JSON.stringify({type,...payload})}\n\n`);
   if(codex){
     send('response.created',{response:{id:'resp_'+done}});
-    const skip = composed && raw.includes('No script needed');
+    const skip = composed && request.includes('No script needed');
     const item=done || skip ? {type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:skip?'No script.':'Measured.'}]}
-      : composed ? {type:'custom_tool_call',name:'exec',call_id:'call_1',id:'fc_1',input:`
-        const visible = Object.keys(tools).sort();
-        const a = await tools.mcp__agentdesk__measure(${args});
-        const b = await tools.mcp__agentdesk__measure({action:'pid'});
-        text({visible, values:[a,b].map(reply=>reply.content[0].text)});`}
+      : composed ? {type:'custom_tool_call',name:'exec',call_id:'call_1',id:'fc_1',input:script(request,args)}
       : {type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
     send('response.output_item.added',{item,output_index:0});
     send('response.output_item.done',{item,output_index:0});
@@ -172,11 +182,12 @@ Include repository totals in the result.
     const timeline = exchange.getByText('Run timeline',{exact:true});
     await timeline.press('Enter',{timeout:4000});
     const events = exchange.getByRole('listitem');
-    assert.equal(await events.count(),3);
+    assert.equal(await events.count(),4);
     assert.match(await events.nth(1).innerText(),/MCP attached/);
+    assert.match(await events.nth(2).innerText(),/measure.*Succeeded/s);
     assert.match(await events.last().innerText(),/Completed/);
     const times = (await events.locator('time').allTextContents()).map(value=>parseInt(value,10));
-    assert.ok(times[0]===0 && times[1]>0 && times[2]>=times[1]);
+    assert.ok(times[0]===0 && times[1]>0 && times[2]>=times[1] && times[3]>=times[2]);
     assert.ok(await timeline.evaluate(node=>node===document.activeElement));
     await timeline.press('Enter');
   }
@@ -210,7 +221,7 @@ Include repository totals in the result.
   await codexRun.press('Enter');
   const opened = panel.getByRole('article',{name:'Latest run'});
   await opened.getByText(request('codex'),{exact:true}).waitFor({timeout:4000});
-  assert.equal(await opened.getByRole('listitem').count(),3);
+  assert.equal(await opened.getByRole('listitem').count(),4);
   const summary = opened.getByText('Run timeline',{exact:true});
   assert.ok(await summary.evaluate(node=>node===document.activeElement));
   await summary.press('Enter');
@@ -231,6 +242,7 @@ Include repository totals in the result.
   await compact.getByText(request('claude'),{exact:true}).waitFor();
   await page.getByText(/Claude Code 비대화형 실행/).waitFor();
   await compact.getByText('실행 타임라인',{exact:true}).press('Enter');
+  await compact.getByRole('listitem').filter({hasText:/measure.*성공/s}).waitFor();
   await compact.getByRole('listitem').filter({hasText:'MCP 연결'}).waitFor();
   assert.ok(await compact.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
   if(process.env.EVIDENCE_DIR) await compact.screenshot({path:join(process.env.EVIDENCE_DIR,'native-compact.png')});
@@ -308,6 +320,7 @@ Include repository totals in the result.
   await page.getByRole('heading',{name:'work',exact:true}).waitFor();
   await runs.getByRole('button',{name:/claude.*Running/i}).press('Enter');
   await opened.getByRole('listitem').filter({hasText:'MCP attached'}).waitFor();
+  await opened.getByRole('listitem').filter({hasText:/measure.*Awaiting result/s}).waitFor();
   await summary.press('Enter');
   await search.fill('no matching session');
   assert.equal(await matches.count(),0);
@@ -319,6 +332,7 @@ Include repository totals in the result.
   const stopped = panel.getByRole('article',{name:'Latest run'});
   await stopped.getByText('Run timeline',{exact:true}).press('Enter');
   assert.match(await stopped.getByRole('listitem').last().innerText(),/Stopped/);
+  assert.match(await stopped.getByRole('listitem').nth(2).innerText(),/measure.*No result observed/s);
   assert.ok(await stopped.getByText('Wait for cancellation',{exact:true}).isVisible());
   assert.equal(await stopped.getByText('Measured.',{exact:true}).count(),0);
   await writeFile(join(work,'.fixture-exit'),'');
@@ -350,7 +364,7 @@ Include repository totals in the result.
   assert.equal(await archived.count(),3);
   await archived.first().getByText('Measured.',{exact:true}).waitFor();
   await archived.nth(1).getByText('Wait for cancellation',{exact:true}).waitFor();
-  await archived.last().getByText('Run failed',{exact:true}).waitFor();
+  await archived.last().getByRole('status').filter({hasText:'Run failed'}).waitFor();
   await archived.last().getByText('Run timeline',{exact:true}).press('Enter');
   await archived.last().getByText('No MCP attachment observed.',{exact:true}).waitFor();
   await history.getByRole('button',{name:'Close history'}).press('Enter');
@@ -392,6 +406,8 @@ Include repository totals in the result.
   const pid=String((await events())[0].pid);
   assert.deepEqual(combined,{visible:directTools,values:[pid,pid]});
   assert.equal((await events()).filter(e=>e.event==='tools/call').length,5);
+  await summary.press('Enter');
+  assert.equal(await opened.getByRole('listitem').filter({hasText:/measure.*Succeeded/s}).count(),2);
   if(process.env.EVIDENCE_DIR) await opened.screenshot({path:join(process.env.EVIDENCE_DIR,'codex-composed.png')});
   await page.setViewportSize({width:360,height:700});
   await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
@@ -413,7 +429,22 @@ Include repository totals in the result.
   await compose('No script needed');
   await panel.getByText('No script.',{exact:true}).waitFor({timeout:12000});
   await panel.getByText('Code Mode requested. No completed exec call observed.',{exact:true}).waitFor();
-  const held=waitForCalls(6);
+  await summary.press('Enter');
+  assert.equal(await opened.getByRole('listitem').count(),3);
+  await compose('Recover after error');
+  await opened.getByText('Measured.',{exact:true}).waitFor();
+  await summary.press('Enter');
+  await opened.getByRole('listitem').filter({hasText:/measure.*Failed/s}).waitFor();
+  assert.match(await opened.getByRole('listitem').last().innerText(),/Completed/);
+  const failedEvidence = (await dispatch({kind:'snapshot'})).managed_mcp.sessions[0].run;
+  assert.doesNotMatch(JSON.stringify(failedEvidence),/private argument|private failure detail/);
+  if(process.env.EVIDENCE_DIR) await opened.screenshot({path:join(process.env.EVIDENCE_DIR,'tool-error.png')});
+  await compose('Batch measurements');
+  await opened.getByText('Measured.',{exact:true}).waitFor();
+  await summary.press('Enter');
+  await opened.getByText('Additional MCP calls not shown: 1',{exact:true}).waitFor();
+  assert.equal(await opened.getByRole('listitem').filter({hasText:/measure.*Succeeded/s}).count(),32);
+  const held=waitForCalls(40);
   await compose('Wait for cancellation');
   await held;
   await panel.getByRole('button',{name:'Stop run'}).press('Enter');
@@ -422,12 +453,15 @@ Include repository totals in the result.
   assert.equal(skillExposure.size,0);
   await mode.press('Space');
   await archive();
-  await history.getByRole('button',{name:/codex.*Runs: 4/i}).press('Enter');
+  const codexRecord=history.getByRole('button',{name:/codex.*Runs: 6/i});
+  await codexRecord.press('Enter');
   await archived.nth(1).getByText('Codex reported an exec call.').waitFor();
-  assert.equal(await archived.getByText('Codex reported an exec call.').count(),1);
+  assert.equal(await archived.getByText('Codex reported an exec call.').count(),3);
+  await archived.nth(3).getByText('Run timeline',{exact:true}).press('Enter');
+  await archived.nth(3).getByRole('listitem').filter({hasText:/measure.*Failed/s}).waitFor();
   await history.getByRole('button',{name:'Unarchive',exact:true}).press('Enter');
   await history.getByRole('button',{name:/Restored · 1/,pressed:true}).waitFor();
-  await history.getByRole('button',{name:/codex.*Runs: 4/i}).press('Enter');
+  await codexRecord.press('Enter');
   await history.getByRole('button',{name:'Continue in new session'}).press('Enter');
   await mode.waitFor();
   assert.ok(!await mode.isChecked() && await mode.isDisabled() && await runButton.isDisabled());
@@ -439,8 +473,8 @@ Include repository totals in the result.
   const records=await events();
   assert.equal(records.filter(e=>e.event==='start').length,1);
   const calls=records.filter(e=>e.event==='tools/call');
-  assert.equal(calls.length,6);
-  assert.equal(new Set(calls.map(e=>e.id)).size,6);
+  assert.equal(calls.length,40);
+  assert.equal(new Set(calls.map(e=>e.id)).size,calls.length);
   assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,2);
   assert.equal(records.at(-1).event,'eof');
   console.log('Passed direct and nested calls, matching tool visibility, cancellation, historical receipts and final release.');

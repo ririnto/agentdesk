@@ -83,6 +83,13 @@ The desktop shows the last submitted request and its outcome, including the fina
 Open **Run timeline** to see host elapsed milliseconds from process launch to
 MCP attachment and the terminal result after cleanup. Only observed events
 appear. Attachment is not evidence of tool invocation or continuing connectivity.
+The timeline lists the first 32 granted calls the AgentDesk relay accepted
+for this run, then counts further calls. Times mark acceptance, not completion.
+Each row shows the observed outcome independently of the final answer. A
+tool error can coexist with a completed run. **No result observed** means
+the run ended without a recorded outcome, not that the tool did nothing.
+These rows do not capture built-in tools or distinguish which script, if any,
+issued a request. Older records have no relay rows.
 Prior run timelines and call summaries stay in memory until the session ends.
 Only [Archive and close](session-archive.md) saves them to disk.
 In **Workspace**, **Latest runs by session** lists the active worktree's

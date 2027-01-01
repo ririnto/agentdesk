@@ -9,7 +9,10 @@ existing storage, independent of this history.
 
 The record includes the agent label, ordered native exchanges with their
 observed timing, separate call summaries, selected provider and request editor
-text. A cancellation request isn't proof of a tool rollback. The live view
+text. Each native exchange can include a Code Mode receipt and the first 32
+relay calls (tool name, elapsed time and observed outcome), plus an overflow
+count. These are not new permissions or replayable requests.
+A cancellation request isn't proof of a tool rollback. The live view
 shows the latest exchange. Retention starts with this version; exchanges
 already discarded by earlier versions cannot be recovered. To bound memory,
 start a new session after archiving if the retained history reaches 128 prior

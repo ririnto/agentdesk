@@ -163,7 +163,12 @@ export type ManagedServer = {
   connection: { id: string; tools: string[]; allowed: string[]; closed: boolean; protocol: string; consumers: number } | null;
 };
 export type NativeProvider = "codex" | "claude";
-export type NativeRun = { id: string; prompt: string; provider: NativeProvider; server: string; attached_ms: number | null; finished_ms: number | null; code_mode?: "requested" | "exec_reported" } & (
+export type NativeRun = {
+  id: string; prompt: string; provider: NativeProvider; server: string;
+  attached_ms: number | null; finished_ms: number | null; code_mode?: "requested" | "exec_reported";
+  calls?: { ms: number; tool: string; succeeded: boolean | null }[];
+  omitted_calls: number;
+} & (
   | { state: "running" | "timed_out" | "failed" | "stopped" }
   | { state: "completed"; answer: string }
 );

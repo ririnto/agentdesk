@@ -78,10 +78,57 @@ pub struct RunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_mode: Option<CodeMode>,
     pub server: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<RelayCall>,
+    #[serde(default)]
+    pub omitted_calls: usize,
     pub attached_ms: Option<u128>,
     pub finished_ms: Option<u128>,
     #[serde(flatten)]
     pub outcome: Outcome,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RelayCall {
+    pub ms: u128,
+    pub tool: String,
+    pub succeeded: Option<bool>,
+}
+
+pub(super) struct Trace {
+    state: watch::Sender<RunView>,
+    started: Instant,
+}
+
+impl Trace {
+    pub(super) fn begin(&self, tool: &str) -> Option<(&Self, usize)> {
+        let mut slot = None;
+        self.state.send_modify(|run| {
+            if !matches!(run.outcome, Outcome::Running) {
+                return;
+            }
+            // Bound retained evidence across 128 prior exchanges, not the calls themselves.
+            if run.calls.len() == 32 {
+                run.omitted_calls += 1;
+                return;
+            }
+            slot = Some((self, run.calls.len()));
+            run.calls.push(RelayCall {
+                ms: self.started.elapsed().as_millis(),
+                tool: tool.to_owned(),
+                succeeded: None,
+            });
+        });
+        slot
+    }
+
+    pub(super) fn finish(&self, index: usize, succeeded: bool) {
+        self.state.send_modify(|run| {
+            if matches!(run.outcome, Outcome::Running) {
+                run.calls[index].succeeded = Some(succeeded);
+            }
+        });
+    }
 }
 
 pub(super) struct Run {
@@ -92,7 +139,7 @@ pub(super) struct Run {
 async fn serve(
     listener: TcpListener,
     key: String,
-    agent: Agent,
+    mut agent: Agent,
     state: &watch::Sender<RunView>,
     started: Instant,
 ) -> io::Result<()> {
@@ -108,6 +155,10 @@ async fn serve(
         }
     };
     drop(listener);
+    agent.trace = Some(Trace {
+        state: state.clone(),
+        started,
+    });
     let service = agent.serve(stream).await.map_err(io::Error::other)?;
     state.send_modify(|run| run.attached_ms = Some(started.elapsed().as_millis()));
     service.waiting().await.map_err(io::Error::other)?;
@@ -329,6 +380,8 @@ pub(super) async fn launch(
         provider,
         code_mode: mode,
         server: agent.server.clone(),
+        calls: Vec::new(),
+        omitted_calls: 0,
         attached_ms: None,
         finished_ms: None,
         outcome: Outcome::Running,
