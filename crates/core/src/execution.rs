@@ -103,8 +103,9 @@ pub struct TrialReceipt<'a> {
     pub outcome: TrialOutcome,
     pub wall_time_ms: NonZeroU64,
     pub peak_memory_bytes: NonZeroU64,
-    pub tokens: u64,
-    pub cost_micros: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_micros: Option<u64>,
     pub tool_calls: u64,
 }
 
@@ -130,6 +131,49 @@ pub enum EvaluationRejection {
 #[derive(Debug)]
 pub struct Qualification<'a> {
     plan: &'a EvaluationPlan<'a>,
+    pairs: Vec<FixturePair<'a>>,
+}
+
+impl<'a> Qualification<'a> {
+    pub fn pairs(&self) -> &[FixturePair<'a>] {
+        &self.pairs
+    }
+}
+
+#[derive(Debug)]
+pub struct FixturePair<'a> {
+    pub fixture: &'a str,
+    pub shell: ArmTotals,
+    pub structured: ArmTotals,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArmTotals {
+    pub wall_time_ms: u128,
+    pub input_tokens: u128,
+    pub output_tokens: u128,
+    pub cost_micros: u128,
+    pub tool_calls: u128,
+    pub peak_memory_bytes: u64,
+}
+
+impl ArmTotals {
+    fn measure([a, b]: [&TrialReceipt<'_>; 2]) -> Result<Self, EvaluationRejection> {
+        let sum = |x: u64, y: u64| u128::from(x) + u128::from(y);
+        let cost = |receipt: &TrialReceipt<'_>| {
+            receipt
+                .cost_micros
+                .ok_or(EvaluationRejection::MissingOrMismatchedReceipt)
+        };
+        Ok(Self {
+            wall_time_ms: sum(a.wall_time_ms.get(), b.wall_time_ms.get()),
+            input_tokens: sum(a.input_tokens, b.input_tokens),
+            output_tokens: sum(a.output_tokens, b.output_tokens),
+            cost_micros: sum(cost(a)?, cost(b)?),
+            tool_calls: sum(a.tool_calls, b.tool_calls),
+            peak_memory_bytes: a.peak_memory_bytes.max(b.peak_memory_bytes).get(),
+        })
+    }
 }
 
 /// The coordinator holds the assignment and gives graders only the blinded slots.
@@ -191,8 +235,11 @@ impl<'a> Evaluation<'a> {
         if receipts.iter().any(|receipt| {
             receipt.wall_time_ms > boundary.time_limit_ms
                 || receipt.peak_memory_bytes > boundary.memory_limit_bytes
-                || receipt.tokens > boundary.token_limit.get()
-                || receipt.cost_micros > boundary.cost_limit_micros.get()
+                || u128::from(receipt.input_tokens) + u128::from(receipt.output_tokens)
+                    > u128::from(boundary.token_limit.get())
+                || receipt
+                    .cost_micros
+                    .is_some_and(|cost| cost > boundary.cost_limit_micros.get())
         }) {
             return Err(BoundaryExceeded);
         }
@@ -205,30 +252,42 @@ impl<'a> Evaluation<'a> {
             return Err(QualityGate);
         }
 
-        for [first, second, third, fourth] in receipts.as_chunks::<4>().0 {
+        if receipts
+            .iter()
+            .any(|r| r.input_tokens == 0 || r.output_tokens == 0 || r.tool_calls == 0)
+        {
+            return Err(MissingOrMismatchedReceipt);
+        }
+        let mut pairs = Vec::with_capacity(plan.fixtures.len());
+        for (&fixture, [first, second, third, fourth]) in
+            plan.fixtures.iter().zip(receipts.as_chunks::<4>().0)
+        {
             let (shell, structured) = if first.slot.arm == self.shell_first {
                 ([first, fourth], [second, third])
             } else {
                 ([second, third], [first, fourth])
             };
-            let wall = |[one, two]: [&TrialReceipt<'_>; 2]| {
-                u128::from(one.wall_time_ms.get()) + u128::from(two.wall_time_ms.get())
-            };
-            let peak = |[one, two]: [&TrialReceipt<'_>; 2]| {
-                u128::from(one.peak_memory_bytes.max(two.peak_memory_bytes).get())
-            };
+            let shell = ArmTotals::measure(shell)?;
+            let structured = ArmTotals::measure(structured)?;
             let allowed_wall =
                 u128::from(100 - plan.gates.minimum_wall_time_improvement_percent.get());
-            if wall(shell) * 100 > wall(structured) * allowed_wall {
+            if shell.wall_time_ms * 100 > structured.wall_time_ms * allowed_wall {
                 return Err(WallTimeGate);
             }
             let allowed_peak = 100 + u128::from(plan.gates.maximum_peak_memory_increase_percent);
-            if peak(shell) * 100 > peak(structured) * allowed_peak {
+            if u128::from(shell.peak_memory_bytes) * 100
+                > u128::from(structured.peak_memory_bytes) * allowed_peak
+            {
                 return Err(MemoryGate);
             }
+            pairs.push(FixturePair {
+                fixture,
+                shell,
+                structured,
+            });
         }
 
-        Ok(Qualification { plan })
+        Ok(Qualification { plan, pairs })
     }
 }
 

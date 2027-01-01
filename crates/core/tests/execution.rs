@@ -40,8 +40,9 @@ fn receipts<'a>(
             wall_time_ms: NonZero::new(if slot.arm == BlindArm::A { 90 } else { 100 }).unwrap(),
             peak_memory_bytes: NonZero::new(if slot.arm == BlindArm::A { 105 } else { 100 })
                 .unwrap(),
-            tokens: 2_000,
-            cost_micros: 60,
+            input_tokens: 1_700,
+            output_tokens: 300,
+            cost_micros: Some(60),
             tool_calls: 12,
         })
         .collect()
@@ -94,6 +95,79 @@ fn chooses_shell_first_only_for_the_qualified_plan_and_supported_runner() {
 }
 
 #[test]
+fn successful_trials_must_exercise_the_tool_interface() {
+    let plan = fixture_plan();
+    let evaluation = Evaluation::new(&plan, BlindArm::A);
+    let mut runs = receipts(&plan, &evaluation);
+    runs[3].tool_calls = 0;
+    assert_eq!(
+        evaluation.qualify(&runs).unwrap_err(),
+        EvaluationRejection::MissingOrMismatchedReceipt
+    );
+    runs[3].tool_calls = 1;
+    runs[3].cost_micros = None;
+    assert_eq!(
+        evaluation.qualify(&runs).unwrap_err(),
+        EvaluationRejection::MissingOrMismatchedReceipt
+    );
+    runs[3].cost_micros = Some(0);
+    assert_eq!(
+        evaluation.qualify(&runs).unwrap().pairs()[0]
+            .shell
+            .cost_micros,
+        60
+    );
+    runs[3].output_tokens = 0;
+    assert_eq!(
+        evaluation.qualify(&runs).unwrap_err(),
+        EvaluationRejection::MissingOrMismatchedReceipt
+    );
+}
+
+#[test]
+fn measured_pairs_follow_the_blind_assignment_and_use_the_larger_peak() {
+    let plan = fixture_plan();
+    for shell in [BlindArm::A, BlindArm::B] {
+        let evaluation = Evaluation::new(&plan, shell);
+        let mut runs = receipts(&plan, &evaluation);
+        for row in &mut runs {
+            let first = row.slot.arm == shell;
+            row.wall_time_ms = NonZero::new(if first { 80 } else { 100 }).unwrap();
+            row.peak_memory_bytes = NonZero::new(if first {
+                90 + row.slot.ordinal as u64
+            } else {
+                100
+            })
+            .unwrap();
+            row.tool_calls = if first { 2 } else { 5 };
+        }
+        let evidence = evaluation.qualify(&runs).unwrap();
+        assert_eq!(evidence.pairs().len(), 2);
+        for (index, pair) in evidence.pairs().iter().enumerate() {
+            assert_eq!(pair.fixture, plan.fixtures[index]);
+            assert_eq!(pair.structured.tool_calls, 10);
+            let peak = match (shell, index) {
+                (BlindArm::A, 0) => 93,
+                (BlindArm::B, 0) => 92,
+                (BlindArm::A, _) => 96,
+                (BlindArm::B, _) => 97,
+            };
+            assert_eq!(
+                pair.shell,
+                ArmTotals {
+                    wall_time_ms: 160,
+                    input_tokens: 3400,
+                    output_tokens: 600,
+                    cost_micros: 120,
+                    tool_calls: 4,
+                    peak_memory_bytes: peak
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn requires_a_complete_ordered_matrix_under_the_same_boundary() {
     use EvaluationRejection::*;
 
@@ -118,7 +192,9 @@ fn requires_a_complete_ordered_matrix_under_the_same_boundary() {
         MissingOrMismatchedReceipt
     );
     runs[3].scope = &plan.scope;
-    runs[3].tokens = plan.scope.boundary.token_limit.get() + 1;
+    runs[3].input_tokens = plan.scope.boundary.token_limit.get();
+    assert_eq!(evaluation.qualify(&runs).unwrap_err(), BoundaryExceeded);
+    runs[3].input_tokens = u64::MAX;
     assert_eq!(evaluation.qualify(&runs).unwrap_err(), BoundaryExceeded);
 }
 
