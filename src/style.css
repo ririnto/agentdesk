@@ -445,6 +445,13 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .run-exchange { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
 .run-timeline { font-size: .875rem; }
 .run-timeline summary { cursor: pointer; font-weight: 600; }
+.run-usage { margin-block-start: 10px; padding: 10px 12px; border-radius: 8px; background: var(--paper); }
+.run-usage dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 4px 24px; margin: 0; }
+.run-usage dl div { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; overflow-wrap: anywhere; }
+.run-usage dt, .run-usage span { color: var(--muted); }
+.run-usage dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.run-estimate { grid-column: 1 / -1; }
+.run-usage span { display: block; margin-top: 4px; }
 .run-timeline ol { padding: 0; margin: 12px 0 4px 9px; }
 .run-timeline li { position: relative; display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); padding-inline-start: 18px; }
 .run-timeline li:not(:last-child) { padding-bottom: 10px; border-inline-start: 1px solid var(--border); }

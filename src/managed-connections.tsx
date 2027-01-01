@@ -130,6 +130,27 @@ function RunEvent({ms, label, tool, failed}: {ms: number; label: string; tool?: 
     <span>{tool && <code>{tool}</code>}{label}</span></li>;
 }
 
+function RunUsage({run, labels}: {run: NativeRun; labels: Copy["managed"]["usage"]}) {
+  const usage = run.state === "completed" ? run.usage : undefined;
+  const codex = run.provider === "codex";
+  return <div className="run-usage" role="group" aria-label={labels.title}>
+    <dl>
+      <div><dt>{labels.relay}</dt><dd>{run.relay_requests ?? labels.unknown}</dd></div>
+      {usage && <>
+        <div><dt>{labels.total}</dt><dd>{usage.total_tokens ?? labels.unknown}</dd></div>
+        <div><dt>{labels.input}</dt><dd>{usage.input_tokens ?? labels.unknown}</dd></div>
+        <div><dt>{labels.output}</dt><dd>{usage.output_tokens ?? labels.unknown}</dd></div>
+        <div><dt>{codex ? labels.cached : labels.reads}</dt><dd>{usage.cache_read_tokens ?? labels.unknown}</dd></div>
+        <div><dt>{codex ? labels.reasoning : labels.writes}</dt>
+          <dd>{(codex ? usage.reasoning_tokens : usage.cache_write_tokens) ?? labels.unknown}</dd></div>
+        {usage.estimated_usd !== null && <div className="run-estimate"><dt>{labels.estimate}</dt><dd>{usage.estimated_usd} USD</dd></div>}
+      </>}
+    </dl>
+    {usage?.quality === "partial" && <span>{labels.partial}</span>}
+    {!usage && run.state !== "running" && <span>{labels.unavailable}</span>}
+  </div>;
+}
+
 function RunExchange({run,text,timeline,title,stop}: {
   run: NativeRun; text: Copy; timeline?: Ref<HTMLDetailsElement>; title: string; stop?: () => void;
 }) {
@@ -155,6 +176,7 @@ function RunExchange({run,text,timeline,title,stop}: {
       </div>
       <details className="run-timeline" key={run.id} ref={timeline}>
         <summary>{labels.timeline}</summary>
+        <RunUsage run={run} labels={labels.usage} />
         <ol>
           <RunEvent ms={0} label={labels.spawned} />
           {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}

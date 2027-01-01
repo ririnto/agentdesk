@@ -90,6 +90,15 @@ tool error can coexist with a completed run. **No result observed** means
 the run ended without a recorded outcome, not that the tool did nothing.
 These rows do not capture built-in tools or distinguish which script, if any,
 issued a request. Older records have no relay rows.
+
+**Relay requests** counts all accepted requests, even after the list fills.
+It excludes built-in tools. After a run, the same panel shows available
+[client counters](execution-evaluation.md#native-accounting-preflight).
+Codex includes cached tokens in input and reasoning tokens in output.
+Claude reports cache reads and writes separately. Its USD estimate is not a
+bill. A partial breakdown can still have a known total. Missing evidence in
+interrupted or older runs does not mean zero usage.
+
 Prior run timelines and call summaries stay in memory until the session ends.
 Only [Archive and close](session-archive.md) saves them to disk.
 In **Workspace**, **Latest runs by session** lists the active worktree's
