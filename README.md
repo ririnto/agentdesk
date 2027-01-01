@@ -371,7 +371,8 @@ on the larger benchmark fixture.
 
 ### Compare topology and timeline interactions on macOS
 
-For a background measurement, follow the disposable build above. Before
+For a background measurement, follow the disposable build above. The probe
+requires existing Accessibility and event-posting access. Before
 `pnpm build:desktop`, run these steps inside the copy to keep the test
 window behind other windows. Use `--config src-tauri/background.json` in
 place of the inline configuration, not in addition to it.
@@ -397,11 +398,17 @@ of selectable nodes. Auto and On must create WebGL 2 for this qualification;
 an accessible fallback is not a successful accelerated run. Off uses SVG.
 Changing Git evidence rebuilds the scene without replacing its WebGL context.
 
-The runner times process launch to an accessible draft, topology activation
-to the selected draft, and switching from workspace-only activity to the
-oldest displayed Git commit. RSS is sampled with the timeline loaded.
-These are accessibility action and observation times, not physical key or
-display presentation times. WebKit may use GPU compositing even in Off mode.
+The runner checks keyboard focus, then sends synthetic Space events to the
+test process only. It refuses to send them if the app took foreground
+activation. Window focus alone does not control macOS app activation, so
+the desktop also respects the no-focus configuration at launch.
+
+The runner times process launch to an accessible draft, Space on a topology
+node to the selected draft, and Space on the Git filter to the oldest
+displayed commit. RSS is sampled with the timeline loaded. These timings
+include background event dispatch, accessibility traversal and polling,
+not physical key or display presentation times. Ready text can take most
+of a short interval to locate. WebKit may composite on the GPU even in Off mode.
 Neither the backend label nor a GPU process proves hardware presentation.
 
 ## Architecture

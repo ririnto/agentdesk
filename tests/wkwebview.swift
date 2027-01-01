@@ -67,6 +67,8 @@ func checkpoint(_ label: String) {
   guard readLine() == "continue" else { fail("coordinator stopped") }
 }
 if phase == "renderer" {
+  requireDraft("Saved outline")
+  checkpoint("ready")
   guard let target = NSRunningApplication(processIdentifier: pid),
     target.bundleIdentifier == "com.ririnto.agentdesk.wkcheck", CGPreflightPostEventAccess()
   else { fail("Requires existing event access and the test-only bundle") }
@@ -84,8 +86,6 @@ if phase == "renderer" {
       event.postToPid(pid)
     }
   }
-  requireDraft("Saved outline")
-  checkpoint("ready")
   let preference = CommandLine.arguments[4]
   let backend = preference == "Off" ? "SVG" : "WebGL 2"
   _ = control("AXStaticText", backend)
