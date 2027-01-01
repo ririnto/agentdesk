@@ -9,13 +9,14 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path "$env:APPDATA\com
     throw 'Run only on a fresh hosted Windows runner.'
 }
 
-function Find-Control($Type, $Name) {
+function Find-Control($Type, $Name, $ExpectedValue = $null) {
     $condition = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, $Type)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $controls = $window.FindAll([TreeScope]::Descendants, $condition)
         foreach ($control in $controls) {
             if ($control.Current.Name -like $Name -and $control.Current.IsEnabled) {
+                if ($null -ne $ExpectedValue -and $control.GetCurrentPattern([ValuePattern]::Pattern).Current.Value -cne $ExpectedValue) { continue }
                 Write-Host $Name ($control.GetSupportedPatterns().ProgrammaticName -join ', ')
                 return $control
             }
@@ -39,9 +40,24 @@ function Invoke-Button($Name) {
     }
 }
 
-function Field($Name) {
-    $edit = Find-Control ([ControlType]::Edit) $Name
+function Field($Name, $ExpectedValue = $null) {
+    $edit = Find-Control ([ControlType]::Edit) $Name $ExpectedValue
     return $edit.GetCurrentPattern([ValuePattern]::Pattern)
+}
+
+function Start-AgentDesk {
+    # Keep the process handle so Windows PowerShell can read ExitCode after shutdown.
+    $start = [Diagnostics.ProcessStartInfo]::new($Application)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $script:app = [Diagnostics.Process]::Start($start)
+    # The debug build starts as a console process before Tauri creates its window.
+    if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.HasExited -or $app.MainWindowTitle -eq 'AgentDesk' }, 15000)) {
+        throw 'Missing AgentDesk window'
+    }
+    if ($app.HasExited) { throw "AgentDesk exited during startup: $($app.ExitCode)" }
+    $script:window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+    Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
 }
 
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -55,14 +71,7 @@ try {
     git -C $repo worktree add -qb review $study
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
-    $app = Start-Process -FilePath $Application -NoNewWindow -PassThru
-    # The debug build starts as a console process before Tauri creates its window.
-    if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.HasExited -or $app.MainWindowTitle -eq 'AgentDesk' }, 15000)) {
-        throw 'Missing AgentDesk window'
-    }
-    if ($app.HasExited) { throw "AgentDesk exited during startup: $($app.ExitCode)" }
-    $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-    Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
+    Start-AgentDesk
     (Field 'Git worktree folder').SetValue($repo)
     Invoke-Button 'Open worktree'
     $null = Find-Control ([ControlType]::Button) 'coast main'
@@ -77,6 +86,22 @@ try {
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
     if ((Field 'Request draft').Current.Value -ne $message) { throw 'Original draft missing' }
     Write-Host 'WebView2: installed window opened linked Git worktrees and kept their drafts separate.'
+
+    Invoke-Button 'study review'
+    $linkedMessage = 'Compare the coastal review'
+    (Field 'Request draft' '').SetValue($linkedMessage)
+    Invoke-Button 'Save draft'
+    $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
+    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
+    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
+    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
+    $app.Dispose()
+    Start-AgentDesk
+    $null = Find-Control ([ControlType]::Button) 'study review'
+    $null = Field 'Request draft' $linkedMessage
+    Invoke-Button 'coast main'
+    $null = Field 'Request draft' $message
+    Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
 } finally {
     if ($app -and !$app.HasExited) {
         $null = $app.CloseMainWindow()
