@@ -139,6 +139,8 @@ function RunExchange({run,text,timeline,title,stop}: {
       </div>
       <div className="run-message">
         <strong>{text.launcherNames[run.provider]} <span>· {run.server}</span></strong>
+        {run.code_mode && <p>{run.code_mode === "exec_reported" ? labels.execReported
+          : run.state === "running" ? labels.modeRequested : labels.noExec}</p>}
         {run.state === "completed" && <pre dir="auto">{run.answer}</pre>}
         {run.state === "running" && stop && <div className="actions">
           <span>{run.attached_ms !== null ? labels.attached : labels.running}</span>
@@ -160,6 +162,7 @@ function RunExchange({run,text,timeline,title,stop}: {
 function Composer({ session, text, send, launchers, check, draft, buffer, edit, timeline }: SessionEditor) {
   const labels = text.managed;
   const { provider, prompt, lease } = buffer;
+  const [codeMode, setCodeMode] = useState(false);
   const [consent, approve] = useState(false);
   const launcher = launchers.find(item => item.launcher === provider);
   const choices = session.servers.flatMap(({ name, connection }) => connection && !connection.closed && connection.allowed.length ? [{name, ...connection}] : []);
@@ -177,12 +180,13 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit, 
     {run?.state !== "running" && <form className="run-form" onSubmit={event => {
       event.preventDefault();
       if (!selected || !consent) return;
-      send({kind:"launch",id:selected.id,provider,prompt,consent});
+      send({kind:"launch",id:selected.id,provider,prompt,consent,code_mode:codeMode});
+      setCodeMode(false);
       approve(false);
     }}>
       <h3>{labels.request}</h3>
       <div className="actions">
-        <label>{labels.provider} <select value={provider} onChange={event => { edit({provider: event.currentTarget.value as NativeProvider}); approve(false); }}>
+        <label>{labels.provider} <select value={provider} onChange={event => { edit({provider: event.currentTarget.value as NativeProvider}); setCodeMode(false); approve(false); }}>
           <option value="codex">Codex</option><option value="claude">Claude Code</option>
         </select></label>
         <button type="button" disabled={!draft} onClick={() => {edit({prompt:draft}); approve(false);}}>{labels.useDraft}</button>
@@ -198,6 +202,11 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit, 
         <span>{text.launcherStates[launcher?.state ?? "unchecked"]}</span>
         <button type="button" onClick={check}>{text.checkLaunchers}</button>
       </div>}
+      {provider === "codex" ? <>
+        <label className="provider-consent"><input type="checkbox" checked={codeMode} disabled={launcher?.state !== "found" || !selected}
+          onChange={event => { setCodeMode(event.currentTarget.checked); approve(false); }} />{labels.codeMode}</label>
+        {codeMode && <p>{labels.modeHelp}</p>}
+      </> : <p>{labels.modeUnavailable}</p>}
       <p>{labels.runHelp}</p>
       <label className="provider-consent"><input type="checkbox" checked={consent} disabled={!selected || launcher?.state !== "found" || !prompt.trim()} onChange={event => approve(event.currentTarget.checked)} />{labels.trust}</label>
       <button className="primary" disabled={!consent}>{labels.launch}</button>

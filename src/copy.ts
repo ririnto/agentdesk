@@ -168,6 +168,10 @@ const en = {
   managed: {
     sessions: "Sessions", request: "Agent request", useDraft: "Use workspace draft", launch: "Run agent", stop: "Stop run", provider: "Provider", tools: "Approved tools", choose: "Connect a server and allow at least one tool to launch an agent.",
     trust: "I trust this worktree and executable. Send this request and tool results to the provider using my API key. Approved tools can change data.",
+    codeMode: "Request Codex Code Mode (experimental)", modeRequested: "Code Mode requested.",
+    modeHelp: "For this run, ask Codex to let the model combine tool calls in JavaScript. Existing grants still apply. The CLI may reject or not use this option.",
+    modeUnavailable: "Code Mode is unavailable in Claude Code’s noninteractive runs.",
+    execReported: "Codex reported an exec call.", noExec: "Code Mode requested. No completed exec call observed.",
     archive: "Archive and close", archiveTitle: "Save this session locally?",
     archiveNotice: "Saves requests, answers, call summaries and the unsent request as readable local data. Closes this session and releases connections. No provider record changes.",
     finishFirst: "Finish or stop active work before archiving.", history: "Session history", hide: "Close history", archived: "Archived", restored: "Restored",
@@ -438,6 +442,10 @@ const ko: typeof en = {
   managed: {
     sessions: "세션", request: "에이전트 요청", useDraft: "작업 공간 초안 사용", launch: "에이전트 실행", stop: "실행 중지", provider: "공급자", tools: "승인된 도구", choose: "에이전트를 실행하려면 서버에 연결하고 도구를 하나 이상 허용하세요.",
     trust: "이 워크트리와 실행 파일을 신뢰합니다. 내 API 키로 요청과 도구 결과를 공급자에게 전송합니다. 허용한 도구는 데이터를 변경할 수 있습니다.",
+    codeMode: "Codex 코드 모드 요청(실험적)", modeRequested: "코드 모드를 요청했습니다.",
+    modeHelp: "이번 실행에서 모델이 JavaScript로 도구 호출을 조합할 수 있도록 Codex에 요청합니다. 기존 권한이 유지됩니다. CLI가 요청을 거절하거나 사용하지 않을 수 있습니다.",
+    modeUnavailable: "Claude Code 비대화형 실행에서는 코드 모드를 사용할 수 없습니다.",
+    execReported: "Codex가 exec 호출을 보고했습니다.", noExec: "코드 모드를 요청했지만 완료된 exec 호출은 확인되지 않았습니다.",
     archive: "보관 후 닫기", archiveTitle: "이 세션을 로컬에 저장할까요?",
     archiveNotice: "요청, 응답, 호출 요약 및 미전송 요청을 로컬에 암호화하지 않고 저장합니다. 세션을 닫고 연결을 해제합니다. 공급자 기록은 변경하지 않습니다.",
     finishFirst: "보관하기 전에 진행 중인 작업을 완료하거나 중지하세요.", history: "세션 기록", hide: "기록 닫기", archived: "보관됨", restored: "복원됨",

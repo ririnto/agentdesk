@@ -76,6 +76,8 @@ pub enum Operation {
     Launch {
         id: String,
         provider: native::Provider,
+        #[serde(default)]
+        code_mode: bool,
         prompt: String,
         consent: bool,
     },
@@ -335,6 +337,7 @@ impl Desktop {
             Operation::Launch {
                 id: lease,
                 provider,
+                code_mode,
                 prompt,
                 consent,
             } => {
@@ -349,6 +352,7 @@ impl Desktop {
                 let agent = broker.agent(session, &lease)?;
                 let run = runtime.block_on(native::launch(
                     provider,
+                    code_mode,
                     launchers,
                     &session.workspace,
                     agent,

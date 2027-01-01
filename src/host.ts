@@ -163,13 +163,13 @@ export type ManagedServer = {
   connection: { id: string; tools: string[]; allowed: string[]; closed: boolean; protocol: string; consumers: number } | null;
 };
 export type NativeProvider = "codex" | "claude";
-export type NativeRun = { id: string; prompt: string; provider: NativeProvider; server: string; attached_ms: number | null; finished_ms: number | null } & (
+export type NativeRun = { id: string; prompt: string; provider: NativeProvider; server: string; attached_ms: number | null; finished_ms: number | null; code_mode?: "requested" | "exec_reported" } & (
   | { state: "running" | "timed_out" | "failed" | "stopped" }
   | { state: "completed"; answer: string }
 );
 export type McpOperation =
   | { kind: "archive"; consent: true; draft: string; provider: NativeProvider }
-  | { kind: "launch"; provider: NativeProvider; id: string; prompt: string; consent: boolean }
+  | { kind: "launch"; provider: NativeProvider; id: string; prompt: string; consent: boolean; code_mode: boolean }
   | { kind: "stop"; run: string }
   | { kind: "define"; name: string; scope: McpScope; definition: McpDefinition }
   | { kind: "remove"; name: string; revision: string }

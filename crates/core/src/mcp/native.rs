@@ -53,6 +53,13 @@ pub enum Provider {
     Claude,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeMode {
+    Requested,
+    ExecReported,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
@@ -68,6 +75,8 @@ pub struct RunView {
     pub id: String,
     pub prompt: String,
     pub provider: Provider,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode: Option<CodeMode>,
     pub server: String,
     pub attached_ms: Option<u128>,
     pub finished_ms: Option<u128>,
@@ -108,6 +117,7 @@ async fn serve(
 impl Provider {
     fn command(
         self,
+        code_mode: bool,
         launchers: &[LauncherEvidence],
         workspace: &Path,
         home: &Path,
@@ -115,6 +125,7 @@ impl Provider {
     ) -> Result<Command, Problem> {
         let (launcher, credential) = match self {
             Self::Codex => (Launcher::Codex, "CODEX_API_KEY"),
+            Self::Claude if code_mode => return Err(Problem::Unavailable),
             Self::Claude => (Launcher::Claude, "ANTHROPIC_API_KEY"),
         };
         let Some(Discovery::Found { path }) = launchers
@@ -181,8 +192,11 @@ impl Provider {
                     "shell_environment_policy.inherit=\"none\"",
                     "-c",
                     &server,
-                    "-",
                 ]);
+                if code_mode {
+                    command.args(["--enable", "code_mode"]);
+                }
+                command.arg("-");
             }
             Self::Claude => {
                 let config = json!({"mcpServers":{"agentdesk":{"command":relay,"args":[RELAY],"env":{(CHANNEL):format!("${{{CHANNEL}}}")}}}});
@@ -232,7 +246,12 @@ impl Provider {
     }
 }
 
-async fn execute(child: &mut Child, prompt: String, provider: Provider) -> io::Result<Outcome> {
+async fn execute(
+    child: &mut Child,
+    prompt: String,
+    provider: Provider,
+    mode: &mut Option<CodeMode>,
+) -> io::Result<Outcome> {
     let mut input = child.stdin.take().expect("piped stdin");
     let mut output = child
         .stdout
@@ -252,6 +271,17 @@ async fn execute(child: &mut Child, prompt: String, provider: Provider) -> io::R
         && child.wait().await?.success()
         && let Some(answer) = provider.answer(&bytes)
     {
+        if mode.is_some()
+            && bytes.split(|b| *b == b'\n').any(|line| {
+                serde_json::from_slice::<Value>(line).is_ok_and(|event| {
+                    event["type"] == "item.completed"
+                        && event["item"]["type"] == "tool_call"
+                        && event["item"]["tool"] == "exec"
+                })
+            })
+        {
+            *mode = Some(CodeMode::ExecReported);
+        }
         return Ok(Outcome::Completed { answer });
     }
     Ok(Outcome::Failed)
@@ -259,6 +289,7 @@ async fn execute(child: &mut Child, prompt: String, provider: Provider) -> io::R
 
 pub(super) async fn launch(
     provider: Provider,
+    code_mode: bool,
     launchers: &[LauncherEvidence],
     workspace: &Path,
     agent: Agent,
@@ -272,7 +303,7 @@ pub(super) async fn launch(
         return Err(Problem::Denied);
     }
     let home = tempfile::tempdir().map_err(|_| Problem::Unavailable)?;
-    let mut command = provider.command(launchers, workspace, home.path(), &tools)?;
+    let mut command = provider.command(code_mode, launchers, workspace, home.path(), &tools)?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|_| Problem::Unavailable)?;
@@ -291,10 +322,12 @@ pub(super) async fn launch(
         .spawn()
         .map_err(|_| Problem::Unavailable)?;
     let started = Instant::now();
+    let mut mode = code_mode.then_some(CodeMode::Requested);
     let (state, view) = watch::channel(RunView {
         id: Uuid::new_v4().to_string(),
         prompt: prompt.clone(),
         provider,
+        code_mode: mode,
         server: agent.server.clone(),
         attached_ms: None,
         finished_ms: None,
@@ -309,7 +342,7 @@ pub(super) async fn launch(
             let mut serving = true;
             let run = timeout(
                 Duration::from_secs(600),
-                execute(&mut child, prompt, provider),
+                execute(&mut child, prompt, provider, &mut mode),
             );
             tokio::pin!(run);
             loop {
@@ -332,6 +365,7 @@ pub(super) async fn launch(
         let _ = child.kill().await;
         drop(home);
         state.send_modify(|run| {
+            run.code_mode = mode;
             run.finished_ms = Some(started.elapsed().as_millis());
             run.outcome = outcome;
         });
