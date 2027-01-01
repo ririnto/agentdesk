@@ -215,7 +215,8 @@ Native interaction evidence remains separate from browser or compile results:
 - Windows WebView2: the hosted Windows package job silently installs the NSIS
   build and opens it through Windows UI Automation. It saves a draft on `main`,
   checks that the linked checkout starts empty, and returns to the original
-  draft without restarting the app.
+  draft without restarting the app. It then saves a separate linked draft,
+  closes the process, reopens the installed app and checks both drafts again.
 
 Physical IME composition, screen reader use, hardware rendering, and interactive
 installer dialogs remain unverified.
