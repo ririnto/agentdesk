@@ -186,9 +186,23 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit }
 export default function ManagedConnections({ view, text, busy, send, ...launchers }: Launchers & { view: ManagedMcp | null; text: Copy; busy: boolean; send: (action: McpAction) => void }) {
   const labels = text.managed;
   const [selected, setSelected] = useState("");
+  const [search, setSearch] = useState("");
   const [buffers, setBuffers] = useState(new Map<string,RequestBuffer>());
   const sessions = view?.sessions ?? [];
   const current = sessions.find(session => session.id === selected) ?? sessions.at(-1);
+  const query = search.trim().toLowerCase();
+  const matches = (value: string) => value.toLowerCase().includes(query);
+  const results = sessions.flatMap(session => {
+    const {run} = session;
+    const detail = `${run ? text.launcherNames[run.provider] : session.id.slice(0,8)} · ${labels.states[run?.state ?? "ready"]}`;
+    const row = {session, detail, evidence: ""};
+    if (!query || matches(session.agent) || matches(detail)) return [row];
+    if (!run) return [];
+    if (matches(run.server)) return [{...row, evidence: run.server}];
+    if (matches(run.prompt)) return [{...row, evidence: labels.request}];
+    if (run.state === "completed" && matches(run.answer)) return [{...row, evidence: labels.answer}];
+    return [];
+  });
   const buffer = (current && buffers.get(current.id)) ?? { provider: current?.run?.provider ?? "codex", prompt: "", lease: "" };
   return <section className="panel sessions-panel" aria-label={labels.title}>
     <fieldset className="managed-sessions" disabled={busy}>
@@ -198,11 +212,19 @@ export default function ManagedConnections({ view, text, busy, send, ...launcher
           event.preventDefault();
           send({kind: "start", agent: String(new FormData(event.currentTarget).get("agent"))});
           setSelected("");
+          setSearch("");
           event.currentTarget.reset();
         }}><input name="agent" aria-label={labels.agent} placeholder={labels.agent} required /><button>{labels.start}</button></form>
-        <nav aria-label={labels.sessions}>{sessions.map(session => <button className="worktree" key={session.id} aria-pressed={session === current} onClick={() => setSelected(session.id)}>
+        {sessions.length > 0 && <label className="run-search">{labels.search}
+          <input type="search" autoComplete="off" spellCheck={false} value={search}
+            onChange={event => setSearch(event.currentTarget.value)}
+            onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) setSearch(""); }} />
+        </label>}
+        {query && <span role="status">{results.length ? `${results.length} / ${sessions.length}` : labels.noMatches}</span>}
+        <nav aria-label={labels.sessions}>{results.map(({session, detail, evidence}) => <button className="worktree" key={session.id} aria-pressed={session === current} onClick={() => setSelected(session.id)}>
           <strong><span className="session-dot" data-state={session.run?.state} />{session.agent}</strong>
-          <span>{session.run ? text.launcherNames[session.run.provider] : session.id.slice(0,8)} · {labels.states[session.run?.state ?? "ready"]}</span>
+          <span>{detail}</span>
+          {evidence && <span className="run-match">{evidence}</span>}
         </button>)}</nav>
       </div>
       {current ? <SessionDesk key={current.id} session={current} text={text} {...launchers} buffer={buffer}

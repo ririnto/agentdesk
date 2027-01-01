@@ -391,6 +391,8 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .sessions-panel { container: sessions / inline-size; overflow-wrap: anywhere; }
 .session-index, .session-index nav, .session-index form, .run-desk, .run-form, .run-connections { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .session-index nav { gap: 5px; }
+.run-search { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; color: var(--muted); font-size: .88rem; }
+.session-index .worktree .run-match { color: var(--accent); font-weight: 600; }
 .session-dot { display: inline-block; width: .58rem; height: .58rem; margin-inline-end: 7px; border: 1.5px solid var(--muted); border-radius: 50%; }
 .session-dot[data-state] { border: 0; background: var(--muted); }
 .session-dot[data-state="running"] { background: var(--accent); box-shadow: 0 0 0 4px var(--selected); }

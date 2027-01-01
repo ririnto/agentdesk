@@ -81,6 +81,12 @@ The CLI launches a copy of AgentDesk as a STDIO relay. The relay presents the ca
 A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events.
 The desktop keeps the last submitted request and its outcome in memory for each session, including the final answer (up to 64 KiB) on success.
 Editing the next request or failing a launch check leaves the previous exchange intact. Starting a run replaces it.
+Use **Search sessions and latest runs** to find an agent, provider, state,
+server, submitted request or final answer in this worktree. The filter runs
+locally. It excludes unsent drafts and shows where text matched without
+previewing other conversations. Choose a result to switch sessions, or
+press Escape to clear the filter. The open session and Stop action remain
+available even when no session matches.
 Do not put credentials in prompts or tool results.
 
 ### Consumer check
