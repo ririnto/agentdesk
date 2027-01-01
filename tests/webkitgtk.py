@@ -41,6 +41,32 @@ def launch(home):
         service.stop()
 
 
+def check_confirmation(wait, draft, message):
+    summary = (By.CSS_SELECTOR, '.session-drafts summary')
+    wait.until(expected.element_to_be_clickable(summary)).send_keys(Keys.SPACE)
+    name = wait.until(expected.element_to_be_clickable((By.ID, 'session-draft-name')))
+    name.send_keys('Coastal notes', Keys.ENTER)
+    delete = (By.XPATH, "//details//button[.='Delete draft']")
+    wait.until(expected.element_to_be_clickable(delete))
+    edit = wait.until(expected.element_to_be_clickable(draft))
+    assert edit.get_property('value') == ''
+    edit.send_keys('Unsaved outline')
+    wait.until(expected.element_to_be_clickable(delete)).send_keys(Keys.SPACE)
+    assert wait.until(expected.visibility_of_element_located((By.ID, 'delete-draft-name'))).text == 'Coastal notes'
+    cancel = (By.CSS_SELECTOR, 'dialog[open] button:focus')
+    button = wait.until(expected.element_to_be_clickable(cancel))
+    assert button.text == 'Cancel'
+    button.send_keys(Keys.SPACE)
+    wait.until(lambda driver: driver.switch_to.active_element == driver.find_element(*delete))
+    assert edit.get_property('value') == 'Unsaved outline'
+    wait.until(expected.element_to_be_clickable(delete)).send_keys(Keys.SPACE)
+    confirm = (By.XPATH, "//dialog[@open]//button[.='Delete draft']")
+    wait.until(expected.element_to_be_clickable(confirm)).send_keys(Keys.SPACE)
+    wait.until(lambda driver: driver.switch_to.active_element == driver.find_element(*summary))
+    assert edit.get_property('value') == message
+    print('WebKitGTK: cancel kept the edit; confirmed deletion restored focus and the default draft.')
+
+
 def verify(root, profile):
     repository = root / 'coast'
     subprocess.run(['git', 'init', '-q', '-b', 'main', repository], check=True)
@@ -62,6 +88,7 @@ def verify(root, profile):
         save = (By.XPATH, "//button[normalize-space(.)='Save draft']")
         wait.until(expected.element_to_be_clickable(save)).click()
         wait.until(expected.visibility_of_element_located((By.XPATH, "//*[@role='status' and .='Draft saved locally']")))
+        check_confirmation(wait, draft, message)
 
     with launch(profile) as wait:
         restored = wait.until(expected.visibility_of_element_located(draft))
