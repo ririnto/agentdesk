@@ -98,6 +98,34 @@ press Escape to clear the filter. The open session and Stop action remain
 available even when no session matches.
 Do not put credentials in prompts or tool results.
 
+### Experimental Codex Code Mode
+
+In **Sessions**, choose Codex and a connection with granted tools. Select
+**Request Codex Code Mode (experimental)** before approving this run. Changing
+the option clears approval. It resets after submission and never carries over
+from history. The [Codex flag](https://developers.openai.com/codex/config-reference)
+lets the model combine calls in JavaScript. Direct tools remain available.
+The same read-only shell, skill policy and MCP grants apply. A single script
+can make multiple calls; stopping it cannot undo earlier effects.
+
+The option requests a feature, not a guaranteed capability. The CLI can
+reject the flag or finish without using it. There is no automatic retry.
+On a successful run, AgentDesk checks for a completed `exec` tool item in
+Codex's JSON events. This receipt does not prove any particular nested call
+or its success. Failed and interrupted runs retain only the request marker.
+History stores neither the script nor its results as separate tool records.
+
+[Claude Code Mode](https://code.claude.com/docs/en/code-mode) requires an
+interactive terminal. AgentDesk uses print mode, not the separate Claude API
+[programmatic tool calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling)
+interface. Neither this option nor a receipt changes the
+[execution strategy qualification](execution-evaluation.md).
+
 ### Consumer check
 
-On macOS or Linux with Codex and Claude Code on PATH, build the `fixture_host` example and start `pnpm dev`. Run `node tests/native-agents.mjs` with Playwright Chromium installed. The test uses temporary profiles, synthetic API keys and local streaming model endpoints. It checks both clients’ tool results against the upstream process, stops a pending call and verifies shutdown after the second release. It does not measure live model behavior.
+On macOS or Linux with Codex and Claude Code on PATH, build the `fixture_host` example and start `pnpm dev`. Run `node tests/native-agents.mjs` with Playwright Chromium installed. The test uses temporary profiles, synthetic API keys and local streaming model endpoints. It checks both clients’ tool results against the upstream process, stops pending calls and verifies shutdown after the second release.
+
+Tested with Codex 0.180.0 and Claude Code 2.1.358. The fixture compares the
+direct and nested tool inventories, combines two measurements from the same
+server and checks an opted-in run without a script. It tests CLI behavior,
+not live model support, quality or efficiency.

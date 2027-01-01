@@ -40,7 +40,9 @@ for await (const line of createInterface({input:process.stdin})) {
         send({id,error:{code:-32603,message:'Inventory refused'}});
         break;
       }
-      send({id,result:{...cached, tools:[{name:'measure',inputSchema:{type:'object'}}]}});
+      const tools = [{name:'measure',inputSchema:{type:'object'}}];
+      if (era === 'restricted') tools.push({name:'ungranted',inputSchema:{type:'object'}});
+      send({id,result:{...cached, tools}});
       break;
     case 'resources/list':
       send({id,result:{...cached,resources:[]}});

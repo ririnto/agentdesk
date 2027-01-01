@@ -12,9 +12,16 @@ import { join } from 'node:path';
 const root = await mkdtemp(join(tmpdir(), 'agentdesk-native-'));
 const trace = join(root,'upstream.jsonl');
 const events = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+async function waitForCalls(count) {
+  for await (const event of watch(trace,{signal:AbortSignal.timeout(20000)})) {
+    if (event.eventType==='change' && (await events()).filter(e=>e.event==='tools/call').length===count) return;
+  }
+}
 const results = new Set();
 const skillExposure = new Set();
 let allowedSkill = false;
+let directTools;
+let combined;
 const api = createServer(async (req,res) => {
   const codex = req.url === '/v1/responses';
   if (!codex && !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
@@ -22,13 +29,20 @@ const api = createServer(async (req,res) => {
   for await (const chunk of req) raw+=chunk;
   const body=JSON.parse(raw);
   const provider=codex?'codex':'claude';
+  const composed = codex && body.tools.some(t=>t.type==='custom' && t.name==='exec');
+  if (!codex) assert.ok(!body.tools.some(t=>t.type?.startsWith('code_execution') || t.allowed_callers?.some(c=>c!=='direct')));
+  if (codex && !composed) {
+    directTools = body.tools.flatMap(t=>t.type==='namespace' ? t.tools.map(tool=>`${t.name}__${tool.name}`) : [t.name]).sort();
+    assert.deepEqual(directTools.filter(name=>name.startsWith('mcp__')),['mcp__agentdesk__measure']);
+  }
   if (raw.includes('Hidden report instructions') || raw.includes('Only for explicit report requests') || raw.includes('Private audit instructions')) skillExposure.add(provider);
   if (codex && raw.includes('Include repository totals in the result.')) allowedSkill = true;
   const tool = codex ? 'mcp__agentdesk' : 'mcp__agentdesk__measure';
   const history=codex?body.input:body.messages;
-  const result=codex ? history.find(item => item.type==='function_call_output')?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
+  const result=codex ? history.find(item => item.type===(composed?'custom_tool_call_output':'function_call_output'))?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
   const done=Boolean(result);
   if (done) {
+    if(composed) combined = JSON.parse(result.at(-1).text);
     const [start]=await events();
     if (result.some(block=>block.text===String(start.pid))) results.add(provider);
   }
@@ -38,7 +52,14 @@ const api = createServer(async (req,res) => {
   const send=(type,payload={})=>res.write(`event: ${type}\ndata: ${JSON.stringify({type,...payload})}\n\n`);
   if(codex){
     send('response.created',{response:{id:'resp_'+done}});
-    const item=done?{type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:'Measured.'}]}:{type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
+    const skip = composed && raw.includes('No script needed');
+    const item=done || skip ? {type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:skip?'No script.':'Measured.'}]}
+      : composed ? {type:'custom_tool_call',name:'exec',call_id:'call_1',id:'fc_1',input:`
+        const visible = Object.keys(tools).sort();
+        const a = await tools.mcp__agentdesk__measure(${args});
+        const b = await tools.mcp__agentdesk__measure({action:'pid'});
+        text({visible, values:[a,b].map(reply=>reply.content[0].text)});`}
+      : {type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
     send('response.output_item.added',{item,output_index:0});
     send('response.output_item.done',{item,output_index:0});
     send('response.completed',{response:{id:'resp_'+done,output:[item],status:'completed'}});
@@ -117,7 +138,7 @@ Include repository totals in the result.
   for(const provider of providers){
     const {id:session}=(await manage({kind:'start',agent:provider})).at(-1);
     const run=async operation=>(await manage({kind:'manage',session,operation})).find(item=>item.id===session);
-    if(provider==='codex') await run({kind:'define',scope:'workspace',name:'reports',definition:{transport:'stdio',program:process.execPath,args:[await realpath('tests/fixtures/mcp-server.mjs'),trace],process:{mode:'shared',directory:null}}});
+    if(provider==='codex') await run({kind:'define',scope:'workspace',name:'reports',definition:{transport:'stdio',program:process.execPath,args:[await realpath('tests/fixtures/mcp-server.mjs'),trace,'restricted'],process:{mode:'shared',directory:null}}});
     const {revision}=(await dispatch({kind:'snapshot'})).managed_mcp.sessions.at(-1).servers[0];
     const {id}=(await run({kind:'connect',name:'reports',revision,consent:true})).servers[0].connection;
     await run({kind:'grant',id,tools:['measure']});
@@ -208,6 +229,7 @@ Include repository totals in the result.
   assert.ok(await compactSearch.evaluate(node=>node.getBoundingClientRect().right<=innerWidth));
   await compactSearch.press('Escape');
   await compact.getByText(request('claude'),{exact:true}).waitFor();
+  await page.getByText(/Claude Code 비대화형 실행/).waitFor();
   await compact.getByText('실행 타임라인',{exact:true}).press('Enter');
   await compact.getByRole('listitem').filter({hasText:'MCP 연결'}).waitFor();
   assert.ok(await compact.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
@@ -225,17 +247,13 @@ Include repository totals in the result.
   await page.getByRole('dialog',{name:'Settings'}).waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1536,height:1024});
+  const manualSkill = await readFile(join(audit,'SKILL.md'));
   await rm(join(audit,'SKILL.md'));
   await submit('codex','Review the report.');
   await panel.getByText(/Check Skills for invalid entries/).waitFor();
   assert.ok(await panel.getByRole('article',{name:'Latest run'}).getByText(request('codex'),{exact:true}).isVisible());
   assert.ok(await panel.getByRole('button',{name:'Run agent'}).isDisabled());
-  const changes=watch(trace,{signal:AbortSignal.timeout(20000)});
-  const thirdCall=(async()=>{
-    for await(const event of changes){
-      if(event.eventType==='change' && (await events()).filter(e=>e.event==='tools/call').length===3) return;
-    }
-  })();
+  const thirdCall=waitForCalls(3);
   await launch('claude','Wait for cancellation');
   await thirdCall;
   assert.ok(await panel.getByRole('button',{name:'Archive and close'}).isDisabled());
@@ -320,8 +338,11 @@ Include repository totals in the result.
   await failedRun.press('Enter');
   await failed.getByText('No MCP attachment observed.',{exact:true}).waitFor();
   const end=()=>panel.getByRole('button',{name:'End session'}).press('Enter');
-  await panel.getByRole('button',{name:'Archive and close'}).press('Enter');
-  await page.getByRole('dialog').getByRole('button',{name:'Archive and close'}).press('Enter');
+  async function archive() {
+    await panel.getByRole('button',{name:'Archive and close'}).press('Enter');
+    await page.getByRole('dialog').getByRole('button',{name:'Archive and close'}).press('Enter');
+  }
+  await archive();
   const history=panel.getByRole('region',{name:'Session history'});
   await history.getByRole('button',{name:/claude.*Runs: 3/i}).press('Enter',{timeout:5000});
   const archived=history.getByRole('article');
@@ -335,6 +356,81 @@ Include repository totals in the result.
   await history.getByRole('button',{name:'Close history'}).press('Enter');
   await panel.getByText('Sessions on this process: 1').waitFor();
   assert.equal((await events()).some(e=>e.event==='eof'),false);
+  assert.ok(directTools && !combined);
+  await rm(join(work,'.fixture-exit'));
+  await writeFile(join(audit,'SKILL.md'),manualSkill);
+  const mode = panel.getByRole('checkbox',{name:'Request Codex Code Mode (experimental)'});
+  const editor = panel.getByLabel('Agent request',{exact:true});
+  const approveRun = panel.getByLabel(/I trust this worktree/);
+  const runButton = panel.getByRole('button',{name:'Run agent'});
+  const providerMenu = panel.getByRole('combobox',{name:'Provider',exact:true});
+  await mode.press('Space');
+  await providerMenu.selectOption('claude');
+  await panel.getByText(/Code Mode is unavailable/).waitFor();
+  assert.equal(await mode.count(),0);
+  await providerMenu.selectOption('codex');
+  const session = (await dispatch({kind:'snapshot'})).managed_mcp.sessions[0];
+  const lease = session.servers[0].connection;
+  assert.ok(lease.tools.includes('ungranted') && !lease.allowed.includes('ungranted'));
+  for (const [provider,consent,problem] of [['codex',false,'denied'],['claude',true,'unavailable']]) {
+    const rejected = await dispatch({kind:'manage_mcp',input:{root:active,action:{kind:'manage',session:session.id,
+      operation:{kind:'launch',id:lease.id,provider,consent,code_mode:true,prompt:'Not authorized'}}}});
+    assert.equal(rejected.managed_mcp.problem,problem);
+    assert.equal(rejected.managed_mcp.sessions[0].run.id,session.run.id);
+  }
+  async function compose(prompt) {
+    await editor.fill(prompt);
+    assert.ok(!await mode.isChecked());
+    await approveRun.press('Space');
+    await mode.press('Space');
+    assert.ok(await runButton.isDisabled());
+    await approveRun.press('Space');
+    await runButton.press('Enter');
+  }
+  await compose('Combine two measurements.');
+  await panel.getByText('Codex reported an exec call.',{exact:true}).waitFor({timeout:12000});
+  const pid=String((await events())[0].pid);
+  assert.deepEqual(combined,{visible:directTools,values:[pid,pid]});
+  assert.equal((await events()).filter(e=>e.event==='tools/call').length,5);
+  if(process.env.EVIDENCE_DIR) await opened.screenshot({path:join(process.env.EVIDENCE_DIR,'codex-composed.png')});
+  await page.setViewportSize({width:360,height:700});
+  await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
+  await page.getByLabel('Language').selectOption('korean');
+  await page.getByRole('dialog',{name:'설정'}).waitFor();
+  await page.keyboard.press('Escape');
+  await compact.getByText('Codex가 exec 호출을 보고했습니다.').waitFor();
+  const koreanMode=page.getByRole('checkbox',{name:/Codex 코드 모드 요청/});
+  await koreanMode.press('Space');
+  const help=page.getByText(/JavaScript로 도구 호출/);
+  assert.ok(await help.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  if(process.env.EVIDENCE_DIR) await page.screenshot({path:join(process.env.EVIDENCE_DIR,'codex-mode-ko.png')});
+  await koreanMode.press('Space');
+  await page.getByRole('button',{name:'설정',exact:true}).press('Enter');
+  await page.getByLabel('언어').selectOption('english');
+  await page.getByRole('dialog',{name:'Settings'}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1536,height:1024});
+  await compose('No script needed');
+  await panel.getByText('No script.',{exact:true}).waitFor({timeout:12000});
+  await panel.getByText('Code Mode requested. No completed exec call observed.',{exact:true}).waitFor();
+  const held=waitForCalls(6);
+  await compose('Wait for cancellation');
+  await held;
+  await panel.getByRole('button',{name:'Stop run'}).press('Enter');
+  await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  assert.ok(!await mode.isChecked());
+  assert.equal(skillExposure.size,0);
+  await mode.press('Space');
+  await archive();
+  await history.getByRole('button',{name:/codex.*Runs: 4/i}).press('Enter');
+  await archived.nth(1).getByText('Codex reported an exec call.').waitFor();
+  assert.equal(await archived.getByText('Codex reported an exec call.').count(),1);
+  await history.getByRole('button',{name:'Unarchive',exact:true}).press('Enter');
+  await history.getByRole('button',{name:/Restored · 1/,pressed:true}).waitFor();
+  await history.getByRole('button',{name:/codex.*Runs: 4/i}).press('Enter');
+  await history.getByRole('button',{name:'Continue in new session'}).press('Enter');
+  await mode.waitFor();
+  assert.ok(!await mode.isChecked() && await mode.isDisabled() && await runButton.isDisabled());
   await end();
   await panel.getByRole('button',{name:'End session'}).waitFor({state:'detached'});
   await workspace.press('Enter');
@@ -343,10 +439,11 @@ Include repository totals in the result.
   const records=await events();
   assert.equal(records.filter(e=>e.event==='start').length,1);
   const calls=records.filter(e=>e.event==='tools/call');
-  assert.equal(new Set(calls.map(e=>e.id)).size,3);
-  assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,1);
+  assert.equal(calls.length,6);
+  assert.equal(new Set(calls.map(e=>e.id)).size,6);
+  assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,2);
   assert.equal(records.at(-1).event,'eof');
-  console.log('Passed native Codex and Claude runs, shared PID, distinct requests, stop and final release.');
+  console.log('Passed direct and nested calls, matching tool visibility, cancellation, historical receipts and final release.');
 } finally {
   await browser.close();
   host?.stdin.end();api.close();
