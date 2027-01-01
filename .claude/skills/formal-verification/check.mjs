@@ -19,6 +19,8 @@ const run = (command, args, timeout) => {
 };
 
 for (const [directory, module, name, violation] of [
+  ["mcp-leases", "McpLeases", "McpLeases", null],
+  ["mcp-leases", "McpLeases", "CarryGrants", "FreshGrants"],
   ["draft-persistence", "DraftPersistence", "DraftPersistence", null],
   ["draft-persistence", "DraftPersistence", "WithoutSourceSave", "DuplicateAtomic"],
   ["draft-persistence", "DraftPersistence", "PublishBeforePersist", "StableAgreement"],
@@ -52,6 +54,9 @@ for (const [directory, module, name, violation] of [
 }
 
 for (const [directory, module, mutations] of [
+  ["mcp-leases", "McpLeases", [
+    ["inherited-permission", "allowed := false", "allowed := true"]
+  ]],
   ["session-drafts", "SessionDrafts", [
     ["without-source-save", "let saved := save state text", "let saved := state"]
   ]],

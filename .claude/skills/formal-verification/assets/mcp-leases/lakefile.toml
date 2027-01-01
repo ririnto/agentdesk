@@ -1,0 +1,5 @@
+name = "AgentDeskMcpLeases"
+defaultTargets = ["McpLeases"]
+
+[[lean_lib]]
+name = "McpLeases"

@@ -8,6 +8,8 @@ function DefinitionEditor({ text, send }: Editor) {
   const labels = text.managed;
   const [transport, setTransport] = useState<McpDefinition["transport"]>("http");
   const [shared, setShared] = useState(true);
+  const [chosenScope, setScope] = useState<McpScope | null>(null);
+  const scope = chosenScope ?? (transport === "stdio" ? "workspace" : "session");
   return <details>
     <summary>{labels.add}</summary>
     <form className="managed-grid" autoComplete="off" onSubmit={event => {
@@ -19,17 +21,18 @@ function DefinitionEditor({ text, send }: Editor) {
         ? { transport, url: field("url"), bearer: field("bearer") || null }
         : { transport, program: field("program"), args: field("args") ? field("args").split("\n") : [],
             process: shared ? { mode: "shared", directory: field("directory") || null } : { mode: "isolated" } };
-      send({ kind: "define", scope: field("scope") as McpScope, name: field("name"), definition });
+      send({ kind: "define", scope, name: field("name"), definition });
       form.reset();
+      setScope(null);
       setTransport("http");
       setShared(true);
       form.closest("details")?.removeAttribute("open");
     }}>
       <label>{text.mcpServer}<input name="name" required /></label>
-      <label>{labels.scope}<select name="scope" defaultValue="session">{Object.entries(labels.scopes).map(([scope,label]) => <option key={scope} value={scope}>{label}</option>)}</select></label>
       <label>{labels.transport}<select value={transport} onChange={event => setTransport(event.currentTarget.value as typeof transport)}>
         <option value="http">{text.mcpTransports.http}</option><option value="stdio">{text.mcpTransports.stdio}</option><option value="disabled">{labels.disabled}</option>
       </select></label>
+      <label>{labels.scope}<select value={scope} onChange={event => setScope(event.currentTarget.value as McpScope)}>{Object.entries(labels.scopes).map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       {transport === "http" && <>
         <label>{labels.url}<input type="url" name="url" required /></label>
         <label>{labels.bearer}<input type="password" name="bearer" autoComplete="new-password" /></label>
@@ -44,7 +47,7 @@ function DefinitionEditor({ text, send }: Editor) {
         {shared && <label>{labels.directory}<input name="directory" /></label>}
         <p>{labels.processHelp} {shared ? labels.shareHelp : labels.isolateHelp}</p>
       </>}
-      <p>{labels.replace}</p><button>{labels.save}</button>
+      <p>{labels.replace}</p><button>{labels.save} · {labels.scopes[scope]}</button>
     </form>
   </details>;
 }
@@ -85,7 +88,7 @@ function Server({ server, text, send, running }: Editor & { server: ManagedServe
       <span>{server.shared_process ? labels.shared : labels.isolated} · {server.fixed_directory ? labels.fixed : labels.current}</span>
       {connection && !connection.closed && <strong>{labels.consumers}: {connection.consumers}</strong>}
     </div>}
-    {connection ? <>
+    {connection && <>
       <div className="actions"><strong>{connection.closed ? labels.closed : labels.connected} · MCP {connection.protocol}</strong><button onClick={() => send({ kind: "disconnect", id: connection.id })}>{labels.disconnect}</button></div>
       {!connection.closed && !connection.tools.length && <p>{labels.empty}</p>}
       {!connection.closed && connection.tools.map(tool => {
@@ -95,10 +98,12 @@ function Server({ server, text, send, running }: Editor & { server: ManagedServe
           {allowed && !running && <ToolCall tool={tool} id={connection.id} text={text} send={send} />}
         </div>;
       })}
-    </> : transport && <>
+    </>}
+    {transport && (!connection || connection.closed) && <>
+      {connection?.closed && <p role="status">{labels.recovery}</p>}
       {transport === "stdio" && <p>{labels.processHelp} {server.shared_process ? labels.shareHelp : labels.isolateHelp}</p>}
       <div className="actions"><label className="provider-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.currentTarget.checked)} />{labels.confirm}</label>
-        <button className="primary" disabled={!consent} onClick={() => { setConsent(false); send({kind:"connect", name, revision, consent}); }}>{labels.connect}</button></div>
+        <button className="primary" disabled={!consent} onClick={() => { setConsent(false); send({kind:"connect", name, revision, consent}); }}>{connection ? labels.reconnect : labels.connect}</button></div>
     </>}
     <div className="actions"><button onClick={() => send({kind:"remove", name, revision})}>{labels.remove}</button></div>
   </article>;

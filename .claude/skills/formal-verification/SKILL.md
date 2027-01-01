@@ -1,6 +1,6 @@
 ---
 name: formal-verification
-description: Check durable draft identity, persistence, and merge queue safety.
+description: Check durable draft identity, persistence, MCP leases and merge queue safety.
 ---
 
 # Formal verification
@@ -31,6 +31,23 @@ The [queue model](assets/merge-queue/MergeQueue.tla),
 and [Rust replay](../../../crates/core/tests/integration_queue.rs) check typed
 permits and state transitions.
 A passing model is not a proof of the Rust implementation.
+
+The [MCP lease model](assets/mcp-leases/McpLeases.tla) covers two callers
+on one compatible key across three child generations. `Start` corresponds
+to successful `Broker::connect` after discovery, `Join` to reusing a live
+upstream, and `Crash` to transport closure or tool-list invalidation. Grant
+and call represent one tool per caller. Release removes that lease and
+closes the last user's child. The model abstracts away discovery failures,
+transport timing and cancellation delivery. `CarryGrants` must violate
+`FreshGrants` after a crash and restart.
+
+The [Lean proof](assets/mcp-leases/McpLeases.lean) assumes a fresh child
+identity and checks retirement over arbitrary lease lists. Giving the new
+lease permission must break the proof. The [STDIO replay](../../../crates/core/tests/mcp_process.rs)
+checks recovery with two callers, an unrelated live process, lost requests,
+fresh grants, rejoining and final EOF. It also checks the bounded discovery
+retry and a replaced working directory. The [HTTP replay](../../../crates/core/tests/mcp_sharing.rs)
+checks separate clients and authorization on a shared pool.
 
 Compare changes to the mapped source with the recorded comparison commit.
 Check new writers and atomic boundaries as well as changed functions.

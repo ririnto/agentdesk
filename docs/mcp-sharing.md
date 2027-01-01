@@ -10,6 +10,8 @@ The host chooses the workspace, agent and session. A connection needs the revisi
 
 ## Transport boundaries
 
+New STDIO definitions default to **Shared process** in **This worktree**. The save button names the scope. A session-only definition cannot be used by a second session, even in shared mode. HTTP starts with session scope. An explicit scope selection takes precedence over either default.
+
 Each HTTP definition owns one connection pool, including its authentication boundary. Each consumer gets its own MCP client, so a protocol session, capabilities and grants never become shared mutable state. HTTP is for loopback only; use HTTPS elsewhere. Redirects and ambient proxies are disabled. A bearer token belongs to the definition, not an agent, and never appears in the listing. Share an authenticated definition only with workspaces that may use that identity.
 
 STDIO starts an absolute executable without a shell or user environment. Windows passes only `SystemRoot` for Winsock initialization. This is not a sandbox. Choose **shared** only if the server can safely share its internal state. All matching callers use one process and one upstream MCP session, including any server-side caches, accounts or transaction state. Choose **isolated** for a stateful server that needs a private child. AgentDesk never switches modes on failure.
@@ -48,7 +50,15 @@ Only use a trusted bridge with the same filesystem view and the tested tool cont
 
 The [MCP client](https://modelcontextprotocol.io/docs/2026-07-28/develop/build-client) tries discovery first and uses the SDK's compatibility handshake for older servers. One SDK peer allocates upstream request IDs and progress tokens. A caller receives only its result and numeric progress. Dropping a call or revoking a grant cancels the corresponding request, not other sessions. Cancellation cannot undo completed work.
 
-AgentDesk does not advertise sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Tool-list changes invalidate the connection so callers must review discovery and permissions again. A crash never restarts or replays a request. Release stale leases before reconnecting. Independently launched clients do not join these connections.
+AgentDesk does not advertise resources, sampling, roots or elicitation and does not forward callbacks, logs or arbitrary notifications to agents. Independently launched clients do not join these connections.
+
+## Recovering a connection
+
+A crash or tool-list change invalidates every lease on that upstream. It does not stop a healthy child in another scope. Choose **Reconnect** to approve discovery again. The broker retires the failed group together, so another session need not be open to release its old lease. Only the requesting session gets a new lease. Other sessions can connect to that replacement after approval. Every new lease starts without tool permissions. An old agent stream cannot migrate to a new child.
+
+If a shared child disconnects during the initial `tools/list`, the broker can start one replacement within the original discovery deadline. It rechecks the pinned working directory and project boundary first. This retry never covers a tool call, a protocol rejection or an HTTP request. A failed call may already have changed the server. Check the outcome before submitting another request.
+
+The [STDIO and HTTP transports](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) use the SDK's [version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning). Modern requests carry their own version and capabilities. Older servers can require an initialization handshake. A shared child has one SDK peer in either case. Each private relay has its own downstream peer. The broker refuses interactive input requests rather than choosing an agent to answer them.
 
 ## Attaching an agent
 
