@@ -146,7 +146,7 @@ def observe():
     payloads = []
 
     def receive(event, *args):
-        if event.any_data in RESULTS:
+        if isinstance(event.any_data, str) and event.any_data in RESULTS:
             payloads.append((event.type, event.any_data))
 
     listener = Atspi.EventListener.new(receive)
@@ -165,11 +165,10 @@ def observe():
         while context.pending():
             context.iteration(False)
         for node in nodes(desktop):
-            if node.get_role() == Atspi.Role.STATUS_BAR:
-                print('AT-SPI status:', node.get_attributes().get('live'), node.get_name() == result, flush=True)
+            if node.get_role() == Atspi.Role.STATUS_BAR and node.get_attributes().get('live') == 'polite':
                 for part in nodes(node):
-                    if part.get_name() == result or ('Text' in part.get_interfaces() and part.get_text(0, -1) == result):
-                        print('AT-SPI:', result, 'events', [kind for kind, payload in payloads if payload == result])
+                    if part.get_name() == result or ('Text' in part.get_interfaces() and Atspi.Text.get_text(part, 0, -1) == result):
+                        print('AT-SPI polite status:', result, 'exact events', [kind for kind, payload in payloads if payload == result])
                         return
         raise AssertionError('Missing AT-SPI audit status')
 

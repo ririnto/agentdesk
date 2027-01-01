@@ -124,21 +124,23 @@ function Check-Audit {
     $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
     $audit.SetFocus()
     $eventId = [AutomationElementIdentifiers]::LiveRegionChangedEvent
-    $setting = [AutomationElementIdentifiers]::LiveSettingProperty
     Add-Type -ReferencedAssemblies @([AutomationElement].Assembly.Location, [ControlType].Assembly.Location) -TypeDefinition @'
-using System;
+using System.Collections.Concurrent;
 using System.Windows.Automation;
 public static class AuditEvents {
+    public static readonly ConcurrentQueue<string> Results = new ConcurrentQueue<string>();
     public static readonly AutomationEventHandler Changed = (source, args) => {
         try {
             AutomationElement element = (AutomationElement)source;
-            Console.WriteLine("UIA live change: {0}, name length {1}", element.Current.ControlType.ProgrammaticName, element.Current.Name.Length);
+            if (element.Current.ControlType != ControlType.StatusBar) return;
+            // LiveRegionChanged has no text payload. Read its source at callback time.
+            var child = TreeWalker.RawViewWalker.GetFirstChild(element);
+            if (child != null) Results.Enqueue(child.Current.Name);
         } catch (ElementNotAvailableException) { }
     };
 }
 '@
-    if ($eventId) { [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed) }
-    Write-Host 'UIA event and LiveSetting support:' $eventId.Id $setting.Id
+    [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed)
     $journal = Join-Path $env:APPDATA 'com.ririnto.agentdesk\queue-9-simulation.json'
     New-Item -ItemType File -Path $journal -Value '{' | Out-Null
     try {
@@ -147,11 +149,14 @@ public static class AuditEvents {
             $message = Find-Control ([ControlType]::Text) $result
             $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
             $parent = [TreeWalker]::RawViewWalker.GetParent($message)
-            Write-Host 'UIA audit:' $result $parent.Current.ControlType.ProgrammaticName
-            if ($setting) { Write-Host 'UIA live setting:' $parent.GetCurrentPropertyValue($setting) }
+            if ($parent.Current.ControlType -ne [ControlType]::StatusBar) { throw 'Missing audit status bar' }
+            if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ [AuditEvents]::Results.ToArray() -ccontains $result }, 5000)) {
+                throw 'UIA did not report the expected live status change'
+            }
+            Write-Host 'UIA LiveRegionChanged source:' $result
         }
     } finally {
-        if ($eventId) { [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed) }
+        [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed)
         Remove-Item -LiteralPath $journal
     }
     $history.SetFocus()
