@@ -19,6 +19,7 @@ pub struct Agent {
     checkout: Option<Arc<Checkout>>,
     pub(super) server: String,
     pub(super) grants: BTreeMap<String, CancellationToken>,
+    pub(super) trace: Option<super::native::Trace>,
 }
 
 impl Broker {
@@ -29,6 +30,7 @@ impl Broker {
             upstream: Arc::downgrade(&lease.upstream),
             checkout: lease.checkout.clone(),
             grants: lease.grants.clone(),
+            trace: None,
         })
     }
 }
@@ -111,6 +113,10 @@ impl ServerHandler for Agent {
                 request.arguments.unwrap_or_default(),
             )
             .map_err(|_| denied())?;
+        let observed = self
+            .trace
+            .as_ref()
+            .and_then(|trace| trace.begin(&request.name));
         let mut progress = invocation.progress.clone();
         let response = invocation.result();
         tokio::pin!(response);
@@ -121,6 +127,9 @@ impl ServerHandler for Agent {
                 _ = ctx.ct.cancelled() => return Err(denied()),
                 _ = grant.cancelled() => return Err(denied()),
                 result = &mut response => {
+                    if let Some((trace, index)) = observed {
+                        trace.finish(index, result.as_ref().is_ok_and(|reply| reply.is_error != Some(true)));
+                    }
                     let mut reply = result.map_err(|_| ErrorData::internal_error("Tool call failed",None))?;
                     reply.meta = None;
                     return Ok(reply.into());

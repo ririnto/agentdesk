@@ -52,6 +52,10 @@ for await (const line of createInterface({input:process.stdin})) {
       break;
     case 'tools/call': {
       const {action} = params.arguments;
+      if (action === 'rejected') {
+        send({id,result:{resultType:'complete',isError:true,content:[{type:'text',text:'private failure detail'}]}});
+        break;
+      }
       if (action === 'crash') process.exit(1);
       if (action === 'hold' || action === 'pair') {
         send({method:'notifications/progress',params:{progressToken:params._meta.progressToken,progress:action === 'pair' ? 31 : 72}});

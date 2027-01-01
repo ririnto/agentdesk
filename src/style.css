@@ -449,6 +449,9 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .run-timeline li:not(:last-child) { padding-bottom: 10px; border-inline-start: 1px solid var(--border); }
 .run-timeline li::before { content: ""; position: absolute; inset-inline-start: -5px; top: .35em; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--selected); }
 .run-timeline time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.run-timeline li code { display: block; overflow-wrap: anywhere; font-weight: 600; }
+.run-timeline li[data-failed="true"] { color: var(--error); }
+.run-timeline li[data-failed="true"]::before { background: var(--error); }
 .run-message { position: relative; padding-inline-start: 28px; min-width: 0; }
 .run-message::before { content: ""; position: absolute; inset: 3px auto auto 2px; width: 13px; height: 13px; border: 2px solid var(--panel); border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 1px var(--border); }
 .run-message + .run-message::before { background: var(--accent); box-shadow: 0 0 0 2px var(--selected); }
