@@ -9,7 +9,30 @@ A reviewer receives an opaque ticket and a blinded artifact from the coordinator
 The queue accepts the assigned reviewer's decision only for that ticket.
 It rejects self-review and invalidates the ticket when the candidate is replaced.
 The coordinator keeps the mapping between tickets and builds in the audit record.
-Blinding and real actor authentication belong to the application that supplies the events.
+The writer uses the coordinator identity. Author, builder, coordinator and
+checks observer cannot grade the candidate.
+
+### Independent review
+
+Use `integration::review::Assignment::issue` on a detached, clean, registered
+linked checkout. Keep the serialized assignment private. Give the reviewer
+only the `Packet`: an opaque ticket and the binary-capable Git diff against
+the base. The packet omits actor and commit metadata. Patch content may still
+identify its author, so check the artifact before sharing it.
+
+The reviewer signs the exact `Packet::ballot` bytes for their decision using
+OpenSSH's `agentdesk-review-v1` namespace. The coordinator never needs a
+private key. Supply the reviewer's independently pinned Ed25519 public key and
+GitHub login from trusted operator configuration, not the PR or the response.
+Keep `Assignment::receive`'s receipt with the journal. After restart and before
+use, `Receipt::check` re-reads the PR and the reviewer's repository permission,
+compares the assigned account ID, reconstructs the artifact and verifies the
+signature. Loss of write access, a changed branch, replacement checkout or
+changed key blocks reuse. The receipt is not a GitHub PR approval.
+
+Dismiss the recorded decision with `Withdrawal::ReviewDismissed` and its
+exact ticket. Replacements need a fresh assignment. A replayed review event
+records the old decision, not present authority.
 
 ## Checks and integration
 

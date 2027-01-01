@@ -478,7 +478,7 @@ fn git(path: &Path, args: &[&str]) -> std::io::Result<Output> {
     git_command(path, args).output()
 }
 
-fn git_command(path: &Path, args: &[&str]) -> Command {
+pub(crate) fn git_command(path: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])

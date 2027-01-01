@@ -16,6 +16,7 @@ structure Policy where
 
 structure Candidate where
   pr : Nat
+  author : Nat
   builder : Nat
   reviewer : Nat
   base : Nat
@@ -78,7 +79,7 @@ def Current (state : State) : Prop :=
     attempt.base = state.base ∧
     (∀ candidate ∈ attempt.members,
       candidate.base = state.base ∧ candidate.reviewedHead = candidate.head ∧
-      candidate.builder ≠ candidate.reviewer ∧
+      candidate.builder ≠ candidate.reviewer ∧ candidate.author ≠ candidate.reviewer ∧
       candidate.reviewer ≠ state.policy.coordinator ∧ candidate.reviewer ≠ state.policy.observer ∧
       (attempt.members = [candidate] → attempt.head = candidate.head)) ∧
     (∀ p receipt, attempt.checks p = some receipt →
@@ -97,7 +98,7 @@ theorem permit_has_exact_evidence (state : State) (permit : Permit)
       state.active = some attempt ∧ attempt.members = [candidate] ∧
       attempt.probe = false ∧
       permit = ⟨attempt.id, candidate.pr, state.base, candidate.head, candidate.tree⟩ ∧
-      candidate.reviewedHead = candidate.head ∧ candidate.builder ≠ candidate.reviewer ∧
+      candidate.reviewedHead = candidate.head ∧ candidate.builder ≠ candidate.reviewer ∧ candidate.author ≠ candidate.reviewer ∧
       ∀ p ∈ state.policy.required, ∃ receipt,
         attempt.checks p = some receipt ∧ receipt.passed = true ∧ receipt.attempt = permit.attempt ∧
         receipt.head = permit.head ∧ receipt.platform = p ∧ receipt.source = .live := by
@@ -115,10 +116,10 @@ theorem permit_has_exact_evidence (state : State) (permit : Permit)
           · simp [grant, live, activeEq, membersEq, eligible] at h
             subst permit
             obtain ⟨baseEq, candidates, receipts⟩ := current attempt activeEq
-            obtain ⟨_, reviewed, independent, _, _, headEq⟩ :=
+            obtain ⟨_, reviewed, independent, author, _, _, headEq⟩ :=
               candidates candidate (by simp [membersEq])
             specialize headEq membersEq
-            refine ⟨live, attempt, candidate, rfl, membersEq, eligible.1, ?_, reviewed, independent, ?_⟩
+            refine ⟨live, attempt, candidate, rfl, membersEq, eligible.1, ?_, reviewed, independent, author, ?_⟩
             · simp [baseEq, headEq]
             · intro p required
               obtain ⟨receipt, checked, passed⟩ := eligible.2 p required

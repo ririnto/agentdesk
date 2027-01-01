@@ -899,7 +899,7 @@ impl SavedState {
     }
 }
 
-fn persist(path: &Path, state: &SavedState) -> std::io::Result<()> {
+fn persist(path: &Path, state: &impl Serialize) -> std::io::Result<()> {
     let directory = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;

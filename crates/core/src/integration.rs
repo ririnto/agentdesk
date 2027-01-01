@@ -1,5 +1,7 @@
 //! Deterministic policy for a single repository's pull-request queue.
 
+pub mod review;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU64;
@@ -134,6 +136,7 @@ pub struct Build {
     pub pull_request: PullRequest,
     pub lane: Lane,
     pub risk: Risk,
+    pub author: Agent,
     pub builder: Agent,
     pub isolation: NonZeroU64,
     pub base: GitId,
@@ -188,6 +191,7 @@ pub enum Resolution {
 pub enum Withdrawal {
     Closed,
     HeadChanged { current: GitId },
+    ReviewDismissed { ticket: ReviewTicket },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,7 +351,11 @@ enum ReviewState {
         reviewer: Agent,
         ticket: ReviewTicket,
     },
-    Complete(ReviewResult),
+    Complete {
+        ticket: ReviewTicket,
+        reviewer: Agent,
+        result: ReviewResult,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -456,10 +464,14 @@ impl Queue {
             Disposition::Pending => match candidate.review {
                 ReviewState::Unassigned => CandidateStatus::AwaitingReview,
                 ReviewState::Assigned { .. } => CandidateStatus::InReview,
-                ReviewState::Complete(ReviewResult::Accept) => CandidateStatus::Reviewed,
-                ReviewState::Complete(ReviewResult::RequestChanges) => {
-                    CandidateStatus::ChangesRequested
-                }
+                ReviewState::Complete {
+                    result: ReviewResult::Accept,
+                    ..
+                } => CandidateStatus::Reviewed,
+                ReviewState::Complete {
+                    result: ReviewResult::RequestChanges,
+                    ..
+                } => CandidateStatus::ChangesRequested,
             },
         })
     }
@@ -655,7 +667,8 @@ impl Queue {
             return Err(Rejection::InvalidReview);
         }
         let candidate = self.candidates.get_mut(&pr).unwrap();
-        if reviewer == candidate.build.builder
+        if reviewer == candidate.build.author
+            || reviewer == candidate.build.builder
             || reviewer == self.policy.coordinator
             || reviewer == self.policy.checks_observer
         {
@@ -686,7 +699,11 @@ impl Queue {
         if self.candidate_status(pr) != Some(CandidateStatus::InReview) {
             return Err(Rejection::InvalidReview);
         }
-        self.candidates.get_mut(&pr).unwrap().review = ReviewState::Complete(result);
+        self.candidates.get_mut(&pr).unwrap().review = ReviewState::Complete {
+            ticket,
+            reviewer: actor,
+            result,
+        };
         Ok(())
     }
 
@@ -795,6 +812,7 @@ impl Queue {
             || &candidate.build.head != head
             || active != attempt
             || matches!(reason, Withdrawal::HeadChanged { current } if current == head)
+            || matches!(reason, Withdrawal::ReviewDismissed { ticket } if !matches!(candidate.review, ReviewState::Complete {ticket: current, ..} if current == *ticket))
         {
             return Err(Rejection::InvalidWithdrawal);
         }

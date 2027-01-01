@@ -236,7 +236,7 @@ pub fn inspect(
     inspect_with(repository, target, claims, github_get)
 }
 
-fn github_get(endpoint: &str) -> Result<Vec<u8>, EvidenceError> {
+pub(crate) fn github_get(endpoint: &str) -> Result<Vec<u8>, EvidenceError> {
     let mut command = Command::new("gh");
     command.args(["api", "--hostname", "github.com"]);
     if endpoint.starts_with("query ") {
@@ -271,7 +271,7 @@ fn github_get(endpoint: &str) -> Result<Vec<u8>, EvidenceError> {
     Ok(bytes)
 }
 
-fn read<T: for<'a> Deserialize<'a>>(
+pub(crate) fn read<T: for<'a> Deserialize<'a>>(
     get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
     endpoint: &str,
 ) -> Result<T, EvidenceError> {
@@ -282,7 +282,7 @@ fn read<T: for<'a> Deserialize<'a>>(
     serde_json::from_slice(&bytes).map_err(|_| EvidenceError::InvalidResponse)
 }
 
-fn valid_segment(value: &str) -> bool {
+pub(crate) fn valid_segment(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100
         && value != "."
@@ -463,7 +463,7 @@ pub(crate) fn observe_pull_identity(input: &PullIdentityRequest) -> PullIdentity
     observe_pull_identity_with(input, github_get)
 }
 
-fn observe_pull_identity_with(
+pub(crate) fn observe_pull_identity_with(
     input: &PullIdentityRequest,
     mut get: impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
 ) -> PullIdentityObservation {
@@ -640,9 +640,13 @@ fn inspect_with(
                             o.job == job.id && o.run == run.id && o.attempt == run.run_attempt
                         });
                         let checkout = match (matching.next(), matching.next()) {
-                            (Some(observation), None) => {
-                                inspect_checkout(repository, target, &observation.commit)
-                            }
+                            (Some(observation), None) => inspect_checkout(
+                                repository,
+                                &target.base,
+                                &target.head,
+                                &target.tree,
+                                &observation.commit,
+                            ),
                             (None, _) => Checkout::Unknown,
                             _ => Checkout::Mismatch,
                         };
@@ -688,20 +692,26 @@ fn inspect_with(
     })
 }
 
-fn inspect_checkout(repository: &Path, target: &EvidenceTarget, commit: &GitId) -> Checkout {
+pub(crate) fn inspect_checkout(
+    repository: &Path,
+    base: &GitId,
+    head: &GitId,
+    expected: &GitId,
+    commit: &GitId,
+) -> Checkout {
     let Some((tree, parents)) = crate::git::commit_identity(repository, commit) else {
         return Checkout::Unknown;
     };
-    if tree != target.tree {
+    if &tree != expected {
         return Checkout::Mismatch;
     }
-    if commit == &target.head && crate::git::is_ancestor(repository, &target.base, commit) {
+    if commit == head && crate::git::is_ancestor(repository, base, commit) {
         return Checkout::Head {
             commit: commit.clone(),
             tree,
         };
     }
-    if parents.len() == 2 && parents[0] == target.base && parents[1] == target.head {
+    if parents.len() == 2 && &parents[0] == base && &parents[1] == head {
         return Checkout::SyntheticMerge {
             commit: commit.clone(),
             tree,
