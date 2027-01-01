@@ -33,6 +33,7 @@ for (const [directory, module, name, violation] of [
   ["merge-queue", "MergeQueue", "SimulationPermit", "PermitSafe"],
   ["merge-queue", "MergeQueue", "BatchPermit", "PermitSafe"],
   ["merge-queue", "MergeQueue", "KeepActive", "ActiveCurrent"],
+  ["merge-queue", "MergeQueue", "KeepWithdrawn", "ActiveCurrent"],
   ["merge-queue", "MergeQueue", "UnauthorizedMerge", "AuthorizedMerge"],
   ["merge-queue", "MergeQueue", "UnpinnedReplay", "PinnedMode"]
 ]) {
@@ -62,6 +63,7 @@ for (const [directory, module, mutations] of [
   ]],
   ["merge-queue", "MergeQueue", [
     ["stale-writer", "if current = expected ∧ persisted then", "if persisted then"],
+    ["keep-withdrawn", "{ state with active := none }", "state"],
     ["simulation-permit", "if state.mode = .live then", "if True then"],
     ["unauthorized-observation", "actor == policy.coordinator", "true"],
     ["unpinned-mode", "initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)", "initialPolicy = requestedPolicy ∧ initialBase = requestedBase)"]

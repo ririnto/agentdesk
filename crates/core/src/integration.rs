@@ -191,8 +191,25 @@ pub enum Resolution {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Withdrawal {
     Closed,
-    HeadChanged { current: GitId },
-    ReviewDismissed { ticket: ReviewTicket },
+    HeadChanged {
+        current: GitId,
+    },
+    ReviewDismissed {
+        ticket: ReviewTicket,
+    },
+    EvidenceLost {
+        ticket: ReviewTicket,
+        cause: EvidenceLoss,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceLoss {
+    Review,
+    HostedChecks,
+    Approval,
+    ObservationChanged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,7 +380,7 @@ enum ReviewState {
 enum Disposition {
     Pending,
     Rejected,
-    Withdrawn,
+    Withdrawn(Withdrawal),
     Merged,
 }
 
@@ -460,7 +477,7 @@ impl Queue {
         Some(match candidate.disposition {
             Disposition::Merged => CandidateStatus::Merged,
             Disposition::Rejected => CandidateStatus::Rejected,
-            Disposition::Withdrawn => CandidateStatus::Withdrawn,
+            Disposition::Withdrawn(_) => CandidateStatus::Withdrawn,
             Disposition::Pending if candidate.build.base != self.base => CandidateStatus::StaleBase,
             Disposition::Pending => match candidate.review {
                 ReviewState::Unassigned => CandidateStatus::AwaitingReview,
@@ -641,7 +658,7 @@ impl Queue {
             || self.isolations.contains(&build.isolation)
             || existing.is_some_and(|candidate| {
                 candidate.build.head == build.head
-                    && candidate.disposition != Disposition::Withdrawn
+                    && !matches!(candidate.disposition, Disposition::Withdrawn(_))
             })
         {
             return Err(Rejection::InvalidBuild);
@@ -813,11 +830,11 @@ impl Queue {
             || &candidate.build.head != head
             || active != attempt
             || matches!(reason, Withdrawal::HeadChanged { current } if current == head)
-            || matches!(reason, Withdrawal::ReviewDismissed { ticket } if !matches!(candidate.review, ReviewState::Complete {ticket: current, ..} if current == *ticket))
+            || matches!(reason, Withdrawal::ReviewDismissed { ticket } | Withdrawal::EvidenceLost {ticket, ..} if !matches!(candidate.review, ReviewState::Complete {ticket: current, ..} if current == *ticket))
         {
             return Err(Rejection::InvalidWithdrawal);
         }
-        candidate.disposition = Disposition::Withdrawn;
+        candidate.disposition = Disposition::Withdrawn(reason.clone());
         if active.is_some() {
             self.abandon_active(Some(pr));
         }

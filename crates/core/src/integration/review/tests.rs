@@ -1,6 +1,6 @@
 use super::*;
 use crate::integration::{
-    Event, Lane, PlatformRequirements, QueuePolicy, Rejection, Risk, Withdrawal,
+    Event, EvidenceLoss, Lane, PlatformRequirements, QueuePolicy, Rejection, Risk, Withdrawal,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -163,9 +163,9 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         writer::{Assessment, Block, CandidateEvidence, Writer},
     };
     let repo_id = NonZeroU64::new(9).unwrap();
-    let writer = || {
+    let open = |profile: &Path| {
         Writer::new(
-            &root,
+            profile,
             repo_id,
             QueuePolicy::new(
                 agent(1),
@@ -180,6 +180,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             base.clone(),
         )
     };
+    let writer = || open(&root);
     writer().append(0, queue.audit()[0].clone()).unwrap();
     let packet = writer().assign(1, &scope, &pull, pr, agent(3)).unwrap();
     let artifact = String::from_utf8(packet.patch.clone()).unwrap();
@@ -210,7 +211,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     let receipt = writer().review(pr).unwrap();
     let mut queue = Queue::replay(policy, QueueMode::Live, base.clone(), queue.journal()).unwrap();
-    let entry = receipt
+    let (entry, _) = receipt
         .check_with(&scope, &queue, &input, provider)
         .unwrap();
     let mut forged: Receipt =
@@ -275,6 +276,61 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     let actual = writer().snapshot().unwrap();
     assert!(actual.merge_permit().is_some());
+    let copy_profile = || {
+        let profile = tempfile::tempdir().unwrap();
+        let journal = "queue-9-observed.json";
+        fs::copy(root.join(journal), profile.path().join(journal)).unwrap();
+        profile
+    };
+    let withdrawn = |profile: &Path, expected| {
+        let restarted = open(profile).snapshot().unwrap();
+        assert!(restarted.active().is_none() && restarted.merge_permit().is_none());
+        assert_eq!(
+            restarted.candidate_status(pr),
+            Some(CandidateStatus::Withdrawn)
+        );
+        assert!(matches!(restarted.audit().last().map(|entry| &entry.event),
+            Some(Event::Withdraw {reason: Withdrawal::EvidenceLost {ticket, cause},..})
+            if *ticket == receipt.assignment.binding.ticket && *cause == expected));
+    };
+    let profile = copy_profile();
+    let mut requirements_absent = true;
+    let transient = |path: &str| {
+        if path.ends_with("/permission") {
+            requirements_absent = false;
+        }
+        let bytes = provider(path)?;
+        if requirements_absent && path.contains("/rules/branches/") {
+            return Ok(b"[]".to_vec());
+        }
+        Ok(bytes)
+    };
+    assert_eq!(
+        open(profile.path()).assess_with(actual.revision(), &evidence, transient, attest),
+        Err(Block::Changed)
+    );
+    withdrawn(profile.path(), EvidenceLoss::ObservationChanged);
+    let profile = copy_profile();
+    assert_eq!(
+        open(profile.path()).assess_with(actual.revision(), &evidence, provider, |_| false),
+        Err(Block::Checks(gh::verified::Blocker::UnverifiedCheckout))
+    );
+    withdrawn(profile.path(), EvidenceLoss::HostedChecks);
+    let profile = copy_profile();
+    let unauthorized = |path: &str| {
+        if path.ends_with("/permission") {
+            return Ok(serde_json::to_vec(
+                &json!({"permission":"read","user":{"id":3,"login":"grader"}}),
+            )
+            .unwrap());
+        }
+        provider(path)
+    };
+    assert_eq!(
+        open(profile.path()).assess_with(actual.revision(), &evidence, unauthorized, attest),
+        Err(Block::Review(Problem::Authority))
+    );
+    withdrawn(profile.path(), EvidenceLoss::Review);
     assert_eq!(
         writer().append(
             actual.revision(),
@@ -303,9 +359,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         writer().assess_with(actual.revision(), &evidence, revoked, attest),
         Err(Block::Approval)
     );
-    let after = writer().snapshot().unwrap();
-    assert!(after.active().is_none() && after.merge_permit().is_none());
-    assert_eq!(after.candidate_status(pr), Some(CandidateStatus::Withdrawn));
+    withdrawn(&root, EvidenceLoss::Approval);
     fs::write(checkout.join("report.md"), "different content").unwrap();
     assert_eq!(
         receipt.check_with(&scope, &queue, &input, provider),

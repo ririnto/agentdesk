@@ -86,6 +86,21 @@ def Current (state : State) : Prop :=
       receipt.attempt = attempt.id ∧ receipt.head = attempt.head ∧
       receipt.platform = p ∧ receipt.source = state.mode)
 
+def withdraw (state : State) (pr : Nat) : State :=
+  match state.active with
+  | some attempt =>
+    if attempt.members.any (fun candidate => candidate.pr == pr) then
+      { state with active := none }
+    else state
+  | none => state
+
+theorem withdrawn_member_revokes_permit (state : State) (attempt : Attempt) (candidate : Candidate)
+    (active : state.active = some attempt) (member : candidate ∈ attempt.members) :
+    grant (withdraw state candidate.pr) = none := by
+  have found : attempt.members.any (fun c => c.pr == candidate.pr) = true :=
+    List.any_eq_true.mpr ⟨candidate, member, by simp⟩
+  simp [withdraw, active, found, grant]
+
 theorem simulation_no_permit (state : State) (h : state.mode = .simulation) :
     grant state = none := by
   classical
