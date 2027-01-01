@@ -45,3 +45,36 @@ The worktree runner, blinded artifact delivery, CI observer and pull-request ada
 Simulation accepts synthetic receipts and allows simulated merge observations for testing schedules and replay.
 It cannot issue a live merge permit.
 The integration tests cover competing starts, stale checks, review replacement, missing platform evidence, deterministic splitting and post-merge revalidation.
+
+## Integration design
+
+1. Read the authenticated account, PR and exact base ref. Combine classic
+   protection with applicable rules, keeping app IDs, strictness, review
+   constraints and workflow sources separate from job outcomes. Re-read the
+   identity and policy. A failed read, truncated page or unsupported rule
+   blocks evaluation. A matching checkout claim alone is not runner evidence.
+2. Assign an opaque review ticket to an independent reviewer. Keep the
+   repository, PR, base branch and commit, head, tree, isolated checkout,
+   artifact and actor mapping in the private audit. Give the grader only the
+   ticket and artifact. Recheck provider authority and the checkout on use.
+3. Serialize revision-checked journal replacement under one writer lock.
+   Replay before appending. Never revive authority from disk. Show missing
+   evidence and changed identities separately from simulated outcomes. Keep
+   live integration blocked without explicit authority and an atomic server
+   operation that checks both refs. Verify the resulting tree before success.
+
+Test each boundary with disposable linked checkouts, mocked GitHub reads and
+negative controls. Keep the queue model, proof and replay in step with changes
+to admission and revocation. Never exercise a live merge from a fixture.
+
+### Reading base requirements
+
+**Read GitHub identity** uses the existing authenticated GitHub CLI account.
+It reads the [exact branch ref](https://docs.github.com/en/graphql/reference/objects#ref)
+and [applicable rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
+before and after the head check observation. A REST protection error is not
+proof of absence. AgentDesk requires admin visibility and an explicit classic
+rule or null on the matching ref. It never requests additional permissions.
+For a shared context, the app restriction and stricter freshness requirement
+survive. Conflicting apps, a full rules page, and unsupported constraints block
+assessment. Workflow source requirements are not evidence that any job ran.

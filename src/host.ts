@@ -137,12 +137,14 @@ export type HeadCheckObservation =
   | { state: "reported"; partial: boolean; checks: { id: string; app_id: string | null; name: string; status: HeadCheckStatus; conclusion: HeadCheckConclusion | null }[] }
   | { state: "unavailable" };
 
-export type RulesetChecks =
-  | { state: "reported"; checks: { context: string; app_id: string | null; strict: boolean }[] }
+export type BasePolicy =
+  | { state: "reported"; checks: { context: string; app_id: string | null; strict: boolean }[];
+      workflows: { repository_id: string; path: string; ref: string | null; sha: string | null }[];
+      approvals: number; code_owners: boolean; last_push: boolean; dismiss_stale: boolean; resolve_threads: boolean }
   | { state: "unavailable" | "incomplete" };
 
 export type PullIdentityObservation =
-  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: RulesetChecks }
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
 export type McpScope = "global" | "project" | "workspace" | "session";
