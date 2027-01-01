@@ -113,6 +113,53 @@ function Check-Launchers($ExpectedCodex) {
     Invoke-Button 'Done'
 }
 
+function Check-Audit {
+    $identity = Find-Control ([ControlType]::Button) 'GitHub pull request identity'
+    $identity.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    (Field 'Repository (owner/name)').SetValue('fictional/atlas')
+    (Field 'Pull request number').SetValue('1')
+    Invoke-Button 'Read GitHub identity'
+    $history = Find-Control ([ControlType]::Button) 'Journal history'
+    $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
+    $audit.SetFocus()
+    $eventId = [AutomationElementIdentifiers]::LiveRegionChangedEvent
+    $setting = [AutomationElementIdentifiers]::LiveSettingProperty
+    Add-Type -ReferencedAssemblies @([AutomationElement].Assembly.Location, [ControlType].Assembly.Location) -TypeDefinition @'
+using System;
+using System.Windows.Automation;
+public static class AuditEvents {
+    public static readonly AutomationEventHandler Changed = (source, args) => {
+        try {
+            AutomationElement element = (AutomationElement)source;
+            Console.WriteLine("UIA live change: {0}, name length {1}", element.Current.ControlType.ProgrammaticName, element.Current.Name.Length);
+        } catch (ElementNotAvailableException) { }
+    };
+}
+'@
+    if ($eventId) { [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed) }
+    Write-Host 'UIA event and LiveSetting support:' $eventId.Id $setting.Id
+    $journal = Join-Path $env:APPDATA 'com.ririnto.agentdesk\queue-9-simulation.json'
+    New-Item -ItemType File -Path $journal -Value '{' | Out-Null
+    try {
+        foreach ($result in 'Changed since last audit: Simulation', "No change in either journal$([char]0x2019)s candidate evidence.") {
+            Invoke-Button 'Audit local journals'
+            $message = Find-Control ([ControlType]::Text) $result
+            $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
+            $parent = [TreeWalker]::RawViewWalker.GetParent($message)
+            Write-Host 'UIA audit:' $result $parent.Current.ControlType.ProgrammaticName
+            if ($setting) { Write-Host 'UIA live setting:' $parent.GetCurrentPropertyValue($setting) }
+        }
+    } finally {
+        if ($eventId) { [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed) }
+        Remove-Item -LiteralPath $journal
+    }
+    $history.SetFocus()
+    $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
+    $null = Find-Control ([ControlType]::Button) 'Journal history' -Focused
+    Write-Host 'WebView2: changed and unchanged audit results, retained focus and dismissed the journal.'
+}
+
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 $repo = Join-Path $root 'coast'
 $study = Join-Path $root 'study'
@@ -126,6 +173,9 @@ try {
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $tools = Join-Path $root 'synthetic tools'
     $null = New-Item -ItemType Directory -Path $tools
+    Copy-Item target/debug/examples/fixture_host.exe (Join-Path $tools 'gh.exe')
+    $env:AGENTDESK_FIXTURE_HEAD = $env:AGENTDESK_FIXTURE_OTHER_HEAD = git -C $repo rev-parse HEAD
+    $env:AGENTDESK_FIXTURE_TREE = $env:AGENTDESK_FIXTURE_OTHER_TREE = git -C $repo rev-parse 'HEAD^{tree}'
     $launcher = Join-Path $tools 'codex.cmd'
     Set-Content -LiteralPath $launcher -Encoding Ascii -Value '@echo unexpected>"%~f0.executed"'
     $gitBin = Split-Path (Get-Command git.exe).Source
@@ -154,6 +204,7 @@ try {
     Invoke-Button 'Save draft'
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
     Check-Confirmation $linkedMessage
+    Check-Audit
     Invoke-Button 'Sessions'
     (Field 'Agent label').SetValue('Notes')
     Invoke-Button 'Start MCP session'

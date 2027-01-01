@@ -1,6 +1,7 @@
 """Exercise the packaged Linux app with WebKitGTK's W3C driver."""
 
 import os
+import shutil
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,15 +15,17 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.webkitgtk.options import Options
 from selenium.webdriver.webkitgtk.service import Service
 
+RESULTS = ('Changed since last audit: Simulation', 'No change in either journal\u2019s candidate evidence.')
+
 
 @contextmanager
-def launch(home):
+def launch(home, fixture):
     options = Options()
     options.binary_location = str(Path('target/debug/agentdesk').resolve(strict=True))
     # WebKitGTK defaults to MiniBrowser, not the binary requested here.
     options.capabilities.pop('browserName', None)
     service = Service(env={
-        **os.environ,
+        **fixture,
         'HOME': str(home),
         'XDG_DATA_HOME': str(home / 'data'),
         'XDG_CONFIG_HOME': str(home / 'config'),
@@ -105,6 +108,74 @@ def session_history(wait, message, restore=False):
     print('WebKitGTK: verified archived request after restart and continued in a new session.')
 
 
+def audit(wait, home, events):
+    def key(selector):
+        wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, selector))).send_keys(Keys.SPACE)
+
+    key('.pull-identity > summary')
+    form = '.pull-identity-form '
+    fields = wait.until(expected.visibility_of_all_elements_located((By.CSS_SELECTOR, form + 'input')))
+    fields[0].send_keys('fictional/atlas')
+    fields[1].send_keys('1', Keys.ENTER)
+    history = '.queue-evidence details:not(.check-blocker) > summary'
+    key(history)
+    button = wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, '.journal-audit button')))
+    journal = home / 'data/com.ririnto.agentdesk/queue-9-simulation.json'
+    with journal.open('x') as file:
+        file.write('{')
+    try:
+        for result in RESULTS:
+            button.send_keys(Keys.SPACE)
+            wait.until(expected.text_to_be_present_in_element((By.CSS_SELECTOR, '.journal-audit [role=status]'), result))
+            wait.until(lambda driver: driver.switch_to.active_element == button)
+            events(result)
+    finally:
+        journal.unlink()
+    key(history)
+    wait.until(expected.staleness_of(button))
+    wait.until(lambda driver: driver.switch_to.active_element == driver.find_element(By.CSS_SELECTOR, history))
+    print('WebKitGTK: audit changed then unchanged, keyboard focus and journal dismissal verified.')
+
+
+def observe():
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi, GLib
+    Atspi.init()
+    desktop = Atspi.get_desktop(0)
+    payloads = []
+
+    def receive(event, *args):
+        if event.any_data in RESULTS:
+            payloads.append((event.type, event.any_data))
+
+    listener = Atspi.EventListener.new(receive)
+    listener.register('object:announcement')
+    listener.register('object:text-changed:insert')
+
+    def nodes(item):
+        yield item
+        for index in range(item.get_child_count()):
+            child = item.get_child_at_index(index)
+            if child:
+                yield from nodes(child)
+
+    def verify(result):
+        context = GLib.MainContext.default()
+        while context.pending():
+            context.iteration(False)
+        for node in nodes(desktop):
+            if node.get_role() == Atspi.Role.STATUS_BAR:
+                print('AT-SPI status:', node.get_attributes().get('live'), node.get_name() == result, flush=True)
+                for part in nodes(node):
+                    if part.get_name() == result or ('Text' in part.get_interfaces() and part.get_text(0, -1) == result):
+                        print('AT-SPI:', result, 'events', [kind for kind, payload in payloads if payload == result])
+                        return
+        raise AssertionError('Missing AT-SPI audit status')
+
+    return verify, listener
+
+
 def verify(root, profile):
     repository = root / 'coast'
     subprocess.run(['git', 'init', '-q', '-b', 'main', repository], check=True)
@@ -113,7 +184,16 @@ def verify(root, profile):
     subprocess.run(['git', '-C', repository, 'worktree', 'add', '-qb', 'review', root / 'study'], check=True)
     draft = (By.ID, 'request-draft')
     message = 'Inspect the linked branch'
-    with launch(profile) as wait:
+    tools = root / 'bin'
+    tools.mkdir()
+    shutil.copy2('target/debug/examples/fixture_host', tools / 'gh')
+    fixture = dict(os.environ, PATH=f'{tools}:/usr/bin:/bin')
+    for field, ref in [('HEAD', 'HEAD'), ('TREE', 'HEAD^{tree}')]:
+        value = subprocess.check_output(['git', '-C', repository, 'rev-parse', ref], text=True).strip()
+        fixture['AGENTDESK_FIXTURE_' + field] = value
+        fixture['AGENTDESK_FIXTURE_OTHER_' + field] = value
+    events, listener = observe()
+    with launch(profile, fixture) as wait:
         folder = wait.until(expected.element_to_be_clickable((By.ID, 'worktree-path')))
         folder.send_keys(str(repository))
         assert folder.get_property('value') == str(repository)
@@ -127,9 +207,10 @@ def verify(root, profile):
         wait.until(expected.element_to_be_clickable(save)).click()
         wait.until(expected.visibility_of_element_located((By.XPATH, "//*[@role='status' and .='Draft saved locally']")))
         check_confirmation(wait, draft, message)
+        audit(wait, profile, events)
         session_history(wait, message)
 
-    with launch(profile) as wait:
+    with launch(profile, fixture) as wait:
         restored = wait.until(expected.visibility_of_element_located(draft))
         assert restored.get_property('value') == message
         session_history(wait, message, restore=True)
@@ -141,6 +222,8 @@ def verify(root, profile):
 
 
 if __name__ == '__main__':
+    if not os.environ.get('DBUS_SESSION_BUS_ADDRESS') or os.environ.get('AGENTDESK_TEST_BUS') != 'private':
+        raise RuntimeError('Use xvfb-run -a dbus-run-session -- env AGENTDESK_TEST_BUS=private /usr/bin/python3 tests/webkitgtk.py')
     with TemporaryDirectory(prefix='agentdesk-webkit-') as folder:
         root = Path(folder)
         # WebKit helpers can flush profile data after WebDriver closes. On hosted
