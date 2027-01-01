@@ -160,10 +160,15 @@ int main(int argc, char** argv) try {
     check_bool(QueryPerformanceFrequency(&frequency));
     // SystemRelativeTime is QPC expressed in 100 ns units, not raw counter ticks.
     auto ticks = [&](int64_t raw) { return raw * (1e7 / frequency.QuadPart); };
+    std::cerr << "WGC control frequency=" << frequency.QuadPart << " start=" << start
+              << " baseline=" << previous.timestamp << " callback=" << previous.callback << std::endl;
     require(previous.timestamp <= ticks(start), "Pre-input clock mismatch");
     while (qpc() - start < frequency.QuadPart * 5) {
         auto frame = stream.next();
-        require(frame.timestamp >= previous.timestamp && frame.timestamp <= ticks(frame.callback), "Invalid frame clock");
+        std::cerr << "WGC sample previous=" << previous.timestamp << " frame=" << frame.timestamp
+                  << " callback=" << frame.callback << " match=" << (frame.pixels == target) << std::endl;
+        require(frame.timestamp >= previous.timestamp, "Backwards compositor timestamp");
+        require(frame.timestamp <= ticks(frame.callback), "Frame timestamp later than callback");
         if (frame.pixels == target) {
             require(frame.timestamp > ticks(start) && frame.timestamp > previous.timestamp, "Stale target time");
             std::cout << "WGC frequency=" << frequency.QuadPart << " start=" << start << " previous=" << previous.timestamp
