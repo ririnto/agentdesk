@@ -46,7 +46,11 @@ function Field($Name, $ExpectedValue = $null) {
 }
 
 function Start-AgentDesk {
-    $script:app = Start-Process -FilePath $Application -NoNewWindow -PassThru
+    # Keep the process handle so Windows PowerShell can read ExitCode after shutdown.
+    $start = [Diagnostics.ProcessStartInfo]::new($Application)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $script:app = [Diagnostics.Process]::Start($start)
     # The debug build starts as a console process before Tauri creates its window.
     if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.HasExited -or $app.MainWindowTitle -eq 'AgentDesk' }, 15000)) {
         throw 'Missing AgentDesk window'
@@ -88,9 +92,10 @@ try {
     (Field 'Request draft' '').SetValue($linkedMessage)
     Invoke-Button 'Save draft'
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
-        throw 'AgentDesk did not exit cleanly before restart'
-    }
+    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
+    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
+    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
+    $app.Dispose()
     Start-AgentDesk
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
