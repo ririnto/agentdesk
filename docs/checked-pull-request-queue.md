@@ -17,7 +17,10 @@ checks observer cannot grade the candidate.
 In **GitHub pull request identity**, open **Journal history** to replay both
 local journals against the last observed PR head and base. Choose a manual
 check or a recurring interval while the inspector is open. Closing the
-inspector or selecting another candidate stops the timer. These checks
+inspector or selecting another candidate stops the timer. AgentDesk saves
+only the interval in the desktop preferences. Older profiles default to
+manual checks. Reopening the journal starts a new interval, not a catch-up
+run. These checks
 do not contact GitHub, revalidate signatures, write the queue or grant
 permission to merge. Read GitHub identity again for current remote evidence.
 
@@ -37,6 +40,13 @@ refs, head tree, branch rules and reported checks without exposing signed
 receipts or job plans. A previous combined fingerprint cannot establish this
 match. Reassess with fresh evidence rather than interpreting it as current.
 After withdrawal, the panel points to the evidence that needs attention.
+
+Each current candidate shows its lane, builder and independent reviewer.
+Agent numbers refer to the first build or review assignment for that actor
+in that journal. Replaying the same journal after restart preserves the
+numbers. Do not compare them across journals. An unassigned review has no
+reviewer. Stale, unreadable and withdrawn entries show no current owners.
+These labels are for operators only and are not part of a review packet.
 
 ### Independent review
 

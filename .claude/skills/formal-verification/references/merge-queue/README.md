@@ -37,6 +37,10 @@ entries together. Intermediate states are private until atomic replacement.
   grant. The replay tests change the account, tree, policy and check reports
   independently without advancing the journal. Removing the fingerprint
   comparison must incorrectly show the changed tree as checked.
+  The signed review replay also checks the submitted builder, unassigned
+  reviewer, assigned reviewer and checked aliases after reload. Stale
+  observations and withdrawals do not project current owners. These labels
+  do not change the actors, review packets or authorization predicates.
   A typed permit can never trigger a network write. `ObserveMerge` remains a
   core transition and is not exposed by the live journal writer.
 
