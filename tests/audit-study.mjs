@@ -57,7 +57,9 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       const sample = async () => ({
         audited:completed === 1,
         observedEmpty:await panel.getByText('Observed: No candidate',{exact:true}).isVisible(),
-        blocked:await panel.getByText('Missing check: Packaging',{exact:true}).isVisible(),
+        packagingMissing:await panel.getByText('Missing check: Packaging',{exact:true}).isVisible(),
+        releaseMissing:await panel.getByText('Missing check: Release verification',{exact:true}).isVisible(),
+        buildAmbiguous:await panel.getByText('Multiple reports: Build',{exact:true}).isVisible(),
         denied:await denied.isVisible(), unreadable:await unreadable.isVisible(),
         lane:await panel.getByRole('group',{name:'Simulation · Feature'}).isVisible(),
         builder:await panel.getByText('Builder · Agent 1',{exact:true}).isVisible(),
@@ -65,7 +67,8 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       });
       await denied.waitFor();
       const initial = await sample();
-      assert.ok(initial.lane && initial.builder && initial.reviewer && initial.observedEmpty && initial.blocked);
+      assert.ok(initial.lane && initial.builder && initial.reviewer && initial.observedEmpty);
+      assert.ok(initial.packagingMissing && initial.releaseMissing && initial.buildAmbiguous);
       const previous = await cadence.inputValue();
       const watch = plans[arm].includes('watch');
       if (watch) {
@@ -118,4 +121,10 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
   }
   const [leak] = grade([{...complete,during:{...complete.during,builder:true}}]);
   assert.equal(leak.detected,false);
+  for (const phase of ['during','after']) {
+    for (const field of ['observedEmpty','packagingMissing','releaseMissing','buildAmbiguous']) {
+      const [loss] = grade([{...complete,[phase]:{...complete[phase],[field]:false}}]);
+      assert.equal(loss.preserved,false,`Preserved without ${field} ${phase}`);
+    }
+  }
 }

@@ -276,7 +276,7 @@ names or trial order. The output joins scores to procedures after grading.
 
 Observed in Chromium with the Rust fixture host:
 
-| Procedure | Detected interruption | Confirmed recovery | Preserved observed blocker |
+| Procedure | Detected interruption | Confirmed recovery | Preserved required blockers |
 | --- | ---: | ---: | ---: |
 | Manual audit after repair | 0/2 | 2/2 | 2/2 |
 | Watch and audit after repair | 2/2 | 2/2 | 2/2 |
@@ -285,8 +285,19 @@ Observed in Chromium with the Rust fixture host:
 Detection requires a completed local audit and an unreadable result without
 current owners. Recovery requires another audit after repair and the original
 decision, lane, builder and reviewer. The observed history must remain empty
-and the missing Packaging check visible throughout. These are deterministic
-regression checks, not estimates of model or operator effectiveness.
+and all three required blockers must remain visible during interruption and
+after repair. Packaging and Release verification are missing. Build has
+multiple reports. The skipped Browser job is not required. These are
+deterministic regression checks, not estimates of model or operator effectiveness.
+
+To rescore without the browser, pass only the anonymous cards to the
+[grader](tests/grade-audit.mjs). Compare its results by ID with the stored
+rows after grading. Older cards that only recorded Packaging cannot establish
+preservation of the other blockers.
+
+```sh
+jq '.cards | sort_by(.id)' "$EVIDENCE_DIR/audit-study.json" | node tests/grade-audit.mjs
+```
 
 ## Desktop verification
 
