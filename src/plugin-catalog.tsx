@@ -32,7 +32,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const visible = entries.filter(entry => "manifest" in entry
     ? entry.manifest.name.toLocaleLowerCase().includes(search)
     : "policy" in entry ? entry.name.toLocaleLowerCase().includes(search)
-    : (filter === "all" || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
+    : (filter === "all" || !("installed" in entry) || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
 
@@ -101,7 +101,10 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
               </button>;
             })}
           </div>
-        </> : <div className="plugin-provenance">
+        </> : inventory.state === "claude_installed" ? <div className="plugin-provenance">
+          <strong>{text.claudeInstalled} · {inventory.entries.length}</strong>
+          <span>{text.claudeScopeNote}</span>
+        </div> : <div className="plugin-provenance">
           <strong>{inventory.state === "declared" ? text.pluginClaudeProvenance : <>
             {inventory.state === "marketplace" ? text.pluginMarketProvenance : text.pluginCodexMarket} · <bdi>{inventory.name}</bdi>
           </>}</strong>
@@ -119,6 +122,16 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
                 {"source" in entry && <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>}
                 <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{entry.manifest[key]}</dd></div>)}
+              </dl>
+            </li> : "scope" in entry ? <li key={`${entry.id}:${entry.scope}:${entry.project}`}>
+              <div className="plugin-row-heading">
+                <strong><bdi>{entry.id}</bdi></strong>
+                <span>{text.claudeScopes[entry.scope]} {entry.project}</span>
+              </div>
+              <dl>
+                <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.version}</bdi></dd></div>
+                <div><dt>Claude</dt><dd>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</dd></div>
+                {entry.project_enabled !== null && <div><dt>{text.claudeProjectFlag}</dt><dd>{entry.project_enabled ? text.pluginEnabled : text.pluginDisabled}</dd></div>}
               </dl>
             </li> : <li key={"id" in entry ? entry.id : entry.name}>
               <div className="plugin-row-heading">

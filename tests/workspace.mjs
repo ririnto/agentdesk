@@ -168,6 +168,12 @@ try {
   await writeFile(oversizedFile, " ".repeat(1024 * 1024 + 1));
   await writeFile(invalidEncoding, Buffer.from([0xff]));
   const claudeManifestFile = join(fixture, "claude-plugin.json");
+  const claudeList = join(fixture, "claude-installed.json");
+  await writeFile(claudeList, JSON.stringify([
+    { id: "atlas@studio", version: "1.0", enabled: true, projectEnabled: false, scope: "project", projectPath: "/private-first", mcpServers: { secret: { command: "private-command" } } },
+    { id: "atlas@studio", version: "1.1", enabled: false, projectEnabled: true, scope: "project", projectPath: "/private-second" },
+    { id: "orbit@studio", version: "2.0", enabled: true, scope: "user", installPath: "/private-home" }
+  ]));
   await writeFile(claudeManifestFile, JSON.stringify({name:"fixture-plugin",version:"1.2.3",skills:["./skills/"],commands:{about:{content:"fixture-private-command"}},agents:"./agents/reviewer.md",hooks:{PostToolUse:[{hooks:[{type:"command",command:"echo fixture-private-hook"}]}]},mcpServers:{example:{command:"echo",args:["fixture-private-mcp"]}}}));
   const portableManifestFile = join(fixture, "portable-plugin.json");
   await writeFile(portableManifestFile, JSON.stringify({$schema:"https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",name:"portable-fixture"}));
@@ -469,6 +475,16 @@ try {
   await selectInventory(page, chooseInventory, invalidEncoding);
   await plugins.getByRole("alert").filter({ hasText: "Could not read this file as UTF-8 text." }).waitFor();
   const chooseClaude = plugins.getByRole("button", {name:"Choose Claude plugin or marketplace JSON"});
+  await selectInventory(page, chooseClaude, claudeList);
+  await plugins.getByText("Claude installations · 3").waitFor();
+  await plugins.getByRole("searchbox").fill("atlas");
+  const firstInstall = plugins.getByRole("listitem").filter({ hasText: "Project 1" });
+  await firstInstall.getByText("Reported enabled", { exact: true }).waitFor();
+  await firstInstall.getByText("Reported disabled", { exact: true }).waitFor();
+  await plugins.getByRole("listitem").filter({ hasText: "Project 2" }).getByText("1.1").waitFor();
+  assert.equal(await plugins.getByRole("listitem").count(), 2);
+  assert.ok(!(await plugins.textContent()).includes("private-"));
+  await plugins.screenshot({path:join(evidence,"claude-installed-en.png")});
   await selectInventory(page, chooseClaude, claudeManifestFile);
   await plugins.getByText("Claude manifest · runtime unverified", {exact:true}).waitFor();
   await plugins.getByText("Installation unknown", {exact:true}).waitFor();
@@ -1830,6 +1846,11 @@ try {
   assert.ok(await afterDuplicate.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compactPlugins.screenshot({ path: join(evidence, "plugin-inventory-ko.png") });
   const compactClaude = compactPlugins.getByRole("button", {name:"Claude 플러그인·마켓플레이스 선택"});
+  await selectInventory(afterDuplicate, compactClaude, claudeList);
+  await compactPlugins.getByText("Claude 설치 목록 · 3").waitFor();
+  await compactPlugins.getByText("프로젝트 2", {exact:true}).waitFor();
+  assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await compactPlugins.screenshot({path:join(evidence,"claude-installed-ko.png")});
   await selectInventory(afterDuplicate, compactClaude, claudeManifestFile);
   await compactPlugins.getByText("Claude 매니페스트 · 런타임 미확인", {exact:true}).waitFor();
   await compactPlugins.getByText("설치 여부 미확인", {exact:true}).waitFor();

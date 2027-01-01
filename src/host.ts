@@ -68,6 +68,7 @@ export type PluginPackage = { name: string; version: string | null } & (
   | ({ state: "portable"; schema: "1.0.0" | "1.1.0"; ignored_fields: number; overlay: CodexOverlay | null } & PackageCounts)
 );
 export type PluginInventory =
+  | { state: "claude_installed"; entries: { id: string; scope: "user" | "project" | "local" | "managed"; project: number | null; version: string; enabled: boolean; project_enabled: boolean | null }[] }
   | PluginPackage
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
   | { state: "codex_marketplace"; name: string; entries: {
