@@ -9,13 +9,14 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path "$env:APPDATA\com
     throw 'Run only on a fresh hosted Windows runner.'
 }
 
-function Find-Control($Type, $Name, $ExpectedValue = $null) {
+function Find-Control($Type, $Name, $ExpectedValue = $null, [switch]$Focused) {
     $condition = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, $Type)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $controls = $window.FindAll([TreeScope]::Descendants, $condition)
         foreach ($control in $controls) {
             if ($control.Current.Name -like $Name -and $control.Current.IsEnabled) {
+                if ($Focused -and !$control.Current.HasKeyboardFocus) { continue }
                 if ($null -ne $ExpectedValue -and $control.GetCurrentPattern([ValuePattern]::Pattern).Current.Value -cne $ExpectedValue) { continue }
                 Write-Host $Name ($control.GetSupportedPatterns().ProgrammaticName -join ', ')
                 return $control
@@ -59,6 +60,28 @@ function Start-AgentDesk($ChildPath) {
     if ($app.HasExited) { throw "AgentDesk exited during startup: $($app.ExitCode)" }
     $script:window = [AutomationElement]::FromHandle($app.MainWindowHandle)
     Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
+}
+
+function Check-Confirmation($DefaultMessage) {
+    $summary = Find-Control ([ControlType]::Button) 'Session drafts'
+    $summary.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    (Field 'Draft name').SetValue('Coastal notes')
+    Invoke-Button 'Create draft'
+    (Field 'Request draft' '').SetValue('Unsaved outline')
+    $delete = Find-Control ([ControlType]::Button) 'Delete draft'
+    $delete.SetFocus()
+    $delete.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    $null = Find-Control ([ControlType]::Text) 'Coastal notes'
+    $cancel = Find-Control ([ControlType]::Button) 'Cancel' -Focused
+    $cancel.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    $delete = Find-Control ([ControlType]::Button) 'Delete draft' -Focused
+    $null = Field 'Request draft' 'Unsaved outline'
+    $delete.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    $null = Find-Control ([ControlType]::Button) 'Cancel' -Focused
+    Invoke-Button 'Delete draft'
+    $null = Find-Control ([ControlType]::Button) 'Session drafts' -Focused
+    $null = Field 'Request draft' $DefaultMessage
+    Write-Host 'WebView2: cancel kept the edit; confirmed deletion restored focus and the default draft.'
 }
 
 function Check-Launchers($ExpectedCodex) {
@@ -118,6 +141,7 @@ try {
     (Field 'Request draft' '').SetValue($linkedMessage)
     Invoke-Button 'Save draft'
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
+    Check-Confirmation $linkedMessage
     if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
     if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
     if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }

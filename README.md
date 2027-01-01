@@ -212,6 +212,11 @@ Git must be available to the app on macOS and Windows; the Debian package
 declares it as a dependency.
 Native interaction evidence remains separate from browser or compile results:
 
+The hosted Linux and Windows checks create a temporary named draft in the
+linked checkout. Cancel must preserve its unsaved edit and return focus to
+Delete draft. Confirm must return focus to Session drafts and restore the
+linked default, which must also survive a process restart.
+
 - Linux WebKitGTK: Debian 13, software-rendered X11.
   Verified keyboard and graph selection, draft isolation and restart, Korean
   labels, and compact and 2× layouts.
