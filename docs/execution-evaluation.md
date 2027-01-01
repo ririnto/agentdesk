@@ -46,6 +46,12 @@ through real disposable Git worktrees and independent Rust compiler tests.
 The bug and feature verifiers exercise changed and existing behavior.
 The performance fixture checks a comparator-call bound, not model speed.
 Each baseline must fail the relevant test before the candidate can pass.
+Starting with `synthetic-worktree@4`, the baseline must also pass the
+existing-behavior check. An unchanged failure (`AssertionFailed`) earns
+`Failed`, not `Regressed`. Breaking existing behavior earns `Regressed`
+whether the new task passes (`RegressionFailed`) or fails (`BothFailed`).
+Compilation failures, timeouts and unavailable verifiers cannot establish
+a regression or a pass.
 Each arm gets the same trusted replacement. The structured arm writes the file
 directly. The shell arm launches Bash without profiles or inherited startup
 files and passes the replacement as data to a fixed `printf` command.

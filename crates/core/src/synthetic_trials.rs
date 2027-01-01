@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const MODEL: &str = "synthetic-fake-provider@1";
-pub const RUNNER: &str = "synthetic-worktree@3";
+pub const RUNNER: &str = "synthetic-worktree@4";
 pub const STRUCTURED: &str = "synthetic-structured@1";
 pub const SHELL: &str = "synthetic-bash@1";
 pub const POLICY: &str = "synthetic-local-fixture@1";
@@ -59,8 +59,8 @@ fn fixture(id: &str) -> Fixture {
             candidate: "pub fn sum(xs: &[i32]) -> i32 { xs.iter().sum() }",
             verifier: r#"
 mod candidate;
-#[test] fn negative_values() { assert_eq!(candidate::sum(&[-4, 2, -1]), -3); }
-#[test] fn existing_behavior() { assert_eq!(candidate::sum(&[1, 2]), 3); assert_eq!(candidate::sum(&[]), 0); }
+fn task() { assert_eq!(candidate::sum(&[-4, 2, -1]), -3); }
+fn existing_behavior() { assert_eq!(candidate::sum(&[1, 2]), 3); assert_eq!(candidate::sum(&[]), 0); }
 "#,
         },
         "feature@1" => Fixture {
@@ -68,8 +68,8 @@ mod candidate;
             candidate: "pub fn unique(xs: &[i32]) -> usize { xs.iter().collect::<std::collections::HashSet<_>>().len() }",
             verifier: r#"
 mod candidate;
-#[test] fn distinct_values() { assert_eq!(candidate::unique(&[1, 1, 2, 3, 2]), 3); }
-#[test] fn existing_behavior() { assert_eq!(candidate::unique(&[1, 2]), 2); assert_eq!(candidate::unique(&[]), 0); }
+fn task() { assert_eq!(candidate::unique(&[1, 1, 2, 3, 2]), 3); }
+fn existing_behavior() { assert_eq!(candidate::unique(&[1, 2]), 2); assert_eq!(candidate::unique(&[]), 0); }
 "#,
         },
         "performance@1" => Fixture {
@@ -81,7 +81,7 @@ mod candidate;
 }"#,
             verifier: r#"
 mod candidate;
-#[test] fn bounded_comparisons() {
+fn task() {
     let values: Vec<i32> = (0..2048).step_by(2).collect();
     for (key, expected) in [(2046, true), (1023, false), (0, true)] {
         let mut operations = 0;
@@ -90,7 +90,7 @@ mod candidate;
         assert!(operations <= 12, "{operations} comparisons");
     }
 }
-#[test] fn existing_behavior() {
+fn existing_behavior() {
     assert!(candidate::find(&[1,2,3], 2, |a,b| a.cmp(&b)));
     assert!(!candidate::find(&[], 1, |a,b| a.cmp(&b)));
 }
@@ -110,6 +110,8 @@ pub enum SyntheticHarness {
 pub enum Verification {
     Passed,
     AssertionFailed,
+    RegressionFailed,
+    BothFailed,
     CompileFailed,
     Unavailable,
     DeadlineExceeded,
@@ -223,7 +225,10 @@ pub fn outcome(artifact: &BlindArtifact) -> TrialOutcome {
     match (artifact.baseline, artifact.verification) {
         (Verification::Passed, _) => TrialOutcome::NotReproduced,
         (Verification::AssertionFailed, Verification::Passed) => TrialOutcome::Pass,
-        (Verification::AssertionFailed, Verification::AssertionFailed) => TrialOutcome::Regressed,
+        (
+            Verification::AssertionFailed,
+            Verification::RegressionFailed | Verification::BothFailed,
+        ) => TrialOutcome::Regressed,
         _ => TrialOutcome::Failed,
     }
 }
@@ -535,13 +540,26 @@ impl Runner {
             let directory = tempfile::tempdir_in(root)?;
             fs::write(directory.path().join("candidate.rs"), source)?;
             let entry = directory.path().join("verify.rs");
-            fs::write(&entry, verifier)?;
+            // Call both checks explicitly: a renamed or missing check must not pass by filtering to zero tests.
+            let main = r#"
+fn main() {
+    let task_failed = std::panic::catch_unwind(task).is_err();
+    let regression = std::panic::catch_unwind(existing_behavior).is_err();
+    std::process::exit(match (task_failed, regression) {
+        (false, false) => 0,
+        (true, false) => 10,
+        (false, true) => 11,
+        (true, true) => 12,
+    });
+}
+"#;
+            fs::write(&entry, [verifier, main].concat())?;
             let executable = directory
                 .path()
                 .join(format!("verify{}", std::env::consts::EXE_SUFFIX));
             let mut compiler = Command::new("rustc");
             compiler
-                .args(["--edition=2024", "--test"])
+                .arg("--edition=2024")
                 .arg(entry)
                 .arg("-o")
                 .arg(&executable);
@@ -550,12 +568,14 @@ impl Runner {
                 Some(_) => return Ok(Verification::CompileFailed),
                 None => return Ok(Verification::DeadlineExceeded),
             }
-            let mut tests = Command::new(executable);
-            tests.arg("--test-threads=1");
-            Ok(match self.wait(tests, started)? {
-                Some(status) if status.success() => Verification::Passed,
-                Some(status) if status.code() == Some(101) => Verification::AssertionFailed,
-                Some(_) => Verification::Unavailable,
+            Ok(match self.wait(Command::new(executable), started)? {
+                Some(status) => match status.code() {
+                    Some(0) => Verification::Passed,
+                    Some(10) => Verification::AssertionFailed,
+                    Some(11) => Verification::RegressionFailed,
+                    Some(12) => Verification::BothFailed,
+                    _ => Verification::Unavailable,
+                },
                 None => Verification::DeadlineExceeded,
             })
         };
@@ -839,7 +859,44 @@ mod tests {
     }
 
     #[test]
-    fn actual_unfixed_candidate_is_regressed_and_grades_cannot_be_forged() {
+    fn failing_existing_behavior_is_a_regression_even_when_the_task_passes() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = Runner {
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+            limit: Duration::from_secs(30),
+        };
+        let specification = fixture("bug-fix@1");
+        let verify =
+            |source| runner.verify(root.path(), source, specification.verifier, Instant::now());
+        let baseline = verify(specification.initial);
+        for (source, expected) in [
+            (
+                "pub fn sum(_: &[i32]) -> i32 { -3 }",
+                Verification::RegressionFailed,
+            ),
+            (
+                "pub fn sum(_: &[i32]) -> i32 { 1 }",
+                Verification::BothFailed,
+            ),
+        ] {
+            let verification = verify(source);
+            assert_eq!(verification, expected);
+            let artifact = BlindArtifact {
+                id: "opaque".into(),
+                fixture: "bug-fix@1",
+                source: source.into(),
+                baseline,
+                verification,
+            };
+            assert_eq!(outcome(&artifact), TrialOutcome::Regressed);
+        }
+    }
+
+    #[test]
+    fn actual_unfixed_candidate_fails_without_a_regression_and_grades_cannot_be_forged() {
         let plan = plan();
         let make_batch = || {
             run_with(
@@ -866,7 +923,7 @@ mod tests {
         assert_eq!(
             reviewed
                 .iter()
-                .filter(|grade| grade.outcome == TrialOutcome::Regressed)
+                .filter(|grade| grade.outcome == TrialOutcome::Failed)
                 .count(),
             4
         );
@@ -874,7 +931,7 @@ mod tests {
         assert!(
             report.rows[..4]
                 .iter()
-                .all(|row| row.grade == TrialOutcome::Regressed)
+                .all(|row| row.grade == TrialOutcome::Failed)
         );
 
         for fault in 0..4 {
