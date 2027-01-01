@@ -141,7 +141,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
                 json!([{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Linux","integration_id":51}],"strict_required_status_checks_policy":true}}])
             }
             "repos/fictional/coast/actions/runs/100" => {
-                json!({"id":100,"repository":{"id":9},"run_attempt":1,"workflow_id":42,"path":".github/workflows/ci.yml","event":"pull_request","head_sha":head,"status":"completed","conclusion":"success","pull_requests":[{"number":17,"head":{"sha":head},"base":{"sha":base}}]})
+                json!({"id":100,"repository":{"id":9},"run_attempt":1,"workflow_id":42,"path":".github/workflows/ci.yml","event":"pull_request","head_sha":head,"status":"completed","conclusion":"success","pull_requests":[{"number":17,"head":{"sha":head},"base":{"sha":base,"ref":"main","repo":{"id":9}}}]})
             }
             "repos/fictional/coast/actions/runs/100/attempts/1/jobs?per_page=100" => {
                 json!({"total_count":1,"jobs":[report]})
@@ -338,6 +338,33 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         Err(Block::Changed)
     );
     withdrawn(profile.path(), EvidenceLoss::ObservationChanged);
+    for (pointer, value) in [
+        ("/base/ref", json!("release")),
+        ("/base/repo/id", json!(23)),
+        ("/base/repo/full_name", json!("fictional/other")),
+        ("/user/id", json!(42)),
+    ] {
+        let profile = copy_profile();
+        let mut inspecting_run = false;
+        let retargeted = |path: &str| {
+            let bytes = provider(path)?;
+            if path.ends_with("/attempts/1/jobs?per_page=100") {
+                inspecting_run = true;
+            } else if inspecting_run && path.ends_with("/pulls/17") {
+                inspecting_run = false;
+                let mut response: Value = serde_json::from_slice(&bytes).unwrap();
+                *response.pointer_mut(pointer).unwrap() = value.clone();
+                return Ok(serde_json::to_vec(&response).unwrap());
+            }
+            Ok(bytes)
+        };
+        assert_eq!(
+            open(profile.path()).assess_with(actual.revision(), &evidence, retargeted, attest),
+            Err(Block::Checks(gh::verified::Blocker::Changed)),
+            "{pointer}"
+        );
+        withdrawn(profile.path(), EvidenceLoss::ObservationChanged);
+    }
     let profile = copy_profile();
     assert_eq!(
         open(profile.path()).assess_with(actual.revision(), &evidence, provider, |_| false),

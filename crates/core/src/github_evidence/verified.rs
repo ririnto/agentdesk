@@ -159,8 +159,13 @@ pub(crate) fn verify_with(
         {
             return Err(Blocker::Changed);
         }
-        let run =
-            inspect_with(repository, target, &plan.claims, &mut get).map_err(Blocker::Read)?;
+        let run = inspect_with(repository, target, &plan.claims, Some(expected), &mut get)
+            .map_err(|error| match error {
+                EvidenceError::StalePullRequest | EvidenceError::ChangedDuringRead => {
+                    Blocker::Changed
+                }
+                other => Blocker::Read(other),
+            })?;
         if !run.successful || run.repository_id != expected.repository_id {
             return Err(Blocker::FailedRun);
         }
