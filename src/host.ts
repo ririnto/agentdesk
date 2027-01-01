@@ -47,7 +47,7 @@ export type SkillInventory = {
 export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
 export type PluginImportProblem = "invalid_package" | "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
 export type PluginImportFormat = "codex" | "claude";
-export type PluginImportInput = { state: "directory"; root: string } | { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
+export type PluginImportInput = { state: "directory"; root: string; native: PluginImportFormat | null } | { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
 export type PluginEntry = {
   id: string;
   name: string;
@@ -68,6 +68,7 @@ export type PluginPackage = { name: string; version: string | null } & (
   | ({ state: "portable"; schema: "1.0.0" | "1.1.0"; ignored_fields: number; overlay: CodexOverlay | null } & PackageCounts)
 );
 export type PluginInventory =
+  | { state: "claude_installed"; entries: { id: string; scope: "user" | "project" | "local" | "managed"; project: number | null; version: string; enabled: boolean; project_enabled: boolean | null }[] }
   | PluginPackage
   | { state: "ready"; imported_at: number | null; entries: PluginEntry[] }
   | { state: "codex_marketplace"; name: string; entries: {

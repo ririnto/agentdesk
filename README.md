@@ -85,15 +85,21 @@ In **Plugins**, enter an absolute folder path and choose **Inspect folder**.
 AgentDesk checks the root [Agent Plugins manifest](https://agent-plugins.org/specification)
 before reading skill metadata or counting MCP and hook declarations.
 An invalid or unsupported root stops inspection. Only an absent root permits
-a standalone Codex or Claude manifest. If both native manifests exist without
-a portable root, AgentDesk rejects the ambiguity.
+a standalone Codex or Claude manifest. When both are present, choose **Codex**
+or **Claude** under **Native fallback**. **Auto** refuses to guess. The selected
+fallback never bypasses a malformed or unsupported portable root.
 [Inline Codex settings](https://developers.openai.com/plugins/build/plugins)
 replace the legacy overlay as a whole. Neither changes portable discovery.
 Counts do not prove that a component can run. No plugin is activated.
 
-For single-file inspection choose a [Codex plugin list JSON export], a [Codex marketplace](https://developers.openai.com/plugins/build/plugins), a Claude plugin manifest, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
+For single-file inspection choose a [Codex plugin list JSON export], a [Codex marketplace](https://developers.openai.com/plugins/build/plugins), a Claude plugin manifest, an installed Claude inventory, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
 AgentDesk reads only the selected file and does not start a provider.
-For Claude, the counts cover declarations in that file only.
+For Claude installations, choose the JSON output of `claude plugin list --json`.
+Treat the export as private. AgentDesk groups repeated installations by scope
+and numbers project paths within that import, without displaying the paths or
+MCP settings. `enabled` and `projectEnabled` can differ. Neither establishes
+that a plugin is active in the selected worktree.
+For Claude manifests, the counts cover declarations in that file only.
 A marketplace entry can omit components declared in the plugin itself.
 AgentDesk does not follow references or infer installation status.
 Reported installation, enablement, source, version, and policies are not live

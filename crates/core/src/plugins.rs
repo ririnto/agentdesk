@@ -61,16 +61,33 @@ pub enum ImportProblem {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginImportInput {
-    Directory { root: String },
-    Ready { document: String },
-    ClaudeManifest { document: String },
+    Directory {
+        root: String,
+        native: Option<NativeProvider>,
+    },
+    Ready {
+        document: String,
+    },
+    ClaudeManifest {
+        document: String,
+    },
     TooLarge,
     ReadFailed,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeProvider {
+    Codex,
+    Claude,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginInventory {
+    ClaudeInstalled {
+        entries: Vec<Installation>,
+    },
     Portable(package::Package),
     Codex(package::Codex),
     CodexMarketplace {
@@ -403,8 +420,81 @@ struct ClaudeManifestInput {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ClaudeDocument {
+    Installed(Vec<InstalledRow>),
     Marketplace(marketplace::Marketplace),
     Plugin(ClaudeManifestInput),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallationScope {
+    User,
+    Project,
+    Local,
+    Managed,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledRow {
+    id: String,
+    scope: InstallationScope,
+    project_path: Option<String>,
+    version: String,
+    enabled: bool,
+    project_enabled: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Installation {
+    pub id: String,
+    pub scope: InstallationScope,
+    pub project: Option<usize>,
+    pub version: String,
+    pub enabled: bool,
+    pub project_enabled: Option<bool>,
+}
+
+fn inspect_installed(rows: Vec<InstalledRow>) -> Result<PluginInventory, ImportProblem> {
+    if rows.len() > MAX_ENTRIES {
+        return Err(ImportProblem::TooMany);
+    }
+    let mut projects = std::collections::HashMap::new();
+    let mut seen = HashSet::new();
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !row
+            .id
+            .split_once('@')
+            .is_some_and(|(name, market)| safe_identifier(name) && safe_identifier(market))
+            || !safe_version(&row.version)
+        {
+            return Err(ImportProblem::Invalid);
+        }
+        // Project numbers are scoped to this export. Paths never leave the parser.
+        let project = match (row.scope, row.project_path) {
+            (InstallationScope::Local | InstallationScope::Project, Some(path))
+                if !path.trim().is_empty() =>
+            {
+                let next = projects.len() + 1;
+                Some(*projects.entry(path).or_insert(next))
+            }
+            (InstallationScope::User | InstallationScope::Managed, None) => None,
+            _ => return Err(ImportProblem::Invalid),
+        };
+        if !seen.insert((row.id.clone(), row.scope, project)) {
+            return Err(ImportProblem::Duplicate);
+        }
+        entries.push(Installation {
+            id: row.id,
+            scope: row.scope,
+            project,
+            version: row.version,
+            enabled: row.enabled,
+            project_enabled: row.project_enabled,
+        });
+    }
+    Ok(PluginInventory::ClaudeInstalled { entries })
 }
 
 fn inspect_claude(document: &str) -> Result<PluginInventory, ImportProblem> {
@@ -412,6 +502,7 @@ fn inspect_claude(document: &str) -> Result<PluginInventory, ImportProblem> {
         return Err(ImportProblem::TooLarge);
     }
     match serde_json::from_str(document).map_err(|_| ImportProblem::Invalid)? {
+        ClaudeDocument::Installed(rows) => inspect_installed(rows),
         ClaudeDocument::Marketplace(market) => market.inspect(),
         ClaudeDocument::Plugin(plugin) => Ok(PluginInventory::Declared {
             manifest: plugin.inspect()?,
@@ -514,8 +605,8 @@ impl ClaudeManifestInput {
 
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
-        PluginImportInput::Directory { root } => {
-            package::inspect(root).unwrap_or(PluginInventory::Invalid {
+        PluginImportInput::Directory { root, native } => {
+            package::inspect(root, *native).unwrap_or(PluginInventory::Invalid {
                 problem: ImportProblem::InvalidPackage,
             })
         }
@@ -539,6 +630,38 @@ fn import(document: &str) -> PluginInventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_claude_rows_keep_scope_without_forwarding_configuration() {
+        let project = serde_json::json!({"id":"atlas@catalog","scope":"project","version":"1.2.0","enabled":true,"projectEnabled":false,"projectPath":"/private-one","installPath":"/private-install","mcpServers":{"tools":{"command":"private-command"}}});
+        let mut other = project.clone();
+        other["projectPath"] = serde_json::json!("/private-two");
+        let import = |rows: Vec<serde_json::Value>| {
+            import_input(&PluginImportInput::ClaudeManifest {
+                document: serde_json::to_string(&rows).unwrap(),
+            })
+        };
+        let result = import(vec![project.clone(), other.clone()]);
+        assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+        let PluginInventory::ClaudeInstalled { entries } = result else {
+            panic!()
+        };
+        assert_ne!(entries[0].project, entries[1].project);
+        assert!(entries[0].enabled && entries[0].project_enabled == Some(false));
+        assert_eq!(
+            import(vec![project.clone(), project]),
+            PluginInventory::Invalid {
+                problem: ImportProblem::Duplicate
+            }
+        );
+        other["projectPath"] = serde_json::Value::Null;
+        assert_eq!(
+            import(vec![other]),
+            PluginInventory::Invalid {
+                problem: ImportProblem::Invalid
+            }
+        );
+    }
     use serde_json::{Value, json};
 
     fn entry(name: &str, installed: bool, enabled: bool, source: Value) -> Value {

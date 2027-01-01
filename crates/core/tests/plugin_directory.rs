@@ -9,9 +9,13 @@ fn put(root: &Path, file: &str, data: &str) {
 }
 
 fn inspect(root: &Path) -> Value {
+    inspect_native(root, None)
+}
+
+fn inspect_native(root: &Path, native: Option<&str>) -> Value {
     let profile = tempfile::tempdir().unwrap();
     let mut desk = Desk::load(profile.path(), "en").unwrap();
-    let request: Request = serde_json::from_value(json!({"kind":"import_plugin_inventory", "input":{"state":"directory", "root":root.canonicalize().unwrap()}})).unwrap();
+    let request: Request = serde_json::from_value(json!({"kind":"import_plugin_inventory", "input":{"state":"directory", "native":native,"root":root.canonicalize().unwrap()}})).unwrap();
     serde_json::to_value(desk.dispatch(request).unwrap().plugins).unwrap()
 }
 
@@ -99,7 +103,16 @@ fn only_absence_allows_native_fallback() {
         r#"{"name":"legacy","skills":"./skills/","mcpServers":"./.mcp.json"}"#,
     );
     assert_eq!(inspect(root)["state"], "invalid");
+    assert_eq!(
+        inspect_native(root, Some("claude"))["manifest"]["name"],
+        "claude"
+    );
+    assert_eq!(
+        inspect_native(root, Some("codex"))["features"],
+        json!(["skills", "mcp"])
+    );
     fs::remove_file(root.join(".claude-plugin/plugin.json")).unwrap();
+    assert_eq!(inspect_native(root, Some("claude"))["state"], "invalid");
     let native = inspect(root);
     assert_eq!(native["name"], "legacy");
     assert_eq!(native["features"], json!(["skills", "mcp"]));
@@ -111,6 +124,7 @@ fn only_absence_allows_native_fallback() {
     ] {
         put(root, "plugin.json", value);
         assert_eq!(inspect(root)["state"], "invalid");
+        assert_eq!(inspect_native(root, Some("codex"))["state"], "invalid");
     }
     for field in [
         r#""name":"Bad""#,

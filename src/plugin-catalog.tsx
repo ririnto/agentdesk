@@ -10,7 +10,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
-  inspect: (root: string) => void;
+  inspect: (root: string, native: PluginImportFormat | null) => void;
   importFile: (file: File, format: PluginImportFormat) => void;
   clear: () => void;
 }) {
@@ -18,6 +18,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const chooseButton = useRef<HTMLButtonElement>(null);
   const chooseClaudeButton = useRef<HTMLButtonElement>(null);
   const folder = useRef<HTMLInputElement>(null);
+  const [native, setNative] = useState<PluginImportFormat | "auto">("auto");
   const focusAfterRead = useRef<HTMLElement | null>(null);
   const format = useRef<PluginImportFormat>("codex");
   const wasReading = useRef(false);
@@ -32,7 +33,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const visible = entries.filter(entry => "manifest" in entry
     ? entry.manifest.name.toLocaleLowerCase().includes(search)
     : "policy" in entry ? entry.name.toLocaleLowerCase().includes(search)
-    : (filter === "all" || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
+    : (filter === "all" || !("installed" in entry) || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
 
@@ -41,14 +42,18 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     wasReading.current = reading;
   }, [reading]);
 
+  function beginInspection(control: HTMLElement | null) {
+    setPage(0);
+    setQuery("");
+    setFilter("all");
+    focusAfterRead.current = control;
+  }
+
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file || disabled) return;
-    setPage(0);
-    setQuery("");
-    setFilter("all");
-    focusAfterRead.current = (format.current === "codex" ? chooseButton : chooseClaudeButton).current;
+    beginInspection((format.current === "codex" ? chooseButton : chooseClaudeButton).current);
     importFile(file, format.current);
   }
 
@@ -67,11 +72,18 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     <form className="plugin-import" onSubmit={event => {
       event.preventDefault();
       if (!folder.current || disabled) return;
-      focusAfterRead.current = folder.current;
-      inspect(folder.current.value);
+      beginInspection(folder.current);
+      inspect(folder.current.value, native === "auto" ? null : native);
       folder.current.value = "";
     }}>
       <input ref={folder} required autoComplete="off" spellCheck={false} aria-label={text.pluginFolder} placeholder={text.pluginFolder} disabled={disabled} />
+      <label>{text.pluginNative}
+        <select disabled={disabled} value={native} onChange={event => setNative(event.currentTarget.value as typeof native)}>
+          <option value="auto">{text.accelerationAuto}</option>
+          <option value="codex">Codex</option>
+          <option value="claude">Claude</option>
+        </select>
+      </label>
       <button type="submit" className="primary" disabled={disabled}>{text.pluginInspect}</button>
     </form>
     <div className="plugin-import">
@@ -101,7 +113,10 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
               </button>;
             })}
           </div>
-        </> : <div className="plugin-provenance">
+        </> : inventory.state === "claude_installed" ? <div className="plugin-provenance">
+          <strong>{text.claudeInstalled} · {inventory.entries.length}</strong>
+          <span>{text.claudeScopeNote}</span>
+        </div> : <div className="plugin-provenance">
           <strong>{inventory.state === "declared" ? text.pluginClaudeProvenance : <>
             {inventory.state === "marketplace" ? text.pluginMarketProvenance : text.pluginCodexMarket} · <bdi>{inventory.name}</bdi>
           </>}</strong>
@@ -119,6 +134,16 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
                 {"source" in entry && <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>}
                 <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.manifest.version ?? text.pluginUnknownVersion}</bdi></dd></div>
                 {(["skills", "commands", "agents", "hooks", "mcp_servers"] as const).map(key => <div key={key}><dt>{text.pluginComponentNames[key]}</dt><dd>{entry.manifest[key]}</dd></div>)}
+              </dl>
+            </li> : "scope" in entry ? <li key={`${entry.id}:${entry.scope}:${entry.project}`}>
+              <div className="plugin-row-heading">
+                <strong><bdi>{entry.id}</bdi></strong>
+                <span>{text.claudeScopes[entry.scope]} {entry.project}</span>
+              </div>
+              <dl>
+                <div><dt>{text.pluginVersion}</dt><dd><bdi>{entry.version}</bdi></dd></div>
+                <div><dt>Claude</dt><dd>{entry.enabled ? text.pluginEnabled : text.pluginDisabled}</dd></div>
+                {entry.project_enabled !== null && <div><dt>{text.claudeProjectFlag}</dt><dd>{entry.project_enabled ? text.pluginEnabled : text.pluginDisabled}</dd></div>}
               </dl>
             </li> : <li key={"id" in entry ? entry.id : entry.name}>
               <div className="plugin-row-heading">
