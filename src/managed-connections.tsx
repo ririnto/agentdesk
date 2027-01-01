@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { Copy } from "./copy";
 import type { NativeProvider, LauncherEvidence, ManagedCall, ManagedMcp, ManagedServer, McpAction, McpDefinition, McpOperation, McpScope } from "./host";
 
@@ -115,6 +115,7 @@ type Launchers = { launchers: LauncherEvidence[]; check: () => void; draft: stri
 type RequestBuffer = { provider: NativeProvider; prompt: string; lease: string };
 type SessionEditor = Editor & Launchers & {
   session: Session;
+  timeline: Ref<HTMLDetailsElement>;
   buffer: RequestBuffer;
   edit: (change: Partial<RequestBuffer>) => void;
 };
@@ -123,7 +124,7 @@ function RunEvent({ms, label}: {ms: number; label: string}) {
   return <li><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>{label}</li>;
 }
 
-function Composer({ session, text, send, launchers, check, draft, buffer, edit }: SessionEditor) {
+function Composer({ session, text, send, launchers, check, draft, buffer, edit, timeline }: SessionEditor) {
   const labels = text.managed;
   const { provider, prompt, lease } = buffer;
   const [consent, approve] = useState(false);
@@ -155,7 +156,7 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit }
           <button className="danger" onClick={() => send({kind:"stop",run:run.id})}>{labels.stop}</button>
         </div>}
       </div>
-      <details className="run-timeline" key={run.id}>
+      <details className="run-timeline" key={run.id} ref={timeline}>
         <summary>{labels.timeline}</summary>
         <ol>
           <RunEvent ms={0} label={labels.spawned} />
@@ -196,13 +197,19 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit }
   </div>;
 }
 
-export default function ManagedConnections({ view, text, busy, send, ...launchers }: Launchers & { view: ManagedMcp | null; text: Copy; busy: boolean; send: (action: McpAction) => void }) {
+export default function ManagedConnections({ view, text, busy, send, initialRun, ...launchers }: Launchers & { view: ManagedMcp | null; initialRun?: string; text: Copy; busy: boolean; send: (action: McpAction) => void }) {
   const labels = text.managed;
-  const [selected, setSelected] = useState("");
+  const sessions = view?.sessions ?? [];
+  const [selected, setSelected] = useState(() => initialRun ? sessions.find(s => s.run?.id === initialRun)?.id ?? "" : "");
   const [search, setSearch] = useState("");
   const [buffers, setBuffers] = useState(new Map<string,RequestBuffer>());
-  const sessions = view?.sessions ?? [];
   const current = sessions.find(session => session.id === selected) ?? sessions.at(-1);
+  const timeline = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (!initialRun || current?.run?.id !== initialRun || !timeline.current) return;
+    timeline.current.open = true;
+    timeline.current.querySelector("summary")?.focus();
+  }, [initialRun]);
   const query = search.trim().toLowerCase();
   const matches = (value: string) => value.toLowerCase().includes(query);
   const results = sessions.flatMap(session => {
@@ -240,7 +247,7 @@ export default function ManagedConnections({ view, text, busy, send, ...launcher
           {evidence && <span className="run-match">{evidence}</span>}
         </button>)}</nav>
       </div>
-      {current ? <SessionDesk key={current.id} session={current} text={text} {...launchers} buffer={buffer}
+      {current ? <SessionDesk key={current.id} session={current} timeline={timeline} text={text} {...launchers} buffer={buffer}
         edit={change => setBuffers(new Map(buffers).set(current.id, {...buffer,...change}))}
         send={operation => {
           if (operation.kind === "end") {
