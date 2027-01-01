@@ -2,7 +2,7 @@ use crate::plugins::{AuthPolicy, InstallPolicy, SourceKind, safe_identifier, saf
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -619,6 +619,8 @@ struct Marketplace {
 #[serde(rename_all = "camelCase")]
 struct ProviderPlugin {
     remote_plugin_id: Option<String>,
+    share_context: Option<ShareContext>,
+    eligible_plan_types: Option<BTreeSet<String>>,
     id: String,
     name: String,
     version: Option<String>,
@@ -633,6 +635,25 @@ struct ProviderPlugin {
     install_policy_source: Option<PluginInstallPolicySource>,
     must_show_installation_interstitial: Option<bool>,
     auth_policy: AuthPolicy,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareContext {
+    remote_plugin_id: String,
+    remote_version: Option<String>,
+    creator_account_user_id: Option<String>,
+    discoverability: Option<String>,
+    can_publish_to_workspace: Option<bool>,
+    share_principals: Option<BTreeSet<SharePrincipal>>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+struct SharePrincipal {
+    principal_id: String,
+    principal_type: String,
+    role: String,
 }
 
 impl ProviderPlugin {
@@ -1449,6 +1470,30 @@ mod tests {
     }
 
     #[test]
+    fn changed_sharing_role_blocks_detail_before_fetch() {
+        let listing = |role: &str| {
+            let mut plugin = entry();
+            plugin["shareContext"] = json!({"remotePluginId":"private-marker", "sharePrincipals":[{
+                "name":"private-marker", "principalId":"private-marker", "principalType":"workspace", "role":role
+            }]});
+            json!([{"name":"local","path":std::env::temp_dir(),"plugins":[plugin]}])
+        };
+        let result = inspect(
+            PluginCatalogScope::Local,
+            "example@local",
+            vec![listing("editor"), listing("reader")],
+            None,
+        );
+        assert!(matches!(
+            result,
+            CodexCatalogEvidence::Unavailable {
+                problem: CodexCatalogProblem::ConflictingEvidence,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn rejects_installation_and_source_changes_during_inspection() {
         let path = std::env::temp_dir();
         let listing = |p: Value| json!([{"name":"local","path":path,"plugins":[p]}]);
@@ -1465,6 +1510,11 @@ mod tests {
             ("installedAt", json!(1767225601)),
             ("localVersion", json!("1.0.1")),
             ("version", json!("2.0.1")),
+            (
+                "shareContext",
+                json!({"remotePluginId":"private-marker", "remoteVersion":"2.0.1"}),
+            ),
+            ("eligiblePlanTypes", json!(["private-marker"])),
         ] {
             let mut changed = entry();
             changed[field] = value;

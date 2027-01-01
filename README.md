@@ -123,6 +123,10 @@ AgentDesk repeats the same search before requesting details. If the source,
 installation or reported versions change, read the catalog again. A local
 version can describe a materialized package even when Codex reports it as
 uninstalled. Neither matching nor different versions confirm update eligibility.
+Inspection also compares the remote sharing identity, release, access roles
+and eligible installation plans. Reordering members or plans is not a change.
+Their private identifiers stay out of the desktop view. Installation plans
+and a shared release version do not establish permission to update.
 The Codex 0.180.0 list, installed and detail responses do not report that decision.
 For a remote listing, Codex reports remote skills and MCP server names but takes hook events [from the installed copy](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L2459).
 An empty hook list does not prove the remote package has no hooks.
