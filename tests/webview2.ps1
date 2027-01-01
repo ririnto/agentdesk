@@ -85,38 +85,25 @@ function Stop-AgentDesk {
 function Check-Topology {
     $supported = [Windows.Graphics.Capture.GraphicsCaptureSession, Windows.Graphics.Capture, ContentType=WindowsRuntime]::IsSupported()
     Write-Host 'Windows Graphics Capture supported:' $supported
-    $paths = @($repo)
     foreach ($index in 0..5) {
-        $lane = Join-Path $root "lane$index"
-        git -C $repo worktree add -qb "lane$index" $lane
-        if ($LASTEXITCODE) { throw 'Cannot create topology checkout' }
-        $paths += $lane
+        (Field 'Git worktree folder' '').SetValue((Join-Path $root "lane$index"))
+        Invoke-Button 'Open worktree'
+        $null = Find-Control ([ControlType]::Button) "lane$index lane$index"
     }
-    $paths += $study
-    $profilePath = Join-Path $env:APPDATA 'com.ririnto.agentdesk'
     foreach ($mode in 'Auto', 'Off') {
-        $requests = foreach ($path in $paths) { @{kind='open'; path=$path} | ConvertTo-Json -Compress }
-        $requests += @{kind='set_preferences'; preferences=@{
-            language='english'; appearance='dark'; hardware_acceleration=$mode.ToLowerInvariant(); audit_interval='1'
-        }} | ConvertTo-Json -Compress
-        $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'target/debug/examples/fixture_host.exe').Path, "`"$profilePath`" en")
-        $start.UseShellExecute = $false
-        $start.RedirectStandardInput = $true
-        $start.RedirectStandardOutput = $true
-        $fixture = [Diagnostics.Process]::Start($start)
-        try {
-            $null = $fixture.StandardOutput.ReadLine()
-            foreach ($request in $requests) {
-                $bytes = [Text.Encoding]::UTF8.GetBytes("$request`n")
-                $fixture.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-                $fixture.StandardInput.BaseStream.Flush()
-                if (!($fixture.StandardOutput.ReadLine() | ConvertFrom-Json).Ok) { throw 'Topology request failed' }
-            }
-        } finally {
-            $fixture.StandardInput.Close()
-            if (!$fixture.WaitForExit(5000)) { $fixture.Kill(); throw 'Fixture did not exit' }
+        Invoke-Button 'study review'
+        $null = Field 'Request draft' $linkedMessage
+        $settings = Find-Control ([ControlType]::Button) 'Settings'
+        $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+        $choice = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration'
+        if ($choice.GetCurrentPattern([ValuePattern]::Pattern).Current.Value -ne $mode) {
+            $choice.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+            $option = Find-Control ([ControlType]::ListItem) $mode
+            $option.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+            $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration' $mode
         }
-        if ($fixture.ExitCode) { throw 'Topology fixture failed' }
+        Invoke-Button 'Done'
+        Stop-AgentDesk
         Start-AgentDesk $basePath
         $null = Field 'Request draft' $linkedMessage
         $settings = Find-Control ([ControlType]::Button) 'Settings'
@@ -150,8 +137,8 @@ function Check-Topology {
         $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
         $null = Field 'Request draft' $message
         Write-Host 'WebView2: verified topology switch for' $mode
-        Stop-AgentDesk
     }
+    Stop-AgentDesk
 }
 
 function Check-Confirmation($DefaultMessage) {
@@ -285,6 +272,10 @@ try {
     }
     git -C $repo worktree add -qb review $study
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
+    foreach ($index in 0..5) {
+        git -C $repo worktree add -qb "lane$index" (Join-Path $root "lane$index")
+        if ($LASTEXITCODE) { throw 'Cannot create topology checkout' }
+    }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $tools = Join-Path $root 'synthetic tools'
     $null = New-Item -ItemType Directory -Path $tools
@@ -356,7 +347,6 @@ try {
     Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
     Check-Launchers $null
     Write-Host 'WebView2: all four launchers missing with the fixture directory off the app PATH.'
-    Stop-AgentDesk
     Check-Topology
 } finally {
     if ($app -and !$app.HasExited) {
