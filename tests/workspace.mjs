@@ -911,7 +911,8 @@ try {
   assert.equal(await repositoryGraph.locator("canvas").count(), 0);
   await page.getByRole("region", { name: "Worktree overview" })
     .screenshot({ path: join(evidence, "repository-overview-en.png") });
-  await page.getByRole("button", { name: "Worktree districts" }).press("Enter");
+  const districts = page.getByRole("button", { name: "Worktree districts" });
+  await districts.press("Enter");
   await repositoryGraph.locator("canvas").waitFor();
   async function hasAmberTower(button) {
     const image = await button.screenshot();
@@ -931,6 +932,16 @@ try {
   assert.ok(!await hasAmberTower(repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" })));
   await page.getByRole("region", { name: "Worktree overview" })
     .screenshot({ path: join(evidence, "districts-en.png") });
+  await repositoryGraph.locator("canvas").evaluate(canvas => canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext());
+  await page.getByText("WebGL is unavailable. Select a repository from the 2D list.").waitFor();
+  assert.equal(await districts.getAttribute("aria-pressed"), "false");
+  assert.equal(await page.getByText(/Each tower is an open worktree/).count(), 0);
+  assert.ok(await districts.evaluate(button => button === document.activeElement));
+  await page.keyboard.press("Enter");
+  await repositoryGraph.locator("canvas").waitFor({timeout:5000});
+  await page.getByText(/Each tower is an open worktree/).waitFor();
+  assert.equal(await districts.getAttribute("aria-pressed"), "true");
+  assert.ok(await hasAmberTower(orbitSummary));
   await repositoryGraph.getByRole("button", { name: "atlas 1 open worktree" }).press("Enter");
   const scopedGraph = page.getByRole("group", { name: "Topology worktrees" });
   await scopedGraph.getByRole("button", { name: "atlas main" }).waitFor();
@@ -1151,7 +1162,7 @@ try {
   await compact.getByText("추적되지 않음", { exact: true }).waitFor();
   assert.ok(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await compact.screenshot({ path: join(evidence, "changed-paths-ko.png"), fullPage: true });
-  await compact.getByText("WebGL을 사용할 수 없어 소프트웨어로 연결선을 표시합니다.").waitFor();
+  await compact.getByText("WebGL을 사용할 수 없어 SVG로 연결선을 표시합니다.").waitFor();
   await compact.locator("svg.topology-lines-software").waitFor();
   await compact.getByRole("navigation", { name: "워크트리" }).getByRole("button", { name: /atlas/ }).click();
   await compact.getByRole("heading", { name: "atlas" }).waitFor();
@@ -1276,8 +1287,15 @@ try {
   assert.ok(await compactRepositoryGraph.getByRole("button").evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)));
   await compact.getByRole("region", { name: "워크트리 개요" })
     .screenshot({ path: join(evidence, "repository-overview-ko.png") });
-  await compact.getByRole("button", { name: "워크트리 지구" }).press("Enter");
+  const compactDistricts = compact.getByRole("button", { name: "워크트리 지구" });
+  await compactDistricts.press("Enter");
   await compact.getByText("WebGL을 사용할 수 없습니다. 2D 목록에서 저장소를 선택하세요.").waitFor();
+  assert.equal(await compactDistricts.getAttribute("aria-pressed"), "false");
+  assert.equal(await compact.getByText(/각 탑은 열린 워크트리/).count(), 0);
+  const failedRequests = await compact.evaluate(() => window.agentDeskWebGLRequests);
+  await compactDistricts.press("Enter");
+  await compact.getByRole("button", { name: "워크트리 지구", pressed: false }).waitFor();
+  assert.ok(await compact.evaluate(() => window.agentDeskWebGLRequests) > failedRequests);
   assert.equal(await compactRepositoryGraph.locator("canvas").count(), 0);
   await compactRepositoryGraph.getByRole("button", { name: "atlas 열린 워크트리 2개" }).press("Enter");
   await compactGraph.getByRole("button", { name: "atlas-review review" }).waitFor();
@@ -1365,7 +1383,7 @@ try {
   assert.equal(await wideGraph.getByRole("button").count(), 2);
   await topology.getByRole("button", { name: "설정", exact: true }).click();
   await topologyAcceleration.selectOption("off");
-  await topology.getByText("WebGL을 사용할 수 없어 소프트웨어로 연결선을 표시합니다.").waitFor({ state: "hidden" });
+  await topology.getByText("WebGL을 사용할 수 없어 SVG로 연결선을 표시합니다.").waitFor({ state: "hidden" });
   await topologyAcceleration.selectOption("on");
   await gpu.waitFor({ timeout: 5000 });
   assert.equal(await gpu.evaluate(canvas => canvas.getContext("webgl2").isContextLost()), false);

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { Acceleration, ManagedMcp, Workspace } from "./host";
 import type { Connection } from "./topology";
@@ -56,10 +56,14 @@ export function WorktreeTopology({ active, workspaces, running, choose, unavaila
   }, [workspaces, linked]);
   const overview = scope.kind === "repositories";
   const [spatial, setSpatial] = useState(false);
+  const [failed, setFailed] = useState<Acceleration>();
+  const reportFailure = useCallback(() => setFailed(hardwareAcceleration), [hardwareAcceleration]);
+  if (failed && failed !== hardwareAcceleration) setFailed(undefined);
   const [branches, setBranches] = useState(false);
   const lanes = branches && !overview;
   const laneId = useId();
-  const districts = overview && spatial && hardwareAcceleration !== "off";
+  const requested = overview && spatial && hardwareAcceleration !== "off";
+  const districts = requested && !failed;
   const repository = scope.kind === "repository"
     ? repositories.find(group => group.some(member => member.root === scope.root))
     : undefined;
@@ -160,7 +164,7 @@ export function WorktreeTopology({ active, workspaces, running, choose, unavaila
         {text.graphRepositories}
       </button>
       {overview && hardwareAcceleration !== "off" && <button type="button" aria-pressed={districts}
-        onClick={() => setSpatial(!districts)}>{text.districts}</button>}
+        onClick={() => { setFailed(undefined); setSpatial(!districts); }}>{text.districts}</button>}
       {!overview && <button type="button" aria-pressed={lanes}
         onClick={() => setBranches(!branches)}>{text.branchLanes}</button>}
       {!overview && <button type="button" aria-pressed={scope.kind === "current"}
@@ -219,8 +223,11 @@ export function WorktreeTopology({ active, workspaces, running, choose, unavaila
             legend={text.graphConnections}
             choose={select}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
-            fallback={districts ? text.districtFallback : text.graphAccelerationUnavailable}
-            mode={overview ? (districts ? "districts" : "list") : "graph"} hardwareAcceleration={hardwareAcceleration} />
+            reportFailure={reportFailure}
+            mode={overview ? (districts ? "districts" : "list") : "graph"} hardwareAcceleration={failed ? "off" : hardwareAcceleration} />
+          {failed && (!overview || requested) && <p className="topology-note" role="status">
+            {overview ? text.districtFallback : text.graphAccelerationUnavailable}
+          </p>}
         </Suspense>}
         {total > MAX_VISIBLE && <div className="topology-toolbar">
           <button type="button" aria-disabled={page === 0}

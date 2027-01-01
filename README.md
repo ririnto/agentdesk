@@ -33,6 +33,8 @@ Choose **Repositories → Worktree districts** to compare open worktrees.
 Each platform groups one repository’s worktrees. Amber towers mark worktrees
 with changes at the last Git check. Select a platform to see its worktrees.
 If the graphics context is lost, the same repository buttons stay available in 2D.
+The districts toggle turns off. Press it again to retry without changing
+the saved acceleration preference.
 
 In Settings, **Auto** leaves WebGL device selection to the desktop webview.
 **On** requests high performance but cannot guarantee a hardware device.
@@ -344,8 +346,11 @@ replaying them or exposing call arguments in the compressed record.
   entry and checks both drafts and the missing launchers.
 
 The [macOS window-frame comparison](docs/window-frames.md) covers the
-WebGL draw path and rendered changes on one Apple silicon Mac. Physical IME
-composition, screen reader use, physical display latency, Windows and Linux
+WebGL draw path and rendered changes on one Apple silicon Mac. A separate
+[private installation](docs/window-frames.md#installed-draft-rendering)
+measures startup and the first worktree switch to visible draft text.
+Physical IME composition, screen reader use, physical display latency,
+Windows and Linux
 hardware rendering, and interactive installer dialogs remain unverified.
 Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
