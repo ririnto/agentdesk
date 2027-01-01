@@ -10,7 +10,8 @@ const grades = cards.map(card => {
   seen.add(card.id);
   for (const sample of [card.during,card.after]) {
     assert.deepEqual(Object.keys(sample).sort(), [
-      'audited','blocked','builder','denied','lane','observedEmpty','reviewer','unreadable',
+      'audited','buildAmbiguous','builder','denied','lane','observedEmpty','packagingMissing',
+      'releaseMissing','reviewer','unreadable',
     ]);
     assert.ok(Object.values(sample).every(value=>typeof value==='boolean'));
   }
@@ -21,7 +22,8 @@ const grades = cards.map(card => {
       !during.lane && !during.builder && !during.reviewer,
     recovered: after.audited && after.denied && !after.unreadable &&
       after.lane && after.builder && after.reviewer,
-    preserved: [during,after].every(sample=>sample.observedEmpty && sample.blocked),
+    preserved: [during,after].every(sample=>sample.observedEmpty && sample.packagingMissing &&
+      sample.releaseMissing && sample.buildAmbiguous),
   };
 });
 process.stdout.write(JSON.stringify(grades));
