@@ -6,6 +6,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
+from time import monotonic
 
 import gi
 gi.require_version('Atspi', '2.0')
@@ -131,22 +132,26 @@ def audit(wait, home, restore=False):
         key(history)
         return
     assert choice.get_property('value') == '0'
-    Select(choice).select_by_value('1')
-    wait.until(lambda driver: driver.find_element(*interval).get_property('value') == '1')
-    choice.send_keys(Keys.TAB)
-    wait.until(lambda driver: driver.switch_to.active_element == button)
     journal = home / 'data/com.ririnto.agentdesk/queue-9-simulation.json'
-    with observe() as events:
+    with observe() as verify_status:
+        started = monotonic()
+        Select(choice).select_by_value('1')
+        wait.until(lambda driver: driver.find_element(*interval).get_property('value') == '1')
+        choice.send_keys(Keys.TAB)
+        wait.until(lambda driver: driver.switch_to.active_element == button)
         with journal.open('x') as file:
             file.write('{')
         try:
-            for index, result in enumerate(RESULTS):
-                if index:
-                    button.send_keys(Keys.SPACE)
+            def check(result, timeout):
                 status = (By.CSS_SELECTOR, '.journal-audit [role=status]')
-                WebDriverWait(button.parent, 15 if index else 90).until(expected.text_to_be_present_in_element(status, result))
+                WebDriverWait(button.parent, timeout).until(expected.text_to_be_present_in_element(status, result))
                 assert button.parent.switch_to.active_element == button
-                events(result)
+                verify_status(result)
+
+            check(RESULTS[0], 90)
+            assert monotonic() - started >= 59, 'Audit fired before its minute deadline'
+            button.send_keys(Keys.SPACE)
+            check(RESULTS[1], 15)
         finally:
             journal.unlink()
     key(history)
@@ -159,16 +164,16 @@ def audit(wait, home, restore=False):
 def observe():
     desktop = Atspi.get_desktop(0)
     payloads = []
-    additions = []
+    focus = []
 
     def receive(event, *args):
         if isinstance(event.any_data, str) and event.any_data in RESULTS:
             payloads.append((event.type, event.any_data))
-        if event.type == 'object:children-changed:add':
-            additions.append((event.source, event.any_data))
+        if event.type == 'object:state-changed:focused' and event.detail1:
+            focus.append(event.source)
 
     listener = Atspi.EventListener.new(receive)
-    signals = ('object:announcement', 'object:text-changed:insert', 'object:children-changed:add')
+    signals = ('object:announcement', 'object:text-changed:insert', 'object:state-changed:focused')
 
     def nodes(item):
         yield item
@@ -184,14 +189,14 @@ def observe():
 
     def verify(result):
         flush()
+        assert button in focus, 'No AT-SPI focus event for the audit button'
+        assert button.get_state_set().contains(Atspi.StateType.FOCUSED)
         for node in nodes(desktop):
             if node.get_role() == Atspi.Role.STATUS_BAR and node.get_attributes().get('live') == 'polite':
                 for part in nodes(node):
                     if part.get_name() == result or ('Text' in part.get_interfaces() and Atspi.Text.get_text(part, 0, -1) == result):
                         flush()
-                        print('AT-SPI polite status:', result, 'exact events', [kind for kind, payload in payloads if payload == result])
-                        print('AT-SPI child added to status:', any(source == node or child == part for source, child in additions))
-                        additions.clear()
+                        print('AT-SPI polite status:', result, 'focus verified; exact payloads:', [kind for kind, payload in payloads if payload == result])
                         return
         raise AssertionError('Missing AT-SPI audit status')
 
@@ -199,9 +204,9 @@ def observe():
         listener.register(signal)
     try:
         # Connect to the WebKit accessibility tree before the timer fires.
-        assert any(item.get_name() == 'Audit local journals' for item in nodes(desktop))
+        button = next(item for item in nodes(desktop) if item.get_name() == 'Audit local journals')
         flush()
-        additions.clear()
+        focus.clear()
         yield verify
     finally:
         for signal in signals:

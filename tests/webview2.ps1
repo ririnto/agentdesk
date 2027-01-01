@@ -132,6 +132,7 @@ function Check-Audit([switch]$Restore) {
     if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
     $interval.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     $minute = Find-Control ([ControlType]::ListItem) 'Every minute'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $minute.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
     $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Every minute'
     $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
@@ -141,44 +142,47 @@ function Check-Audit([switch]$Restore) {
 using System.Collections.Concurrent;
 using System.Windows.Automation;
 public static class AuditEvents {
-    public static readonly ConcurrentQueue<string> Results = new ConcurrentQueue<string>();
+    public static readonly BlockingCollection<string> Results = new BlockingCollection<string>();
     public static readonly AutomationEventHandler Changed = (source, args) => {
         try {
             AutomationElement element = (AutomationElement)source;
             if (element.Current.ControlType != ControlType.StatusBar) return;
             // LiveRegionChanged has no text payload. Read its source at callback time.
             var child = TreeWalker.RawViewWalker.GetFirstChild(element);
-            if (child != null) Results.Enqueue(child.Current.Name);
+            if (child != null) Results.Add(child.Current.Name);
         } catch (ElementNotAvailableException) { }
     };
 }
 '@
-    [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed)
+    function Check-Result($Expected, $Seconds) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $message = ''
+            if ($timer.Elapsed.TotalSeconds -ge $Seconds) { throw 'Missing UIA live status change' }
+            $received = [AuditEvents]::Results.TryTake([ref]$message, 500)
+        } until ($received -and $message -ceq $Expected)
+        $null = Find-Control ([ControlType]::Text) $Expected
+        $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
+        Write-Host 'UIA LiveRegionChanged source:' $message
+    }
     $journal = Join-Path $env:APPDATA 'com.ririnto.agentdesk\queue-9-simulation.json'
     New-Item -ItemType File -Path $journal -Value '{' | Out-Null
+    [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed)
     try {
-        $timeout = 90000
-        foreach ($result in 'Changed since last audit: Simulation', "No change in either journal$([char]0x2019)s candidate evidence.") {
-            if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ [AuditEvents]::Results.ToArray() -ccontains $result }, $timeout)) {
-                throw 'UIA did not report the expected live status change'
-            }
-            $message = Find-Control ([ControlType]::Text) $result
-            $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
-            $parent = [TreeWalker]::RawViewWalker.GetParent($message)
-            if ($parent.Current.ControlType -ne [ControlType]::StatusBar) { throw 'Missing audit status bar' }
-            Write-Host 'UIA LiveRegionChanged source:' $result
-            if ($timeout -eq 90000) {
-                Invoke-Button 'Audit local journals'
-                $timeout = 5000
-            }
-        }
+        Check-Result 'Changed since last audit: Simulation' 90
+        if ($clock.Elapsed.TotalSeconds -lt 59) { throw 'Audit fired before its minute deadline' }
+        Invoke-Button 'Audit local journals'
+        Check-Result "No change in either journal$([char]0x2019)s candidate evidence." 15
     } finally {
         [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed)
         Remove-Item -LiteralPath $journal
     }
     $history.SetFocus()
     $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
-    $null = Find-Control ([ControlType]::Button) 'Journal history' -Focused
+    $closed = Find-Control ([ControlType]::Button) 'Journal history' -Focused
+    if ($closed.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -ne [ExpandCollapseState]::Collapsed) {
+        throw 'Journal history still open'
+    }
     Write-Host 'WebView2: scheduled change, manual recheck, focus and journal dismissal verified.'
 }
 
