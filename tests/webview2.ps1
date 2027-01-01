@@ -93,17 +93,30 @@ function Check-Topology {
         $paths += $lane
     }
     $paths += $study
-    $profile = Join-Path $env:APPDATA 'com.ririnto.agentdesk'
+    $profilePath = Join-Path $env:APPDATA 'com.ririnto.agentdesk'
     foreach ($mode in 'Auto', 'Off') {
         $requests = foreach ($path in $paths) { @{kind='open'; path=$path} | ConvertTo-Json -Compress }
         $requests += @{kind='set_preferences'; preferences=@{
             language='english'; appearance='dark'; hardware_acceleration=$mode.ToLowerInvariant(); audit_interval='1'
         }} | ConvertTo-Json -Compress
-        $responses = $requests | & target/debug/examples/fixture_host.exe $profile en
-        if ($LASTEXITCODE -or $responses.Count -ne $requests.Count + 1) { throw 'Topology fixture failed' }
-        foreach ($response in $responses[1..$requests.Count]) {
-            if (!($response | ConvertFrom-Json).Ok) { throw 'Topology request failed' }
+        $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'target/debug/examples/fixture_host.exe').Path, "`"$profilePath`" en")
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $fixture = [Diagnostics.Process]::Start($start)
+        try {
+            $null = $fixture.StandardOutput.ReadLine()
+            foreach ($request in $requests) {
+                $bytes = [Text.Encoding]::UTF8.GetBytes("$request`n")
+                $fixture.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+                $fixture.StandardInput.BaseStream.Flush()
+                if (!($fixture.StandardOutput.ReadLine() | ConvertFrom-Json).Ok) { throw 'Topology request failed' }
+            }
+        } finally {
+            $fixture.StandardInput.Close()
+            if (!$fixture.WaitForExit(5000)) { $fixture.Kill(); throw 'Fixture did not exit' }
         }
+        if ($fixture.ExitCode) { throw 'Topology fixture failed' }
         Start-AgentDesk $basePath
         $null = Field 'Request draft' $linkedMessage
         $settings = Find-Control ([ControlType]::Button) 'Settings'
