@@ -134,11 +134,18 @@ async function selectInventory(page, button, file) {
 let host = startHost("fr-FR");
 try {
   let audits = 0;
-  const page = await newPage({send: async request => {
+  let holdAudit;
+  let failAudit = false;
+  const auditFixture = {send: async request => {
     const result = await host.send(request);
-    if (request.kind === "audit_pull_history") audits++;
+    if (request.kind === "audit_pull_history") {
+      audits++;
+      if (failAudit) throw new Error("Fixture could not deliver audit");
+      if (holdAudit) await holdAudit.promise;
+    }
     return result;
-  }}, { width: 1280, height: 800 });
+  }};
+  const page = await newPage(auditFixture, { width: 1280, height: 800 });
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   const initialHeader = await documentBounds(page.locator(".bar"));
   await settings.press("Enter");
@@ -759,12 +766,38 @@ try {
 
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
   await pullIdentity.screenshot({ path: join(evidence, "pull-identity-en.png") });
-  await pullIdentity.getByLabel("Pull request number").fill("2");
+  const number = pullIdentity.getByLabel("Pull request number");
+  await number.focus();
+  await number.press("End");
+  holdAudit = Promise.withResolvers();
+  await page.clock.fastForward(61000);
+  await blockers.getByText(/Audit pending/).waitFor({timeout:4000});
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("2");
+  assert.equal(await number.inputValue(),"2");
+  assert.ok(await number.evaluate(el=>el===document.activeElement));
+  await page.clock.fastForward(121000);
+  assert.equal(audits,beforeDismiss+1);
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
   await evidencePath.getByRole("button", {name:/Independent review.*Head changed/}).press("Enter");
   await blockers.getByText("Observed: Head changed").waitFor();
+  assert.equal(await blockers.getByText(/Audit pending/).count(),0);
+  holdAudit.resolve();
+  holdAudit = undefined;
+  await page.clock.runFor(1000);
+  assert.equal(await blockers.getByText("Simulation: Changes requested").count(),0);
+  assert.equal(audits,beforeDismiss+1);
+  failAudit = true;
+  const auditNow = blockers.getByRole("button", {name:"Audit local journals"});
+  await auditNow.press("Enter");
+  await blockers.getByRole("alert").filter({hasText:"Local audit failed"}).waitFor({timeout:4000});
+  assert.ok(await blockers.getByText("Observed: Head changed").isVisible());
+  failAudit = false;
+  await auditNow.press("Enter");
+  await blockers.getByText("No change in either journal’s candidate evidence.").waitFor({timeout:4000});
+  assert.equal(await blockers.getByRole("alert").count(),0);
   await blockers.getByText(/Rebuild from the new head/).waitFor();
   await blockers.getByText("Simulation: No candidate").waitFor();
   assert.equal(await blockers.getByText(/Revise the candidate/).count(), 0);
@@ -1132,7 +1165,7 @@ try {
   host.close();
 
   host = startHost("ko-KR");
-  const compact = await newPage(host, { width: 360, height: 640 }, true);
+  const compact = await newPage(auditFixture, { width: 360, height: 640 }, true);
   await compact.getByRole("heading", { name: "orbit" }).waitFor();
   await compact.getByRole("navigation", { name: "워크트리" })
     .getByRole("button", { name: "orbit docs" }).getByText("마지막 확인: 변경 4개", { exact: true }).waitFor();
@@ -1205,6 +1238,11 @@ try {
   await pendingDraft.dispatchEvent("compositionend");
   await pendingAudit.waitFor({state:"detached",timeout:4000});
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();
+  failAudit = true;
+  await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
+  await blocked.getByRole("alert").filter({hasText:"로컬 점검에 실패했습니다"}).waitFor({timeout:4000});
+  assert.ok(await blocked.evaluate(el => el.scrollWidth <= el.clientWidth));
+  failAudit = false;
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
   await blocked.getByText(/최근 점검/).waitFor();
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();

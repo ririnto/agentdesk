@@ -84,7 +84,7 @@ export function WorktreeEvidence({
 }
 
 type AuditControls = { enabled: boolean; audit: () => void; locale: string; text: Copy;
-  cadence: {interval: AuditInterval; save: (interval: AuditInterval) => void} };
+  cadence: {status?: "pending" | "failed"; interval: AuditInterval; save: (interval: AuditInterval) => void} };
 
 function CandidateHistory({ label, candidate, text }: { label: string; candidate: QueueHistory; text: Copy }) {
   const next = text.queueNext[candidate.state];
@@ -105,8 +105,9 @@ function CandidateHistory({ label, candidate, text }: { label: string; candidate
   </div>;
 }
 
-function JournalAudit({ enabled, audit, locale, text, history, cadence }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
+function JournalAudit({ enabled: available, audit, locale, text, history, cadence }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
   const {interval} = cadence;
+  const enabled = available && cadence.status !== "pending";
   const [due, setDue] = useState<AuditInterval>();
   const run = useEffectEvent(audit);
   useEffect(() => {
@@ -121,7 +122,8 @@ function JournalAudit({ enabled, audit, locale, text, history, cadence }: AuditC
   }, [due, enabled, interval]);
   const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
   return <div className="journal-audit">
-    {due === interval ? <strong>{text.auditPending}</strong>
+    {cadence.status === "pending" || due === interval ? <strong>{text.auditPending}</strong>
+      : cadence.status === "failed" ? <strong role="alert">{text.auditFailed}</strong>
       : history.change && <strong>{text.auditChanges[history.change]}</strong>}
     <div className="candidate-pair">
       <CandidateHistory label={text.queueObserved} candidate={history.observed} text={text} />

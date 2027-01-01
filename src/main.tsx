@@ -83,7 +83,7 @@ async function readPluginFile(file: File, format: PluginImportFormat): Promise<P
 }
 
 function App() {
-  const [view, setView] = useState<Snapshot>();
+  const [view, setView] = useState<Snapshot & { audit?: "pending" | "failed" }>();
   const [workspaceView, setWorkspaceView] = useState<"workspace" | "sessions" | "skills" | "plugins" | "provider">("workspace");
   const [linkedRun, setLinkedRun] = useState<string>();
   const [buffers, setBuffers] = useState(new Map<string,RequestBuffer>());
@@ -249,6 +249,26 @@ function App() {
     }, 250);
     return () => window.clearTimeout(timer);
   }, [busy, view, workspaceView]);
+
+  async function auditHistory() {
+    const pull = view?.pull_identity;
+    if (!pull || !active || inFlight.current || composing || view.audit === "pending") return;
+    // Full observations replace the local status. Never apply a late result to a new observation.
+    function publish(result: "pending" | "failed" | NonNullable<Snapshot["queue_history"]>) {
+      setView(current => {
+        if (!current || current.pull_identity !== pull) return current;
+        return typeof result === "string" ? { ...current, audit: result }
+          : { ...current, audit: undefined, queue_history: result };
+      });
+    }
+    publish("pending");
+    try {
+      const next = await send({kind: "audit_pull_history", root: active.root});
+      publish(next.queue_history ?? "failed");
+    } catch {
+      publish("failed");
+    }
+  }
 
   function open(event: FormEvent) {
     event.preventDefault();
@@ -557,8 +577,9 @@ function App() {
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
               clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
-              auditHistory={() => void update({ kind: "audit_pull_history", root: active.root })}
-              cadence={{ interval: preferences.audit_interval, save: audit_interval => void update({ kind: "set_preferences", preferences: {...preferences, audit_interval} }) }}
+              auditHistory={auditHistory}
+              cadence={{ status: view.audit, interval: preferences.audit_interval,
+                save: audit_interval => void update({ kind: "set_preferences", preferences: {...preferences, audit_interval} }) }}
               activity={active.activity} locale={language === "korean" ? "ko" : "en"}
               stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
               readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
