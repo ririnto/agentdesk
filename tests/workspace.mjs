@@ -49,6 +49,10 @@ const gitIdentity = path => ["HEAD", "HEAD^{tree}"].map(ref =>
   execFileSync("git", ["-C", path, "rev-parse", ref], { encoding: "utf8" }).trim());
 const [fixtureHead, fixtureTree] = gitIdentity(atlas);
 const [fixtureOtherHead, fixtureOtherTree] = gitIdentity(linked);
+execFileSync("target/debug/examples/fixture_host", [state, "--simulate-review"], {
+  env: {...process.env, AGENTDESK_FIXTURE_HEAD: fixtureHead, AGENTDESK_FIXTURE_TREE: fixtureTree,
+    AGENTDESK_FIXTURE_OTHER_HEAD: fixtureOtherHead }
+});
 const url = process.env.AGENTDESK_FIXTURE_URL || "http://127.0.0.1:1420/";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_BINARY,
@@ -585,6 +589,13 @@ try {
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
+  const blockers = pullIdentity.getByRole("region", { name: "Integration blocked" });
+  await blockers.getByText("Missing check: Packaging").waitFor({ timeout: 5000 });
+  await blockers.getByText("Multiple reports: Build").waitFor();
+  await blockers.getByText("Skipped: Browser").waitFor();
+  await blockers.getByText("Journal history").press("Enter");
+  await blockers.getByText("Simulation: Changes requested").waitFor();
+  await blockers.getByText("Observed: No candidate").waitFor();
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
@@ -961,6 +972,10 @@ try {
   await compactPull.getByLabel("풀 리퀘스트 번호").fill("1");
   await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
+  const blocked = compactPull.getByRole("region", { name: "통합 차단됨" });
+  await blocked.getByText("누락된 검사: Packaging").waitFor();
+  await blocked.getByText("기록 내역").press("Enter");
+  await blocked.getByText("시뮬레이션: 변경 요청됨").waitFor();
   const compactRules = compactPull.getByRole("region", { name: "대상 브랜치 요구 사항" });
   await compactRules.getByText("GitHub 앱 ID: 42").waitFor();
   await compactRules.getByText("필수 승인 수: 2").waitFor();

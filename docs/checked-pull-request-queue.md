@@ -61,13 +61,42 @@ An external change to the base revokes the active attempt and requires a fresh b
 The core records authorized entries and rejects writes against an older revision.
 The journal pins the initial base, policy and mode for replay.
 Changing the policy requires a fresh queue with fresh evidence.
-An application must use one integration writer and serialize durable appends, or compare and swap at the event store.
-The core contains the policy and replay logic.
-The worktree runner, blinded artifact delivery, CI observer and pull-request adapter are integration boundaries.
+`integration::writer::Writer` is the local integration writer. Give it a
+private profile, repository ID, policy, queue mode and initial base. Cooperating
+clients lock a stable sibling file, replay the journal, compare revisions and
+atomically replace the file with the accepted entries and their private audit.
+The lock is local, not a distributed lock or protection against profile edits.
+Network observations happen before acquiring the write lock. Another client's
+commit makes the pending write stale. Interrupted updates leave the old file
+in place. A corrupt journal is not reset.
 
 Simulation accepts synthetic receipts and allows simulated merge observations for testing schedules and replay.
 It cannot issue a live merge permit.
 The integration tests cover competing starts, stale checks, review replacement, missing platform evidence, deterministic splitting and post-merge revalidation.
+
+### Operator workflow
+
+1. Submit the candidate, assign the reviewer and deliver the blinded packet.
+   Grade with the returned signature. The writer stores both the assignment
+   and receipt. The live writer rejects raw review, check and merge events.
+2. Assess a single candidate using trusted workflow plans and the job name for
+   each required platform. The writer rechecks the signed review, checkout,
+   branch policy, authenticated GitHub identity, hosted jobs and GitHub's
+   approval and merge state. Repeating an assessment must match the stored
+   policy, reports and platform mapping. Lost evidence withdraws the candidate.
+3. **Read GitHub identity** in the desktop to inspect missing or ambiguous
+   checks. **Journal history** separates observed and simulated candidates.
+   It displays past decisions only. Restarting or reading the journal never
+   substitutes for another assessment.
+
+Even a passing assessment returns `BlockedNoAtomicMerge`. Neither GitHub's
+[REST merge](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
+nor [GraphQL merge input](https://docs.github.com/en/graphql/reference/input-objects#mergepullrequestinput)
+compares an expected base as well as the head. The writer performs no GitHub
+mutation and records no live merge. A future server operation must enforce
+both refs under explicit authority. Its resulting Git tree must match before
+the queue can record success. The typed queue tests exercise that tree check
+without sending any merge request.
 
 ## Integration design
 

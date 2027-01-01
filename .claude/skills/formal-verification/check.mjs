@@ -25,6 +25,7 @@ for (const [directory, module, name, violation] of [
   ["draft-persistence", "DraftPersistence", "SelectMissing", "ValidSelection"],
   ["merge-queue", "MergeQueue", "MergeQueue", null],
   ["merge-queue", "MergeQueue", "SelfReview", "ActiveCurrent"],
+  ["merge-queue", "MergeQueue", "StaleWriter", "FreshWrite"],
   ["merge-queue", "MergeQueue", "StaleReceipt", "ExactReceipts"],
   ["merge-queue", "MergeQueue", "UnauthorizedCheck", "ExactReceipts"],
   ["merge-queue", "MergeQueue", "SimulationPermit", "PermitSafe"],
@@ -55,6 +56,7 @@ for (const [directory, module, mutations] of [
     ["without-source-save", "let saved := save state text", "let saved := state"]
   ]],
   ["merge-queue", "MergeQueue", [
+    ["stale-writer", "if current = expected ∧ persisted then", "if persisted then"],
     ["simulation-permit", "if state.mode = .live then", "if True then"],
     ["unauthorized-observation", "actor == policy.coordinator", "true"],
     ["unpinned-mode", "initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)", "initialPolicy = requestedPolicy ∧ initialBase = requestedBase)"]

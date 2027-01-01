@@ -313,6 +313,64 @@ fn github_fixture(
     Ok(())
 }
 
+fn simulate_review(profile: &std::path::Path) -> Result<(), String> {
+    use agentdesk_core::integration::{writer::Writer, *};
+    use std::num::NonZeroU64;
+    let id = |n| NonZeroU64::new(n).unwrap();
+    let actor = |n| Agent(id(n));
+    let pull_request = PullRequest(id(1));
+    let object = |key| GitId::try_from(std::env::var(key).unwrap()).unwrap();
+    let base = object("AGENTDESK_FIXTURE_OTHER_HEAD");
+    let writer = Writer::new(
+        profile,
+        id(9),
+        QueuePolicy::new(actor(1), actor(2), PlatformRequirements::default()).unwrap(),
+        QueueMode::Simulation,
+        base.clone(),
+    );
+    let append = |revision, actor, event| {
+        writer
+            .append(revision, Entry { actor, event })
+            .map_err(|e| format!("{e:?}"))
+    };
+    append(
+        0,
+        actor(1),
+        Event::Submit(Build {
+            pull_request,
+            author: actor(4),
+            builder: actor(5),
+            isolation: id(1),
+            base,
+            head: object("AGENTDESK_FIXTURE_HEAD"),
+            tree: object("AGENTDESK_FIXTURE_TREE"),
+            risk: Risk::Routine,
+            lane: Lane::Feature,
+        }),
+    )?;
+    append(
+        1,
+        actor(1),
+        Event::AssignReview {
+            pull_request,
+            reviewer: actor(3),
+        },
+    )?;
+    let ticket = writer
+        .snapshot()
+        .unwrap()
+        .review_ticket(pull_request)
+        .unwrap();
+    append(
+        2,
+        actor(3),
+        Event::Review {
+            ticket,
+            result: ReviewResult::RequestChanges,
+        },
+    )
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if agentdesk_core::mcp::relay_if_requested()? {
         return Ok(());
@@ -324,6 +382,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let directory = PathBuf::from(first);
     let locale = args.next().unwrap_or_default();
+    if locale == "--simulate-review" {
+        simulate_review(&directory)?;
+        return Ok(());
+    }
     let mut desk = Desk::load(&directory, &locale.to_string_lossy())
         .map_err(|error| format!("fixture state: {error:?}"))?;
     let mut stdout = io::stdout().lock();

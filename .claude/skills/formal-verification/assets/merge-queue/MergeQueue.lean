@@ -146,4 +146,14 @@ theorem replay_pins_mode_policy_base (initialPolicy requestedPolicy : Policy)
     initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase := by
   simpa [replayAllowed] using h
 
+def commitRevision (current expected entries : Nat) (persisted : Bool) : Nat :=
+  if current = expected ∧ persisted then current + entries else current
+
+theorem stale_or_interrupted_preserves_revision (current expected entries : Nat) (persisted : Bool)
+    (h : current ≠ expected ∨ persisted = false) :
+    commitRevision current expected entries persisted = current := by
+  rcases h with stale | interrupted
+  · simp [commitRevision, stale]
+  · simp [commitRevision, interrupted]
+
 end AgentDesk.MergeQueue

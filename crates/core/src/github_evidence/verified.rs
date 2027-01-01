@@ -57,7 +57,7 @@ pub struct JobBinding {
     pub job: NonZeroU64,
 }
 
-fn attested(job: &JobBinding) -> bool {
+pub(crate) fn attested(job: &JobBinding) -> bool {
     let Ok(mut file) = tempfile::NamedTempFile::new() else {
         return false;
     };
@@ -99,7 +99,7 @@ pub fn verify(
     verify_with(repository, input, expected, runs, github_get, attested)
 }
 
-pub(super) fn verify_with(
+pub(crate) fn verify_with(
     repository: &Path,
     input: &PullIdentityRequest,
     expected: &PullIdentity,

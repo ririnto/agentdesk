@@ -209,6 +209,7 @@ pub struct Snapshot {
     pub active_upstream: Option<Upstream>,
     pub active_checkout: Option<CheckoutIdentity>,
     pub pull_identity: Option<PullIdentityObservation>,
+    pub queue_history: Option<integration::writer::HistoryView>,
     pub staged_diff: Option<DiffPreview>,
     pub staged_path_diff: Option<StagedPathDiff>,
     pub commit_diff: Option<CommitDiff>,
@@ -283,6 +284,7 @@ pub struct Desk {
     staged_path_diff: Option<StagedPathDiff>,
     commit_diff: Option<CommitDiff>,
     pull_identity: Option<PullIdentityObservation>,
+    queue_history: Option<integration::writer::HistoryView>,
 }
 
 impl Desk {
@@ -317,6 +319,7 @@ impl Desk {
             staged_path_diff: None,
             commit_diff: None,
             pull_identity: None,
+            queue_history: None,
         })
     }
 
@@ -533,7 +536,14 @@ impl Desk {
             if self.state.active.as_ref() != Some(&input.root) {
                 return Err(Error::UnknownWorkspace);
             }
-            self.pull_identity = Some(github_evidence::observe_pull_identity(input));
+            let observation = github_evidence::observe_pull_identity(input);
+            self.queue_history = match (&observation, self.path.parent()) {
+                (PullIdentityObservation::Ready(pull), Some(profile)) => {
+                    Some(integration::writer::HistoryView::read(profile, pull))
+                }
+                _ => None,
+            };
+            self.pull_identity = Some(observation);
             return Ok(self.snapshot());
         }
         if let Request::ClearPullIdentity { root } = &request {
@@ -541,6 +551,7 @@ impl Desk {
                 return Err(Error::UnknownWorkspace);
             }
             self.pull_identity = None;
+            self.queue_history = None;
             return Ok(self.snapshot());
         }
         let reopens_saved = matches!(&request, Request::Reopen { .. });
@@ -737,6 +748,7 @@ impl Desk {
             self.staged_path_diff = None;
             self.commit_diff = None;
             self.pull_identity = None;
+            self.queue_history = None;
         }
         if let Some((root, evidence)) = evidence {
             self.evidence.insert(root, evidence);
@@ -802,6 +814,7 @@ impl Desk {
             active_upstream: evidence.and_then(|entry| entry.upstream.clone()),
             active_checkout: evidence.and_then(|entry| entry.checkout.clone()),
             pull_identity: self.pull_identity.clone(),
+            queue_history: self.queue_history.clone(),
             staged_diff: self.staged_diff.clone(),
             staged_path_diff: self.staged_path_diff.clone(),
             commit_diff: self.commit_diff.clone(),
