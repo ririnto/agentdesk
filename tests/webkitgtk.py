@@ -87,6 +87,8 @@ def session_history(wait, message, restore=False):
     wait.until(expected.element_to_be_clickable(row)).send_keys(Keys.SPACE)
     assert wait.until(expected.visibility_of_element_located((By.CSS_SELECTOR, '.saved-record pre'))).text == message
     press('Unarchive')
+    restored = (By.XPATH, "//button[@aria-pressed='true' and normalize-space(.)='Restored · 1']")
+    wait.until(expected.visibility_of_element_located(restored))
     wait.until(expected.element_to_be_clickable(row)).send_keys(Keys.SPACE)
     press('Continue in new session')
     draft = (By.CSS_SELECTOR, '.run-form textarea')

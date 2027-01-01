@@ -128,6 +128,7 @@ if phase == "blank" {
   selectRecord()
   _ = control("AXStaticText", "review default")
   press(control("AXButton", "Unarchive"))
+  _ = control("AXCheckBox", "Restored · 1")
   selectRecord()
   press(control("AXButton", "Continue in new session"))
   requireDraft("review default")

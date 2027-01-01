@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, readdir, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function exerciseManagedMcp(provider, fixture, evidence) {
@@ -128,6 +128,9 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await archive.press("Enter");
   const dialog = provider.getByRole("dialog",{name:"Save this session locally?"});
   assert.ok(await dialog.getByRole("button",{name:"Cancel"}).evaluate(el=>el===document.activeElement));
+  await provider.keyboard.press("Control+k");
+  assert.equal(await provider.getByRole("dialog", {name:"Switch worktree"}).count(),0);
+  assert.ok(await dialog.isVisible());
   await provider.keyboard.press("Escape");
   assert.equal(await textarea.inputValue(),draft);
   await archive.press("Enter");
@@ -143,8 +146,33 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   assert.equal(await shelf.locator("pre").textContent(),draft);
   assert.ok(await shelf.getByRole("heading",{name:/Notebook/}).evaluate(el=>el===document.activeElement));
   await shelf.screenshot({path:join(evidence,"archive-en.png")});
+  const profile = join(fixture,"state");
+  const archiveFiles = (await readdir(profile,{recursive:true})).filter(file=>file.endsWith(".session"));
+  assert.equal(archiveFiles.length,1);
+  const path = join(profile,archiveFiles[0]);
+  const backup = join(fixture,"offline-record");
+  await rename(path,backup);
+  try {
+    await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
+    await panel.getByRole("alert").filter({hasText:"Cannot verify the session record"}).waitFor({timeout:5000});
+    assert.ok(await row.isVisible());
+    assert.equal(await shelf.locator("pre").count(),0);
+  } finally {
+    await rename(backup,path);
+  }
+  await shelf.getByRole("button",{name:"Refresh",exact:true}).press("Enter");
+  await panel.getByRole("alert").waitFor({state:"hidden"});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),draft);
   await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
-  await shelf.getByRole("button",{name:/Restored · 1/}).waitFor({timeout:4000});
+  await shelf.getByRole("button",{name:/Restored · 1/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  await shelf.getByRole("button",{name:"Archive again"}).press("Enter");
+  await shelf.getByRole("button",{name:/Archived · 1/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),draft);
+  await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
+  await shelf.getByRole("button",{name:/Restored · 1/,pressed:true}).waitFor({timeout:4000});
   await row.press("Enter");
   await shelf.getByRole("button",{name:"Continue in new session"}).press("Enter");
   await textarea.waitFor({timeout:4000});
@@ -184,6 +212,7 @@ export async function exerciseCompactMcp(provider, evidence) {
   assert.ok(await shelf.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await shelf.screenshot({path:join(evidence,"archive-ko.png")});
   await shelf.getByRole("button",{name:"보관 해제"}).press("Enter");
+  await shelf.getByRole("button",{name:/복원됨/,pressed:true}).waitFor({timeout:4000});
   await row.press("Enter");
   await shelf.getByRole("button",{name:"새 세션에서 계속"}).press("Enter");
   await panel.getByRole("button", { name:"세션 종료" }).press("Enter");

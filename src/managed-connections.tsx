@@ -229,9 +229,10 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
   }, [busy,browsing]);
   async function history(operation: HistoryRequest) {
     const next = await send({kind:"history",operation});
-    if (!next) return;
+    if (!next) return false;
     if (operation.kind === "dismiss") returnTo.current = "button";
     setBrowsing(!!next.history);
+    return !next.problem;
   }
   async function resume(saved: Saved) {
     const next = await send({kind:"start",agent:saved.agent});
@@ -344,7 +345,7 @@ function SessionDesk({session, text, send, ...launchers}: SessionEditor) {
 
 function SessionHistory({shelf, text, busy, packing, act, resume}: {
   shelf: History; text: Copy; busy: boolean; packing: boolean;
-  act: (operation:HistoryRequest)=>void; resume: (record:Saved)=>void;
+  act: (operation:HistoryRequest)=>Promise<boolean>; resume: (record:Saved)=>void;
 }) {
   const labels = text.managed;
   const [query, setQuery] = useState("");
@@ -391,9 +392,9 @@ function SessionHistory({shelf, text, busy, packing, act, resume}: {
         {opened && selected ? <>
           <h3 tabIndex={-1} ref={detail}>{opened.agent} · {opened.id.slice(0,8)}</h3>
           <div className="actions">
-            <button type="button" disabled={busy} onClick={()=>{
-              act({kind:"set_archived",id:selected.id,archived:!archived,revision:selected.revision});
-              setArchived(!archived);
+            <button type="button" disabled={busy} onClick={async ()=>{
+              const moved = await act({kind:"set_archived",id:selected.id,archived:!archived,revision:selected.revision});
+              if (moved) setArchived(!archived);
             }}>{archived?labels.unarchive:labels.again}</button>
             {!archived && <button type="button" className="primary" disabled={busy} onClick={()=>resume(opened)}>{labels.continue}</button>}
             {archived && !selected.gzip && !packing && selected.original_bytes>=8192 && <button type="button" disabled={busy}

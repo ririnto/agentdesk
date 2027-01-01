@@ -138,7 +138,7 @@ function App() {
 
   const showSwitcher = useCallback(() => {
     const dialog = switchDialog.current;
-    if (!canSwitch || inFlight.current || !dialog || dialog.open || deleteDialog.current?.open || settingsDialog.current?.open) return;
+    if (!canSwitch || inFlight.current || !dialog || document.querySelector("dialog[open]")) return;
     setError(undefined);
     setWorktreeSearch("");
     dialog.showModal();
@@ -149,7 +149,7 @@ function App() {
     function handleShortcut(event: KeyboardEvent) {
       if (!canSwitch || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
         || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k"
-        || deleteDialog.current?.open || settingsDialog.current?.open) return;
+        || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       showSwitcher();
     }
