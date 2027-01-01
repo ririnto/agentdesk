@@ -130,6 +130,12 @@ jobs:
       - name: Build synthetic GitHub client for desktop checks
         if: runner.os != 'macOS'
         run: cargo build --locked -p agentdesk-core --example fixture_host
+      - name: Build single-window frame observer with the Windows SDK
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /EHsc /std:c++20 /O2 tests\window-frames.cpp /link windowsapp.lib d3d11.lib dwmapi.lib user32.lib
       - name: Install AgentDesk and exercise linked worktrees in WebView2
         if: runner.os == 'Windows'
         timeout-minutes: 5
