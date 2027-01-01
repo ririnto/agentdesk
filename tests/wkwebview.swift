@@ -69,6 +69,23 @@ func checkpoint(_ label: String) {
 if phase == "renderer" {
   requireDraft("Saved outline")
   checkpoint("ready")
+  guard let target = NSRunningApplication(processIdentifier: pid),
+    target.bundleIdentifier == "com.ririnto.agentdesk.wkcheck", CGPreflightPostEventAccess()
+  else { fail("Requires existing event access and the test-only bundle") }
+  func focus(_ item: AXUIElement) {
+    guard AXUIElementSetAttributeValue(item, "AXFocused" as CFString, kCFBooleanTrue) == .success,
+      find({ CFEqual($0, item) && attr($0, "AXFocused") as? Bool == true }) != nil
+    else { fail("Control did not take keyboard focus") }
+  }
+  func space() {
+    guard !target.isActive else { fail("Test app took foreground activation") }
+    for down in [true, false] {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
+      else { fail("Cannot create Space event") }
+      event.flags = []
+      event.postToPid(pid)
+    }
+  }
   let preference = CommandLine.arguments[4]
   let backend = preference == "Off" ? "SVG" : "WebGL 2"
   _ = control("AXStaticText", backend)
@@ -84,8 +101,9 @@ if phase == "renderer" {
     fail("incomplete topology: \(nodes.keys)")
   }
   let clock = ProcessInfo.processInfo
+  focus(main)
   let start = clock.systemUptime
-  press(main)
+  space()
   requireDraft("coast default")
   let selection = (clock.systemUptime - start) * 1000
   press(control("AXButton", "Refresh"))
@@ -113,9 +131,9 @@ if phase == "renderer" {
   guard traverse(app, 0, { node, _ in text(node, "AXValue") == "Seed" }) == nil else {
     fail("Git rows still visible in workspace filter")
   }
-  let git = filter("Git")
+  focus(filter("Git"))
   let before = clock.systemUptime
-  press(git)
+  space()
   _ = control("AXStaticText", "Seed")
   let timeline = (clock.systemUptime - before) * 1000
   for i in 1...7 { _ = control("AXStaticText", "Sample \(i)") }

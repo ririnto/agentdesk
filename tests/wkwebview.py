@@ -106,6 +106,8 @@ def verify(bundle, root):
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
     if info['CFBundleIdentifier'] != IDENTIFIER:
         raise ValueError('Build the test-only bundle described in README')
+    if sys.argv[2:] == ['--renderer'] and not info.get('LSUIElement'):
+        raise ValueError('Build the background measurement bundle described in README')
     executable = bundle / 'Contents/MacOS/agentdesk'
     source = Path(__file__).with_suffix('.swift')
     subprocess.run(['/usr/bin/swiftc', source, '-o', root / 'probe'], check=True)
