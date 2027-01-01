@@ -36,7 +36,7 @@ impl Transcript {
                 .map(|run| {
                     run.prompt.len()
                         + match &run.outcome {
-                            Outcome::Completed { answer } => answer.len(),
+                            Outcome::Completed { answer, .. } => answer.len(),
                             _ => 0,
                         }
                 })

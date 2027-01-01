@@ -64,10 +64,96 @@ pub enum CodeMode {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Outcome {
     Running,
-    Completed { answer: String },
+    Completed {
+        answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
     Failed,
     Stopped,
     TimedOut,
+}
+
+/// Native per-process counters, not a qualified trial or a bill.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Usage {
+    pub quality: CounterQuality,
+    pub input_tokens: Option<u32>,
+    pub cache_read_tokens: Option<u32>,
+    pub cache_write_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub reasoning_tokens: Option<u32>,
+    pub total_tokens: Option<u64>,
+    pub estimated_usd: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CounterQuality {
+    Aggregate,
+    Partial,
+}
+
+impl Usage {
+    fn from_terminal(provider: Provider, event: &Value) -> Option<Self> {
+        // Both CLIs emit zero for omitted counters, even when the provider sent no usage.
+        let count = |key: &str| {
+            u32::try_from(event["usage"][key].as_u64()?)
+                .ok()
+                .filter(|n| *n > 0)
+        };
+        let input_tokens = count("input_tokens");
+        let output_tokens = count("output_tokens");
+        let (cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_usd) =
+            match provider {
+                Provider::Codex => {
+                    let read = count("cached_input_tokens");
+                    let reasoning = count("reasoning_output_tokens");
+                    if read.zip(input_tokens).is_some_and(|(part, all)| part > all)
+                        || reasoning
+                            .zip(output_tokens)
+                            .is_some_and(|(part, all)| part > all)
+                    {
+                        return None;
+                    }
+                    (read, None, reasoning, None)
+                }
+                Provider::Claude => (
+                    count("cache_read_input_tokens"),
+                    count("cache_creation_input_tokens"),
+                    None,
+                    event["total_cost_usd"].as_f64().filter(|cost| *cost > 0.0),
+                ),
+            };
+        let detail = match provider {
+            Provider::Codex => reasoning_tokens,
+            Provider::Claude => cache_write_tokens,
+        };
+        let quality = match [input_tokens, output_tokens, cache_read_tokens, detail] {
+            [None, None, None, None] => return None,
+            [Some(_), Some(_), Some(_), Some(_)] => CounterQuality::Aggregate,
+            _ => CounterQuality::Partial,
+        };
+        let total_tokens = input_tokens.zip(output_tokens).and_then(|(input, output)| {
+            let base = u64::from(input) + u64::from(output);
+            Some(match provider {
+                Provider::Codex => base,
+                Provider::Claude => {
+                    base + u64::from(cache_read_tokens?) + u64::from(cache_write_tokens?)
+                }
+            })
+        });
+        Some(Self {
+            quality,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            reasoning_tokens,
+            total_tokens,
+            estimated_usd,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +168,8 @@ pub struct RunView {
     pub calls: Vec<RelayCall>,
     #[serde(default)]
     pub omitted_calls: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_requests: Option<usize>,
     pub attached_ms: Option<u128>,
     pub finished_ms: Option<u128>,
     #[serde(flatten)]
@@ -107,6 +195,7 @@ impl Trace {
             if !matches!(run.outcome, Outcome::Running) {
                 return;
             }
+            *run.relay_requests.get_or_insert(0) += 1;
             // Bound retained evidence across 128 prior exchanges, not the calls themselves.
             if run.calls.len() == 32 {
                 run.omitted_calls += 1;
@@ -276,24 +365,47 @@ impl Provider {
         }
         Ok(command)
     }
-    fn answer(self, bytes: &[u8]) -> Option<String> {
-        let result = match self {
-            Self::Claude => {
-                let value: Value = serde_json::from_slice(bytes).ok()?;
-                if value["is_error"] != false {
+    fn completed(self, bytes: &[u8], mode: &mut Option<CodeMode>) -> Option<Outcome> {
+        let mut terminal = None;
+        let mut answer = None;
+        let mut exec = false;
+        for event in serde_json::Deserializer::from_slice(bytes).into_iter::<Value>() {
+            let event = event.ok()?;
+            if let Some(receipt) = &terminal {
+                // One launch is one turn. Only exact terminal replays are idempotent.
+                if receipt != &event {
                     return None;
                 }
-                value["result"].as_str()?.to_owned()
+                continue;
             }
-            Self::Codex => bytes.split(|b| *b == b'\n').rev().find_map(|line| {
-                let value: Value = serde_json::from_slice(line).ok()?;
-                if value["type"] != "item.completed" || value["item"]["type"] != "agent_message" {
-                    return None;
+            match self {
+                Self::Claude => {
+                    if event["type"] != "result" || event["is_error"] != false {
+                        return None;
+                    }
+                    answer = Some(event["result"].as_str()?.to_owned());
+                    terminal = Some(event);
                 }
-                Some(value["item"]["text"].as_str()?.to_owned())
-            })?,
-        };
-        (!result.trim().is_empty() && result.len() <= 65536).then_some(result)
+                Self::Codex => match event["type"].as_str()? {
+                    "turn.completed" => terminal = Some(event),
+                    "turn.failed" => return None,
+                    "item.completed" => {
+                        let item = &event["item"];
+                        if item["type"] == "agent_message" {
+                            answer = Some(item["text"].as_str()?.to_owned());
+                        }
+                        exec |= item["type"] == "tool_call" && item["tool"] == "exec";
+                    }
+                    _ => {}
+                },
+            }
+        }
+        let answer = answer.filter(|s| !s.trim().is_empty() && s.len() <= 65536)?;
+        let usage = Usage::from_terminal(self, &terminal?);
+        if mode.is_some() && exec {
+            *mode = Some(CodeMode::ExecReported);
+        }
+        Some(Outcome::Completed { answer, usage })
     }
 }
 
@@ -320,20 +432,9 @@ async fn execute(
     )?;
     if bytes.len() as u64 <= OUTPUT_LIMIT
         && child.wait().await?.success()
-        && let Some(answer) = provider.answer(&bytes)
+        && let Some(outcome) = provider.completed(&bytes, mode)
     {
-        if mode.is_some()
-            && bytes.split(|b| *b == b'\n').any(|line| {
-                serde_json::from_slice::<Value>(line).is_ok_and(|event| {
-                    event["type"] == "item.completed"
-                        && event["item"]["type"] == "tool_call"
-                        && event["item"]["tool"] == "exec"
-                })
-            })
-        {
-            *mode = Some(CodeMode::ExecReported);
-        }
-        return Ok(Outcome::Completed { answer });
+        return Ok(outcome);
     }
     Ok(Outcome::Failed)
 }
@@ -382,6 +483,7 @@ pub(super) async fn launch(
         server: agent.server.clone(),
         calls: Vec::new(),
         omitted_calls: 0,
+        relay_requests: Some(0),
         attached_ms: None,
         finished_ms: None,
         outcome: Outcome::Running,
