@@ -7,11 +7,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi, GLib
 from selenium.webdriver import Remote
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as expected
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 from selenium.webdriver.webkitgtk.options import Options
 from selenium.webdriver.webkitgtk.service import Service
 
@@ -108,7 +111,7 @@ def session_history(wait, message, restore=False):
     print('WebKitGTK: verified archived request after restart and continued in a new session.')
 
 
-def audit(wait, home, events):
+def audit(wait, home, restore=False):
     def key(selector):
         wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, selector))).send_keys(Keys.SPACE)
 
@@ -117,41 +120,55 @@ def audit(wait, home, events):
     fields = wait.until(expected.visibility_of_all_elements_located((By.CSS_SELECTOR, form + 'input')))
     fields[0].send_keys('fictional/atlas')
     fields[1].send_keys('1', Keys.ENTER)
-    history = '.queue-evidence details:not(.check-blocker) > summary'
+    history = '.queue-evidence > details:not(.check-blocker) > summary'
     key(history)
     button = wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, '.journal-audit button')))
+    interval = (By.CSS_SELECTOR, '.journal-audit select')
+    choice = wait.until(expected.element_to_be_clickable(interval))
+    if restore:
+        assert choice.get_property('value') == '1'
+        print('WebKitGTK: restored Every minute after restart.')
+        key(history)
+        return
+    assert choice.get_property('value') == '0'
+    Select(choice).select_by_value('1')
+    wait.until(lambda driver: driver.find_element(*interval).get_property('value') == '1')
+    choice.send_keys(Keys.TAB)
+    wait.until(lambda driver: driver.switch_to.active_element == button)
     journal = home / 'data/com.ririnto.agentdesk/queue-9-simulation.json'
-    with journal.open('x') as file:
-        file.write('{')
-    try:
-        for result in RESULTS:
-            button.send_keys(Keys.SPACE)
-            wait.until(expected.text_to_be_present_in_element((By.CSS_SELECTOR, '.journal-audit [role=status]'), result))
-            wait.until(lambda driver: driver.switch_to.active_element == button)
-            events(result)
-    finally:
-        journal.unlink()
+    with observe() as events:
+        with journal.open('x') as file:
+            file.write('{')
+        try:
+            for index, result in enumerate(RESULTS):
+                if index:
+                    button.send_keys(Keys.SPACE)
+                status = (By.CSS_SELECTOR, '.journal-audit [role=status]')
+                WebDriverWait(button.parent, 15 if index else 90).until(expected.text_to_be_present_in_element(status, result))
+                assert button.parent.switch_to.active_element == button
+                events(result)
+        finally:
+            journal.unlink()
     key(history)
     wait.until(expected.staleness_of(button))
     wait.until(lambda driver: driver.switch_to.active_element == driver.find_element(By.CSS_SELECTOR, history))
-    print('WebKitGTK: audit changed then unchanged, keyboard focus and journal dismissal verified.')
+    print('WebKitGTK: scheduled change, manual recheck, keyboard focus and journal dismissal verified.')
 
 
+@contextmanager
 def observe():
-    import gi
-    gi.require_version('Atspi', '2.0')
-    from gi.repository import Atspi, GLib
-    Atspi.init()
     desktop = Atspi.get_desktop(0)
     payloads = []
+    additions = []
 
     def receive(event, *args):
         if isinstance(event.any_data, str) and event.any_data in RESULTS:
             payloads.append((event.type, event.any_data))
+        if event.type == 'object:children-changed:add':
+            additions.append((event.source, event.any_data))
 
     listener = Atspi.EventListener.new(receive)
-    listener.register('object:announcement')
-    listener.register('object:text-changed:insert')
+    signals = ('object:announcement', 'object:text-changed:insert', 'object:children-changed:add')
 
     def nodes(item):
         yield item
@@ -160,19 +177,35 @@ def observe():
             if child:
                 yield from nodes(child)
 
-    def verify(result):
+    def flush():
         context = GLib.MainContext.default()
         while context.pending():
             context.iteration(False)
+
+    def verify(result):
+        flush()
         for node in nodes(desktop):
             if node.get_role() == Atspi.Role.STATUS_BAR and node.get_attributes().get('live') == 'polite':
                 for part in nodes(node):
                     if part.get_name() == result or ('Text' in part.get_interfaces() and Atspi.Text.get_text(part, 0, -1) == result):
+                        flush()
                         print('AT-SPI polite status:', result, 'exact events', [kind for kind, payload in payloads if payload == result])
+                        print('AT-SPI child added to status:', any(source == node or child == part for source, child in additions))
+                        additions.clear()
                         return
         raise AssertionError('Missing AT-SPI audit status')
 
-    return verify, listener
+    for signal in signals:
+        listener.register(signal)
+    try:
+        # Connect to the WebKit accessibility tree before the timer fires.
+        assert any(item.get_name() == 'Audit local journals' for item in nodes(desktop))
+        flush()
+        additions.clear()
+        yield verify
+    finally:
+        for signal in signals:
+            listener.deregister(signal)
 
 
 def verify(root, profile):
@@ -191,7 +224,8 @@ def verify(root, profile):
         value = subprocess.check_output(['git', '-C', repository, 'rev-parse', ref], text=True).strip()
         fixture['AGENTDESK_FIXTURE_' + field] = value
         fixture['AGENTDESK_FIXTURE_OTHER_' + field] = value
-    events, listener = observe()
+    Atspi.init()
+    Atspi.get_desktop(0)
     with launch(profile, fixture) as wait:
         folder = wait.until(expected.element_to_be_clickable((By.ID, 'worktree-path')))
         folder.send_keys(str(repository))
@@ -206,12 +240,13 @@ def verify(root, profile):
         wait.until(expected.element_to_be_clickable(save)).click()
         wait.until(expected.visibility_of_element_located((By.XPATH, "//*[@role='status' and .='Draft saved locally']")))
         check_confirmation(wait, draft, message)
-        audit(wait, profile, events)
+        audit(wait, profile)
         session_history(wait, message)
 
     with launch(profile, fixture) as wait:
         restored = wait.until(expected.visibility_of_element_located(draft))
         assert restored.get_property('value') == message
+        audit(wait, profile, restore=True)
         session_history(wait, message, restore=True)
         coast = (By.CSS_SELECTOR, "nav button[aria-label='coast main']")
         wait.until(expected.element_to_be_clickable(coast)).send_keys(Keys.SPACE)

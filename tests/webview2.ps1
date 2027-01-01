@@ -113,7 +113,7 @@ function Check-Launchers($ExpectedCodex) {
     Invoke-Button 'Done'
 }
 
-function Check-Audit {
+function Check-Audit([switch]$Restore) {
     $identity = Find-Control ([ControlType]::Button) 'GitHub pull request identity'
     $identity.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     (Field 'Repository (owner/name)').SetValue('fictional/atlas')
@@ -121,6 +121,19 @@ function Check-Audit {
     Invoke-Button 'Read GitHub identity'
     $history = Find-Control ([ControlType]::Button) 'Journal history'
     $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    $interval = Find-Control ([ControlType]::ComboBox) 'Local audit interval'
+    $value = $interval.GetCurrentPattern([ValuePattern]::Pattern)
+    if ($Restore) {
+        if ($value.Current.Value -cne 'Every minute') { throw 'Audit interval not restored' }
+        Write-Host 'WebView2: restored Every minute after restart.'
+        $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
+        return
+    }
+    if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
+    $interval.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    $minute = Find-Control ([ControlType]::ListItem) 'Every minute'
+    $minute.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+    $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Every minute'
     $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
     $audit.SetFocus()
     $eventId = [AutomationElementIdentifiers]::LiveRegionChangedEvent
@@ -144,16 +157,20 @@ public static class AuditEvents {
     $journal = Join-Path $env:APPDATA 'com.ririnto.agentdesk\queue-9-simulation.json'
     New-Item -ItemType File -Path $journal -Value '{' | Out-Null
     try {
+        $timeout = 90000
         foreach ($result in 'Changed since last audit: Simulation', "No change in either journal$([char]0x2019)s candidate evidence.") {
-            Invoke-Button 'Audit local journals'
+            if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ [AuditEvents]::Results.ToArray() -ccontains $result }, $timeout)) {
+                throw 'UIA did not report the expected live status change'
+            }
             $message = Find-Control ([ControlType]::Text) $result
             $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
             $parent = [TreeWalker]::RawViewWalker.GetParent($message)
             if ($parent.Current.ControlType -ne [ControlType]::StatusBar) { throw 'Missing audit status bar' }
-            if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ [AuditEvents]::Results.ToArray() -ccontains $result }, 5000)) {
-                throw 'UIA did not report the expected live status change'
-            }
             Write-Host 'UIA LiveRegionChanged source:' $result
+            if ($timeout -eq 90000) {
+                Invoke-Button 'Audit local journals'
+                $timeout = 5000
+            }
         }
     } finally {
         [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed)
@@ -162,7 +179,7 @@ public static class AuditEvents {
     $history.SetFocus()
     $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
     $null = Find-Control ([ControlType]::Button) 'Journal history' -Focused
-    Write-Host 'WebView2: changed and unchanged audit results, retained focus and dismissed the journal.'
+    Write-Host 'WebView2: scheduled change, manual recheck, focus and journal dismissal verified.'
 }
 
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -178,13 +195,14 @@ try {
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $tools = Join-Path $root 'synthetic tools'
     $null = New-Item -ItemType Directory -Path $tools
-    Copy-Item target/debug/examples/fixture_host.exe (Join-Path $tools 'gh.exe')
+    $client = New-Item -ItemType Directory -Path (Join-Path $root 'client')
+    Copy-Item target/debug/examples/fixture_host.exe (Join-Path $client.FullName 'gh.exe')
     $env:AGENTDESK_FIXTURE_HEAD = $env:AGENTDESK_FIXTURE_OTHER_HEAD = git -C $repo rev-parse HEAD
     $env:AGENTDESK_FIXTURE_TREE = $env:AGENTDESK_FIXTURE_OTHER_TREE = git -C $repo rev-parse 'HEAD^{tree}'
     $launcher = Join-Path $tools 'codex.cmd'
     Set-Content -LiteralPath $launcher -Encoding Ascii -Value '@echo unexpected>"%~f0.executed"'
     $gitBin = Split-Path (Get-Command git.exe).Source
-    $basePath = "$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
+    $basePath = "$($client.FullName);$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
     Start-AgentDesk "$tools;$basePath"
     Check-Launchers $launcher
     Write-Host 'WebView2: discovered synthetic codex.cmd before opening a worktree without executing it.'
@@ -231,6 +249,7 @@ try {
     Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
+    Check-Audit -Restore
     Invoke-Button 'Sessions'
     Invoke-Button 'Session history'
     Invoke-Button 'Notes*'

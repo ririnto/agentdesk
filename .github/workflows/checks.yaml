@@ -147,7 +147,7 @@ jobs:
       - name: Verify draft recovery in WebKitGTK after restart
         if: runner.os == 'Linux'
         timeout-minutes: 3
-        run: xvfb-run -a dbus-run-session -- env AGENTDESK_TEST_BUS=private /usr/bin/python3 tests/webkitgtk.py
+        run: xvfb-run -a dbus-run-session -- env -u AT_SPI_BUS_ADDRESS AGENTDESK_TEST_BUS=private /usr/bin/python3 tests/webkitgtk.py
       - name: Inspect Debian package
         if: runner.os == 'Linux'
         run: |
