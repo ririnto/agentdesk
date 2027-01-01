@@ -28,6 +28,12 @@ together. Intermediate states are private until atomic replacement.
   The detached review replay injects a transient policy discrepancy, failed
   attestation, reviewer permission loss and approval loss in separate profiles.
   Each reopens without an active permit and with its own cause.
+  The two observation fingerprints are published with the same attempt.
+  History compares only the pull fingerprint and projects the queue's tree
+  and required platforms. This local comparison is not a `Report` or a
+  grant. The replay tests change the account, tree, policy and check reports
+  independently without advancing the journal. Removing the fingerprint
+  comparison must incorrectly show the changed tree as checked.
   A typed permit can never trigger a network write. `ObserveMerge` remains a
   core transition and is not exposed by the live journal writer.
 

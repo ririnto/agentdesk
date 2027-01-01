@@ -37,7 +37,23 @@ struct Record {
     journal: Journal,
     assignments: BTreeMap<usize, Assignment>,
     receipts: BTreeMap<usize, Receipt>,
-    observations: BTreeMap<usize, [u8; 32]>,
+    observations: BTreeMap<usize, Observation>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Observation {
+    Bound { pull: [u8; 32], jobs: [u8; 32] },
+    Legacy([u8; 32]),
+}
+
+fn fingerprint(value: &impl Serialize) -> Result<[u8; 32], Block> {
+    Ok(Sha256::digest(serde_json::to_vec(value).map_err(|_| Block::Storage)?).into())
+}
+
+fn pull_fingerprint(pull: &PullIdentity) -> Result<[u8; 32], Block> {
+    // The desktop representation omits numeric account, author and repository IDs.
+    fingerprint(&(pull.repository_id, pull.author_id, pull.account_id, pull))
 }
 
 pub struct Writer {
@@ -70,16 +86,23 @@ fn path(profile: &Path, repository: NonZeroU64, mode: QueueMode) -> PathBuf {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum History {
     None,
     Unreadable,
     StaleHead,
     StaleBase,
+    StaleObservation,
     AwaitingReview,
     Reviewed,
+    Checked {
+        tree: GitId,
+        platforms: BTreeSet<Platform>,
+    },
     Denied,
-    Withdrawn,
+    Withdrawn {
+        cause: Option<EvidenceLoss>,
+    },
     Merged,
 }
 
@@ -127,6 +150,47 @@ impl HistoryView {
             if candidate.build.base != pull.base {
                 return History::StaleBase;
             }
+            if let Disposition::Withdrawn(reason) = &candidate.disposition {
+                return History::Withdrawn {
+                    cause: match reason {
+                        Withdrawal::EvidenceLost { cause, .. } => Some(*cause),
+                        _ => None,
+                    },
+                };
+            }
+            if mode == QueueMode::Live {
+                if !pull.open
+                    || candidate.build.author.0 != pull.author_id
+                    || queue.policy.coordinator.0 != pull.account_id
+                {
+                    return History::StaleObservation;
+                }
+                if let ReviewState::Complete { ticket, .. } = candidate.review
+                    && !record.receipts.contains_key(&ticket.0)
+                {
+                    return History::Unreadable;
+                }
+                if let Some(active) = queue
+                    .active()
+                    .filter(|attempt| attempt.pull_requests == [pr])
+                {
+                    let Some(permit) = queue.merge_permit() else {
+                        return History::Unreadable;
+                    };
+                    return match record.observations.get(&active.id.0) {
+                        Some(Observation::Bound { pull: saved, .. })
+                            if pull_fingerprint(pull).as_ref() == Ok(saved) =>
+                        {
+                            History::Checked {
+                                tree: permit.tree.clone(),
+                                platforms: active.required.clone(),
+                            }
+                        }
+                        Some(_) => History::StaleObservation,
+                        None => History::Unreadable,
+                    };
+                }
+            }
             match queue.candidate_status(pr) {
                 Some(CandidateStatus::InReview | CandidateStatus::AwaitingReview) => {
                     History::AwaitingReview
@@ -135,7 +199,6 @@ impl HistoryView {
                 Some(CandidateStatus::ChangesRequested | CandidateStatus::Rejected) => {
                     History::Denied
                 }
-                Some(CandidateStatus::Withdrawn) => History::Withdrawn,
                 Some(CandidateStatus::StaleBase) => History::StaleBase,
                 Some(CandidateStatus::Merged) if mode == QueueMode::Simulation => History::Merged,
                 _ => History::Unreadable,
@@ -399,9 +462,10 @@ impl Writer {
                 return Err(Block::Approval);
             }
             check_review(&mut get)?;
-            let details = serde_json::to_vec(&(evidence.expected, &jobs, &evidence.platforms))
-                .map_err(|_| Block::Storage)?;
-            let stamp: [u8; 32] = Sha256::digest(details).into();
+            let stamp = Observation::Bound {
+                pull: pull_fingerprint(evidence.expected)?,
+                jobs: fingerprint(&(&jobs, &evidence.platforms))?,
+            };
             if let Some(active) = queue.active() {
                 if active.pull_requests != [pr] {
                     return Err(Block::Queue(Rejection::IntegrationBusy));

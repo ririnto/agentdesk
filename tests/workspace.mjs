@@ -637,6 +637,7 @@ try {
   await evidencePath.getByRole("button",{name:/Independent review.*No candidate/}).press("Enter");
   assert.ok(await blockers.getByText("Journal history").evaluate(el => el === document.activeElement));
   await blockers.getByText("Simulation: Changes requested").waitFor();
+  await blockers.getByText(/Revise the candidate and request a new independent review/).waitFor({ timeout: 4000 });
   await blockers.getByText("Observed: No candidate").waitFor();
   const cadence = blockers.getByRole("combobox", {name:"Local audit interval"});
   assert.equal(await cadence.inputValue({timeout:3000}),"0");
@@ -685,6 +686,12 @@ try {
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
+  await evidencePath.getByRole("button", {name:/Independent review.*Head changed/}).press("Enter");
+  await blockers.getByText("Observed: Head changed").waitFor();
+  await blockers.getByText(/Rebuild from the new head/).waitFor();
+  await blockers.getByText("Simulation: No candidate").waitFor();
+  assert.equal(await blockers.getByText(/Revise the candidate/).count(), 0);
+  await blockers.screenshot({path:join(evidence,"stale-candidate.png")});
   await rules.getByText("Could not verify classic protection and active rulesets.").waitFor();
   assert.equal(await rules.getByRole("listitem").count(), 0);
   await headChecks.getByText("Check runs unavailable", { exact: true }).waitFor();
@@ -1047,6 +1054,7 @@ try {
   await blocked.getByText("누락된 검사: Packaging").waitFor();
   await blocked.getByRole("navigation",{name:"근거 경로"}).getByRole("button",{name:/독립 검토.*후보 없음/}).press("Enter");
   await blocked.getByText("시뮬레이션: 변경 요청됨").waitFor();
+  await blocked.getByText(/후보를 수정하고 독립 검토를 다시 요청하세요/).waitFor();
   const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
   await koreanCadence.selectOption("5");
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");

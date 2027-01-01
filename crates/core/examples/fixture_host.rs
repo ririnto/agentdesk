@@ -321,33 +321,44 @@ fn simulate_review(profile: &std::path::Path) -> Result<(), String> {
     let pull_request = PullRequest(id(1));
     let object = |key| GitId::try_from(std::env::var(key).unwrap()).unwrap();
     let base = object("AGENTDESK_FIXTURE_OTHER_HEAD");
-    let writer = Writer::new(
+    let policy = QueuePolicy::new(actor(1), actor(2), PlatformRequirements::default()).unwrap();
+    let build = Build {
+        pull_request,
+        author: actor(4),
+        builder: actor(5),
+        isolation: id(1),
+        base: base.clone(),
+        head: object("AGENTDESK_FIXTURE_HEAD"),
+        tree: object("AGENTDESK_FIXTURE_TREE"),
+        risk: Risk::Routine,
+        lane: Lane::Feature,
+    };
+    // PR 2 now points to the other commit. Its observed journal predates that move.
+    Writer::new(
         profile,
         id(9),
-        QueuePolicy::new(actor(1), actor(2), PlatformRequirements::default()).unwrap(),
-        QueueMode::Simulation,
+        policy.clone(),
+        QueueMode::Live,
         base.clone(),
-    );
+    )
+    .append(
+        0,
+        Entry {
+            actor: actor(1),
+            event: Event::Submit(Build {
+                pull_request: PullRequest(id(2)),
+                ..build.clone()
+            }),
+        },
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let writer = Writer::new(profile, id(9), policy, QueueMode::Simulation, base);
     let append = |revision, actor, event| {
         writer
             .append(revision, Entry { actor, event })
             .map_err(|e| format!("{e:?}"))
     };
-    append(
-        0,
-        actor(1),
-        Event::Submit(Build {
-            pull_request,
-            author: actor(4),
-            builder: actor(5),
-            isolation: id(1),
-            base,
-            head: object("AGENTDESK_FIXTURE_HEAD"),
-            tree: object("AGENTDESK_FIXTURE_TREE"),
-            risk: Risk::Routine,
-            lane: Lane::Feature,
-        }),
-    )?;
+    append(0, actor(1), Event::Submit(build))?;
     append(
         1,
         actor(1),
