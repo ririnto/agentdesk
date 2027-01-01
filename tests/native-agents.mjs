@@ -15,6 +15,8 @@ const events = async () => (await readFile(trace, 'utf8')).trim().split('\n').ma
 const results = new Set();
 const skillExposure = new Set();
 let allowedSkill = false;
+const surfaces = [];
+let combined;
 const api = createServer(async (req,res) => {
   const codex = req.url === '/v1/responses';
   if (!codex && !req.url.startsWith('/v1/messages')) return res.writeHead(404).end();
@@ -22,13 +24,17 @@ const api = createServer(async (req,res) => {
   for await (const chunk of req) raw+=chunk;
   const body=JSON.parse(raw);
   const provider=codex?'codex':'claude';
+  const composed = codex && body.tools.some(t=>t.type==='custom' && t.name==='exec');
+  if (!codex) assert.ok(!body.tools.some(t=>t.type?.startsWith('code_execution') || t.allowed_callers?.some(c=>c!=='direct')));
+  surfaces.push({provider,composed});
   if (raw.includes('Hidden report instructions') || raw.includes('Only for explicit report requests') || raw.includes('Private audit instructions')) skillExposure.add(provider);
   if (codex && raw.includes('Include repository totals in the result.')) allowedSkill = true;
   const tool = codex ? 'mcp__agentdesk' : 'mcp__agentdesk__measure';
   const history=codex?body.input:body.messages;
-  const result=codex ? history.find(item => item.type==='function_call_output')?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
+  const result=codex ? history.find(item => item.type===(composed?'custom_tool_call_output':'function_call_output'))?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
   const done=Boolean(result);
   if (done) {
+    if(composed) combined = JSON.parse(result.at(-1).text);
     const [start]=await events();
     if (result.some(block=>block.text===String(start.pid))) results.add(provider);
   }
@@ -38,7 +44,14 @@ const api = createServer(async (req,res) => {
   const send=(type,payload={})=>res.write(`event: ${type}\ndata: ${JSON.stringify({type,...payload})}\n\n`);
   if(codex){
     send('response.created',{response:{id:'resp_'+done}});
-    const item=done?{type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:'Measured.'}]}:{type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
+    const skip = composed && raw.includes('No script needed');
+    const item=done || skip ? {type:'message',id:'msg_1',role:'assistant',content:[{type:'output_text',text:skip?'No script.':'Measured.'}]}
+      : composed ? {type:'custom_tool_call',name:'exec',call_id:'call_1',id:'fc_1',input:`
+        const visible = Object.keys(tools).filter(name => name.startsWith('mcp__agentdesk__'));
+        const a = await tools.mcp__agentdesk__measure(${args});
+        const b = await tools.mcp__agentdesk__measure({action:'pid'});
+        text({visible, values:[a,b].map(reply=>reply.content[0].text)});`}
+      : {type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
     send('response.output_item.added',{item,output_index:0});
     send('response.output_item.done',{item,output_index:0});
     send('response.completed',{response:{id:'resp_'+done,output:[item],status:'completed'}});
@@ -117,7 +130,7 @@ Include repository totals in the result.
   for(const provider of providers){
     const {id:session}=(await manage({kind:'start',agent:provider})).at(-1);
     const run=async operation=>(await manage({kind:'manage',session,operation})).find(item=>item.id===session);
-    if(provider==='codex') await run({kind:'define',scope:'workspace',name:'reports',definition:{transport:'stdio',program:process.execPath,args:[await realpath('tests/fixtures/mcp-server.mjs'),trace],process:{mode:'shared',directory:null}}});
+    if(provider==='codex') await run({kind:'define',scope:'workspace',name:'reports',definition:{transport:'stdio',program:process.execPath,args:[await realpath('tests/fixtures/mcp-server.mjs'),trace,'restricted'],process:{mode:'shared',directory:null}}});
     const {revision}=(await dispatch({kind:'snapshot'})).managed_mcp.sessions.at(-1).servers[0];
     const {id}=(await run({kind:'connect',name:'reports',revision,consent:true})).servers[0].connection;
     await run({kind:'grant',id,tools:['measure']});
@@ -225,6 +238,7 @@ Include repository totals in the result.
   await page.getByRole('dialog',{name:'Settings'}).waitFor();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1536,height:1024});
+  const manualSkill = await readFile(join(audit,'SKILL.md'));
   await rm(join(audit,'SKILL.md'));
   await submit('codex','Review the report.');
   await panel.getByText(/Check Skills for invalid entries/).waitFor();
@@ -335,6 +349,50 @@ Include repository totals in the result.
   await history.getByRole('button',{name:'Close history'}).press('Enter');
   await panel.getByText('Sessions on this process: 1').waitFor();
   assert.equal((await events()).some(e=>e.event==='eof'),false);
+  assert.ok(surfaces.some(s=>s.provider==='claude') && surfaces.every(s=>!s.composed));
+  await rm(join(work,'.fixture-exit'));
+  await writeFile(join(audit,'SKILL.md'),manualSkill);
+  const mode = panel.getByRole('checkbox',{name:'Request Codex Code Mode (experimental)'});
+  const editor = panel.getByLabel('Agent request',{exact:true});
+  const approveRun = panel.getByLabel(/I trust this worktree/);
+  const runButton = panel.getByRole('button',{name:'Run agent'});
+  const session = (await dispatch({kind:'snapshot'})).managed_mcp.sessions[0];
+  const lease = session.servers[0].connection;
+  assert.ok(lease.tools.includes('ungranted') && !lease.allowed.includes('ungranted'));
+  for (const [provider,consent,problem] of [['codex',false,'denied'],['claude',true,'unavailable']]) {
+    const rejected = await dispatch({kind:'manage_mcp',input:{root:active,action:{kind:'manage',session:session.id,
+      operation:{kind:'launch',id:lease.id,provider,consent,code_mode:true,prompt:'Not authorized'}}}});
+    assert.equal(rejected.managed_mcp.problem,problem);
+    assert.equal(rejected.managed_mcp.sessions[0].run.id,session.run.id);
+  }
+  async function compose(prompt) {
+    await editor.fill(prompt);
+    assert.ok(!await mode.isChecked());
+    await approveRun.press('Space');
+    await mode.press('Space');
+    assert.ok(await runButton.isDisabled());
+    await approveRun.press('Space');
+    await runButton.press('Enter');
+  }
+  await compose('Combine two measurements.');
+  await panel.getByText('Codex reported an exec call.',{exact:true}).waitFor({timeout:12000});
+  const pid=String((await events())[0].pid);
+  assert.deepEqual(combined,{visible:['mcp__agentdesk__measure'],values:[pid,pid]});
+  assert.equal((await events()).filter(e=>e.event==='tools/call').length,5);
+  if(process.env.EVIDENCE_DIR) await panel.screenshot({path:join(process.env.EVIDENCE_DIR,'codex-composed.png')});
+  await compose('No script needed');
+  await panel.getByText('No script.',{exact:true}).waitFor({timeout:12000});
+  await panel.getByText('Code Mode requested. No completed exec call observed.',{exact:true}).waitFor();
+  const nested=watch(trace,{signal:AbortSignal.timeout(15000)});
+  const held=(async()=>{for await(const event of nested){
+    if(event.eventType==='change' && (await events()).filter(e=>e.event==='tools/call').length===6) return;
+  }})();
+  await compose('Wait for cancellation');
+  await held;
+  await panel.getByRole('button',{name:'Stop run'}).press('Enter');
+  await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  assert.ok(!await mode.isChecked());
+  assert.equal(skillExposure.size,0);
   await end();
   await panel.getByRole('button',{name:'End session'}).waitFor({state:'detached'});
   await workspace.press('Enter');
@@ -343,8 +401,9 @@ Include repository totals in the result.
   const records=await events();
   assert.equal(records.filter(e=>e.event==='start').length,1);
   const calls=records.filter(e=>e.event==='tools/call');
-  assert.equal(new Set(calls.map(e=>e.id)).size,3);
-  assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,1);
+  assert.equal(calls.length,6);
+  assert.equal(new Set(calls.map(e=>e.id)).size,6);
+  assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,2);
   assert.equal(records.at(-1).event,'eof');
   console.log('Passed native Codex and Claude runs, shared PID, distinct requests, stop and final release.');
 } finally {
