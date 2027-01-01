@@ -96,10 +96,13 @@ In **Workspace**, **Latest runs by session** lists the active worktree's
 latest runs. Select one to open **Sessions** with keyboard focus on its
 timeline. The list omits requests and answers. The session label is not
 a queue assignment, and a run in this worktree is not evidence for a PR.
+**MCP failure observed** flags a failed relay call even if the agent completed.
+It only covers retained rows; absence of this warning is not proof of success.
 Editing the next request or failing a launch check leaves the previous exchange intact. Starting a run replaces it.
 Use **Search sessions and latest runs** to find an agent, provider, state,
-server, submitted request or final answer in this worktree. The filter runs
-locally. It excludes unsent drafts and shows where text matched without
+server, retained relay tool or outcome, submitted request or final answer
+in this worktree. Choose a tool match to open and focus its run timeline.
+The local filter excludes unsent drafts and shows where text matched without
 previewing other conversations. Choose a result to switch sessions, or
 press Escape to clear the filter. The open session and Stop action remain
 available even when no session matches.

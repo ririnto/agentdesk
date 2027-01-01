@@ -120,6 +120,11 @@ type SessionEditor = Editor & Launchers & {
   edit: (change: Partial<RequestBuffer>) => void;
 };
 
+function callLabel(succeeded: boolean | null, state: NativeRun["state"], labels: Copy["managed"]) {
+  if (succeeded === null) return state === "running" ? labels.awaitingResult : labels.noResult;
+  return succeeded ? labels.toolSuccess : labels.toolFailure;
+}
+
 function RunEvent({ms, label, tool, failed}: {ms: number; label: string; tool?: string; failed?: boolean}) {
   return <li data-failed={failed}><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>
     <span>{tool && <code>{tool}</code>}{label}</span></li>;
@@ -154,8 +159,7 @@ function RunExchange({run,text,timeline,title,stop}: {
           <RunEvent ms={0} label={labels.spawned} />
           {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}
           {run.calls?.map(({ms,tool,succeeded},index) => <RunEvent key={index} ms={ms} tool={tool} failed={succeeded === false}
-            label={succeeded === null ? (run.state === "running" ? labels.awaitingResult : labels.noResult)
-              : succeeded ? labels.toolSuccess : labels.toolFailure} />)}
+            label={callLabel(succeeded, run.state, labels)} />)}
           {run.finished_ms !== null && <RunEvent ms={run.finished_ms} label={labels.states[run.state]} />}
         </ol>
         {run.omitted_calls > 0 && <p>{labels.omittedCalls(run.omitted_calls)}</p>}
@@ -229,7 +233,9 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
 }) {
   const labels = text.managed;
   const sessions = view?.sessions ?? [];
-  const [selected, setSelected] = useState(() => initialRun ? sessions.find(s => s.run?.id === initialRun)?.id ?? "" : "");
+  const [selected, setSelected] = useState<{id?: string; timeline?: string}>(() => ({
+    id: initialRun ? sessions.find(s => s.run?.id === initialRun)?.id : undefined, timeline: initialRun,
+  }));
   const [search, setSearch] = useState("");
   const [browsing, setBrowsing] = useState(false);
   const historyButton = useRef<HTMLButtonElement>(null);
@@ -252,28 +258,32 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
     const next = await send({kind:"start",agent:saved.agent});
     const fresh = next?.sessions.at(-1);
     if (!fresh || next?.problem) return;
-    setSelected(fresh.id);
+    setSelected({id:fresh.id});
     setSearch("");
     setBuffers(new Map(buffers).set(fresh.id,{provider:saved.provider,prompt:saved.draft,lease:""}));
     returnTo.current = "draft";
     setBrowsing(false);
   }
-  const current = sessions.find(session => session.id === selected) ?? sessions.at(-1);
+  const current = sessions.find(session => session.id === selected.id) ?? sessions.at(-1);
   const timeline = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
-    if (!initialRun || current?.run?.id !== initialRun || !timeline.current) return;
+    if (!selected.timeline || current?.run?.id !== selected.timeline || !timeline.current) return;
     timeline.current.open = true;
     timeline.current.querySelector("summary")?.focus();
-  }, [initialRun]);
+  }, [selected]);
   const query = search.trim().toLowerCase();
   const matches = (value: string) => value.toLowerCase().includes(query);
   const results = sessions.flatMap(session => {
     const {run} = session;
     const detail = `${run ? text.launcherNames[run.provider] : session.id.slice(0,8)} · ${labels.states[run?.state ?? "ready"]}`;
-    const row = {session, detail, evidence: ""};
+    const row = {session, detail, evidence: "", timeline: false};
     if (!query || matches(session.agent) || matches(detail)) return [row];
     if (!run) return [];
     if (matches(run.server)) return [{...row, evidence: run.server}];
+    for (const call of run.calls ?? []) {
+      const evidence = `${call.tool} · ${callLabel(call.succeeded,run.state,labels)}`;
+      if (matches(evidence)) return [{...row, evidence, timeline: true}];
+    }
     if (matches(run.prompt)) return [{...row, evidence: labels.request}];
     if (run.state === "completed" && matches(run.answer)) return [{...row, evidence: labels.answer}];
     return [];
@@ -288,7 +298,7 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
         <form onSubmit={event => {
           event.preventDefault();
           send({kind: "start", agent: String(new FormData(event.currentTarget).get("agent"))});
-          setSelected("");
+          setSelected({});
           setSearch("");
           event.currentTarget.reset();
         }}><input name="agent" aria-label={labels.agent} placeholder={labels.agent} required /><button>{labels.start}</button></form>
@@ -299,7 +309,8 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
             onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) setSearch(""); }} />
         </label>}
         {query && <span role="status">{results.length ? `${results.length} / ${sessions.length}` : labels.noMatches}</span>}
-        <nav aria-label={labels.sessions}>{results.map(({session, detail, evidence}) => <button className="worktree" key={session.id} aria-pressed={session === current} onClick={() => setSelected(session.id)}>
+        <nav aria-label={labels.sessions}>{results.map(({session, detail, evidence, timeline}) => <button className="worktree" key={session.id} aria-pressed={session === current}
+          onClick={() => setSelected({id:session.id, timeline: timeline ? session.run?.id : undefined})}>
           <strong><span className="session-dot" data-state={session.run?.state} />{session.agent}</strong>
           <span>{detail}</span>
           {evidence && <span className="run-match">{evidence}</span>}
