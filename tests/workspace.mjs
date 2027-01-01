@@ -187,7 +187,7 @@ try {
   await writeFile(join(packageRoot, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "reports", extensions: { "com.openai": { apps: "./private-app.json" } } }));
   await writeFile(join(packageRoot, "mcp.json"), JSON.stringify({$schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json", mcpServers: { example: { type: "stdio", command: launcherFiles[0].path } }}));
   const packageInput = plugins.getByRole("textbox", { name: "Plugin folder (absolute path)" });
-  const dual = join(fixture, "two-native-manifests");
+  const dual = join(await realpath(fixture), "two-native-manifests");
   for (const provider of ["codex", "claude"]) {
     const dir = join(dual, `.${provider}-plugin`);
     await mkdir(dir, {recursive:true});

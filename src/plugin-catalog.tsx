@@ -42,14 +42,18 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     wasReading.current = reading;
   }, [reading]);
 
+  function beginInspection(control: HTMLElement | null) {
+    setPage(0);
+    setQuery("");
+    setFilter("all");
+    focusAfterRead.current = control;
+  }
+
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (!file || disabled) return;
-    setPage(0);
-    setQuery("");
-    setFilter("all");
-    focusAfterRead.current = (format.current === "codex" ? chooseButton : chooseClaudeButton).current;
+    beginInspection((format.current === "codex" ? chooseButton : chooseClaudeButton).current);
     importFile(file, format.current);
   }
 
@@ -68,7 +72,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
     <form className="plugin-import" onSubmit={event => {
       event.preventDefault();
       if (!folder.current || disabled) return;
-      focusAfterRead.current = folder.current;
+      beginInspection(folder.current);
       inspect(folder.current.value, native === "auto" ? null : native);
       folder.current.value = "";
     }}>
