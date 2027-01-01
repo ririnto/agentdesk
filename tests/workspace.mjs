@@ -133,7 +133,12 @@ async function selectInventory(page, button, file) {
 
 let host = startHost("fr-FR");
 try {
-  const page = await newPage(host, { width: 1280, height: 800 });
+  let audits = 0;
+  const page = await newPage({send: async request => {
+    const result = await host.send(request);
+    if (request.kind === "audit_pull_history") audits++;
+    return result;
+  }}, { width: 1280, height: 800 });
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   const initialHeader = await documentBounds(page.locator(".bar"));
   await settings.press("Enter");
@@ -693,8 +698,19 @@ try {
     await writeFile(journal,"{");
     await cadence.selectOption({label:"Every minute"});
     await page.waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '1');
-    await page.clock.fastForward(61000);
+    const editing = page.getByLabel("Request draft");
+    const preserved = await editing.inputValue();
+    await editing.focus();
+    await editing.dispatchEvent("compositionstart");
+    await page.clock.runFor(121000);
+    await blockers.getByText(/Audit pending/).waitFor({timeout:3000});
+    assert.equal(audits,0);
+    assert.equal(await roles.count(),1);
+    await editing.dispatchEvent("compositionend");
     await blockers.getByText("Simulation: Cannot replay journal").waitFor({timeout:5000});
+    assert.equal(await editing.inputValue(),preserved);
+    assert.ok(await editing.evaluate(el=>el===document.activeElement));
+    assert.equal(audits,1);
     assert.equal(await roles.count(),0);
     await blockers.getByText("Changed since last audit: Simulation", {exact:true}).waitFor();
     await blockers.getByText("Observed: No candidate").waitFor();
@@ -708,10 +724,19 @@ try {
   await blockers.getByRole("button", {name:"Audit local journals"}).press("Enter");
   await blockers.getByText("No change in either journal’s candidate evidence.").waitFor();
   await roles.getByText("Reviewer · Agent 2").waitFor();
+  const beforeDismiss = audits;
+  const composingDraft = page.getByLabel("Request draft");
+  await composingDraft.dispatchEvent("compositionstart");
+  await page.clock.fastForward(61000);
+  await blockers.getByText(/Audit pending/).waitFor({timeout:3000});
   await blockers.getByText("Journal history").press("Enter");
   await blockers.getByRole("combobox", {includeHidden:true}).waitFor({state:"detached",timeout:5000});
+  await composingDraft.dispatchEvent("compositionend");
   await blockers.getByText("Journal history").press("Enter");
   assert.equal(await cadence.inputValue(),"1");
+  await page.clock.fastForward(30000);
+  assert.equal(audits,beforeDismiss);
+  assert.equal(await blockers.getByText(/Audit pending/).count(),0);
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
@@ -1134,8 +1159,19 @@ try {
   await blocked.screenshot({path:join(evidence,"audit-roles-ko.png")});
   await blocked.getByText(/후보를 수정하고 독립 검토를 다시 요청하세요/).waitFor();
   const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
+  await compact.clock.install();
   await koreanCadence.selectOption("5");
   await compactPull.page().waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '5');
+  const pendingDraft = compact.getByLabel("요청 초안");
+  await pendingDraft.dispatchEvent("compositionstart");
+  await compact.clock.fastForward(301000);
+  const pendingAudit = blocked.getByText(/점검 대기 중입니다/);
+  await pendingAudit.waitFor({timeout:4000});
+  assert.ok(await blocked.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await blocked.screenshot({path:join(evidence,"audit-pending-ko.png")});
+  await pendingDraft.dispatchEvent("compositionend");
+  await pendingAudit.waitFor({state:"detached",timeout:4000});
+  await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
   await blocked.getByText(/최근 점검/).waitFor();
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();
