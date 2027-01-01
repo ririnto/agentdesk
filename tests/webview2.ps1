@@ -74,6 +74,119 @@ function Start-AgentDesk($ChildPath) {
     Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
 }
 
+function Stop-AgentDesk {
+    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
+    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
+    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
+    $app.Dispose()
+    $script:app = $null
+}
+
+function Measure-Selection($MainNode, $ReviewNode, [switch]$Stale) {
+    $MainNode.SetFocus()
+    $bounds = $MainNode.Current.BoundingRectangle
+    if ($app.MainModule.FileName -ne $Application -or $window.Current.ProcessId -ne $app.Id) {
+        throw 'Unexpected installed app window'
+    }
+    # Keep the comparison inside the node, away from the focus ring and window edge.
+    $crop = @($app.MainWindowHandle, $app.Id, ($bounds.Left + 10), ($bounds.Top + 10),
+              ($bounds.Right - 10), ($bounds.Bottom - 10))
+    $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'window-frames.exe').Path, ($crop -join ' '))
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $observer = [Diagnostics.Process]::Start($start)
+    try {
+        if ($observer.StandardOutput.ReadLine() -ne 'selected') { throw 'Missing selected-node reference' }
+        if ($Stale) {
+            $observer.StandardInput.WriteLine('review')
+            if ($observer.StandardOutput.ReadLine() -ne 'stale' -or !$observer.WaitForExit(5000) -or $observer.ExitCode -ne 2) {
+                throw 'Observer did not reject the already-selected target'
+            }
+            Write-Host 'WGC control: rejected the selected reference before input.'
+            return
+        }
+        $ReviewNode.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
+        $null = Field 'Request draft' $linkedMessage
+        $MainNode.SetFocus()
+        $toggle = $MainNode.GetCurrentPattern([TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne [ToggleState]::Off -or !$bounds.Equals($MainNode.Current.BoundingRectangle)) {
+            throw 'Expected the unselected node at its original bounds'
+        }
+        $observer.StandardInput.WriteLine('review')
+        if ($observer.StandardOutput.ReadLine() -ne 'armed') { throw 'Missing unselected-node control' }
+        $before = [Diagnostics.Stopwatch]::GetTimestamp()
+        $toggle.Toggle()
+        $observer.StandardInput.WriteLine($before)
+        $null = Field 'Request draft' $message
+        $row = $observer.StandardOutput.ReadLine()
+        if (!$observer.WaitForExit(10000) -or $observer.ExitCode -or !$row) { throw 'No measured topology frame' }
+        if ($toggle.Current.ToggleState -ne [ToggleState]::On -or !$bounds.Equals($MainNode.Current.BoundingRectangle)) {
+            throw 'Selected topology node moved or was not activated'
+        }
+        Write-Host $row
+        return $bounds
+    } finally {
+        if (!$observer.HasExited) { $observer.Kill() }
+        $observer.Dispose()
+    }
+}
+
+function Check-Topology {
+    foreach ($index in 0..5) {
+        (Field 'Git worktree folder' '').SetValue((Join-Path $root "lane$index"))
+        Invoke-Button 'Open worktree'
+        $null = Find-Control ([ControlType]::Button) "lane$index lane$index"
+    }
+    $modes = foreach ($pair in 1..5) {
+        if ($pair % 2) { 'Auto'; 'Off' } else { 'Off'; 'Auto' }
+    }
+    $trial = 0
+    foreach ($mode in $modes) {
+        $trial++
+        Invoke-Button 'study review'
+        $null = Field 'Request draft' $linkedMessage
+        $settings = Find-Control ([ControlType]::Button) 'Settings'
+        $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+        $choice = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration'
+        if ($choice.GetCurrentPattern([ValuePattern]::Pattern).Current.Value -ne $mode) {
+            $choice.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+            $option = Find-Control ([ControlType]::ListItem) $mode
+            $option.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+            $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration' $mode
+        }
+        Invoke-Button 'Done'
+        Stop-AgentDesk
+        Start-AgentDesk $basePath
+        $null = Field 'Request draft' $linkedMessage
+        $settings = Find-Control ([ControlType]::Button) 'Settings'
+        $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+        $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration' $mode
+        Invoke-Button 'Done'
+        $graph = Find-Control ([ControlType]::Group) 'Topology worktrees'
+        $buttons = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button)
+        $nodes = @{}
+        foreach ($node in $graph.FindAll([TreeScope]::Descendants, $buttons)) {
+            $nodes[$node.Current.Name] = $node
+        }
+        if ($nodes.Count -ne 8) { throw "Unexpected topology: $($nodes.Keys)" }
+        $label = if ($mode -eq 'Auto') { 'WebGL 2' } else { 'SVG' }
+        $backend = Find-Control ([ControlType]::Text) $label
+        Write-Host 'WebView2 topology:' $mode $backend.Current.Name $nodes.Count 'trial' $trial
+        $main = $nodes['coast main']
+        $review = $nodes['study review']
+        $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
+        $null = Field 'Request draft' $message
+        if ($trial -eq 1) { Measure-Selection $main $review -Stale }
+        $measured = Measure-Selection $main $review
+        if ($trial -eq 1) { $reference = $measured }
+        if (!$measured.Equals($reference)) { throw 'Topology target moved between trials' }
+        Write-Host 'WebView2: verified topology switch for' $mode
+    }
+    Stop-AgentDesk
+}
+
 function Check-Confirmation($DefaultMessage) {
     $summary = Find-Control ([ControlType]::Button) 'Session drafts'
     $summary.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
@@ -199,8 +312,16 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot initialize checkout' }
     git -C $repo -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm Fixture --allow-empty
     if ($LASTEXITCODE) { throw 'Cannot commit fixture' }
+    foreach ($index in 1..7) {
+        git -C $repo -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm "Sample $index" --allow-empty
+        if ($LASTEXITCODE) { throw 'Cannot create topology history' }
+    }
     git -C $repo worktree add -qb review $study
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
+    foreach ($index in 0..5) {
+        git -C $repo worktree add -qb "lane$index" (Join-Path $root "lane$index")
+        if ($LASTEXITCODE) { throw 'Cannot create topology checkout' }
+    }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $tools = Join-Path $root 'synthetic tools'
     $null = New-Item -ItemType Directory -Path $tools
@@ -251,10 +372,7 @@ try {
     Invoke-Button 'Archive and close'
     $null = Find-Control ([ControlType]::Text) 'Compression verified.'
     Write-Host 'WebView2: verified compression before restart.'
-    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
-    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
-    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
-    $app.Dispose()
+    Stop-AgentDesk
     Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
@@ -275,6 +393,7 @@ try {
     Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
     Check-Launchers $null
     Write-Host 'WebView2: all four launchers missing with the fixture directory off the app PATH.'
+    Check-Topology
 } finally {
     if ($app -and !$app.HasExited) {
         $null = $app.CloseMainWindow()
