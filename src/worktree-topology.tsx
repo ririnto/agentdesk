@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { Acceleration, Workspace } from "./host";
+import type { Acceleration, ManagedMcp, Workspace } from "./host";
 import type { Connection } from "./topology";
 
 const Topology = lazy(() => import("./topology"));
@@ -27,9 +27,10 @@ function observedLinks(workspaces: Workspace[]) {
   };
 }
 
-export function WorktreeTopology({ active, workspaces, choose, unavailable, text, selectionRevision, hardwareAcceleration }: {
+export function WorktreeTopology({ active, workspaces, running, choose, unavailable, text, selectionRevision, hardwareAcceleration }: {
   active: Workspace;
   workspaces: Workspace[];
+  running: ManagedMcp["running_by_worktree"];
   choose: (root: string) => void;
   unavailable: boolean;
   text: Copy;
@@ -195,6 +196,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
               <h3><bdi>{label}</bdi></h3>
               <ul aria-label={label}>{visible.map(item => {
                 const branch = item.branch ?? text.detached;
+                const count = running[item.root];
                 const description = `${laneId}-${nodes.findIndex(node => node.id === item.root)}`;
                 return <li key={item.root}>
                   <button type="button" aria-pressed={item.root === target} aria-disabled={unavailable}
@@ -202,7 +204,11 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
                     onClick={() => { if (!unavailable) select(item.root); }}>
                     <span className="lane-pin" data-changed={item.changed > 0} aria-hidden="true" />
                     <span><strong><bdi>{branch}</bdi></strong><bdi>{item.name}</bdi></span>
-                    <span id={description}>{text.observedWorktreeState(item.changed)}<small>{text.graphNamedDrafts}: {item.session_drafts.length}</small></span>
+                    <span id={description}>
+                      {count && <small className="worktree-running">{text.runningAgents(count)}</small>}
+                      {text.observedWorktreeState(item.changed)}
+                      <small>{text.graphNamedDrafts}: {item.session_drafts.length}</small>
+                    </span>
                   </button>
                 </li>;
               })}</ul>
