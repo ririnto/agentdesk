@@ -1,11 +1,9 @@
 # Checked merge queue
 
-The comparison source is AgentDesk commit
-`1936bdda593af88acc5b1bfa12d75dc36e615b33`.
 The [writer](../../../../../crates/core/src/integration/writer.rs) adds a
-durable revision check around the existing queue transitions. Each accepted
-entry increments the revision. A transaction can publish several entries
-together. Intermediate states are private until atomic replacement.
+durable revision check around the [queue transitions](../../../../../crates/core/src/integration.rs).
+Each accepted entry increments the revision. A transaction can publish several
+entries together. Intermediate states are private until atomic replacement.
 
 ## Correspondence
 

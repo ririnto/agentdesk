@@ -1,7 +1,5 @@
 # Durable draft identity and persistence
 
-Source comparison: `6dab853fa77351c7e06bbcff66b00e9785bc67a3`.
-
 A successful duplicate saves the current edit and creates the selected copy together.
 An error must not publish a draft which was never persisted.
 Otherwise a restart can silently lose edits or change the selected draft.
