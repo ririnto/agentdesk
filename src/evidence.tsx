@@ -105,14 +105,27 @@ function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
       <section aria-label={text.rulesHeading}>
         <h3>{text.rulesHeading} · <bdi>{observation.base_branch}</bdi></h3>
         {observation.rules.state !== "reported" ? <p>{observation.rules.state === "incomplete" ? text.rulesIncomplete : text.rulesUnavailable}</p>
-          : observation.rules.checks.length === 0 ? <p>{text.rulesEmpty}</p>
-          : <ul className="head-checks">
+          : <>
+          <p>{text.requiredApprovals}: {observation.rules.approvals}</p>
+          <ul className="head-checks">
+            {observation.rules.code_owners && <li>{text.codeOwners}</li>}
+            {observation.rules.last_push && <li>{text.lastPush}</li>}
+            {observation.rules.dismiss_stale && <li>{text.dismissStale}</li>}
+            {observation.rules.resolve_threads && <li>{text.resolveThreads}</li>}
+            {observation.rules.workflows.map((workflow, index) => <li key={index}>
+              <strong><bdi>{workflow.path}</bdi></strong>
+              <span>{text.workflowRepo}: {workflow.repository_id}</span>
+              {workflow.ref && <bdi>{workflow.ref}</bdi>}
+              {workflow.sha && <code>{workflow.sha}</code>}
+            </li>)}
             {observation.rules.checks.map(check => <li key={`${check.context}:${check.app_id}:${check.strict}`}>
               <strong><bdi>{check.context}</bdi></strong>
               {check.app_id && <span>{text.rulesApp}: {check.app_id}</span>}
               {check.strict && <span>{text.rulesStrict}</span>}
             </li>)}
-          </ul>}
+          </ul>
+          {!observation.rules.workflows.length && !observation.rules.checks.length && <p>{text.rulesEmpty}</p>}
+          </>}
       </section>
       <section aria-label={text.headChecks}>
         <h3>{text.headChecks}</h3>

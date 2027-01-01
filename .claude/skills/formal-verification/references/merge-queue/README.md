@@ -115,3 +115,9 @@ operation remain separate requirements for live integration.
 
 [workflow runs]: https://docs.github.com/en/rest/actions/workflow-runs
 [workflow jobs]: https://docs.github.com/en/rest/actions/workflow-jobs
+
+The [base policy reader](../../../../../crates/core/src/github_evidence/policy.rs)
+combines classic protection and applicable branch rules. Its observations
+are outside the `Report` transition. Neither a policy observation nor a
+reported head check can issue a typed permit. The reader tests cover changes
+to visibility, account, tree, policy and ref between observations.

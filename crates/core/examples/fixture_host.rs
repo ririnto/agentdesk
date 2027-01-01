@@ -251,7 +251,11 @@ fn github_fixture(
     let [hostname, host, method, verb, endpoint] = args.as_slice() else {
         return Err("unexpected GitHub fixture arguments".into());
     };
-    if hostname != "--hostname" || host != "github.com" || method != "--method" || verb != "GET" {
+    let graphql = method == "graphql" && verb == "-f";
+    if hostname != "--hostname"
+        || host != "github.com"
+        || (!graphql && (method != "--method" || verb != "GET"))
+    {
         return Err("unexpected GitHub fixture operation".into());
     }
     let head = std::env::var("AGENTDESK_FIXTURE_HEAD")?;
@@ -260,6 +264,16 @@ fn github_fixture(
     let other_tree = std::env::var("AGENTDESK_FIXTURE_OTHER_TREE")?;
     let endpoint = endpoint.to_str().ok_or("invalid endpoint")?;
     let data = match endpoint {
+        _ if graphql => {
+            json!({"data":{"repository":{"nameWithOwner":"fictional/atlas","viewerPermission":"ADMIN",
+            "ref":{"name":"release/v1","target":{"oid":other},"branchProtectionRule":{
+                "requiresStatusChecks":true,"requiresStrictStatusChecks":false,
+                "requiredStatusChecks":[{"context":"Packaging","app":{"databaseId":51}}],
+                "requiresApprovingReviews":true,"requiredApprovingReviewCount":2,"requiresCodeOwnerReviews":true,
+                "requireLastPushApproval":false,"dismissesStaleReviews":true,"requiresConversationResolution":true,
+                "requiresDeployments":false,"requiresCommitSignatures":false,"requiresLinearHistory":false,"restrictsPushes":false,"lockBranch":false
+            }}}}})
+        }
         "user" => json!({"id":1,"login":"fixture-account","email":"fixture-private-marker"}),
         "repos/fictional/atlas/pulls/1" => {
             json!({"number":1,"head":{"sha":head},"base":{"ref":"release/v1","sha":other,"repo":{"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
@@ -269,6 +283,7 @@ fn github_fixture(
         }
         "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([
             {"type":"deletion"},
+            {"type":"workflows","parameters":{"workflows":[{"path":".github/workflows/quality.yml","repository_id":80,"ref":"refs/heads/main"}]}},
             {"type":"required_status_checks","parameters":{
                 "required_status_checks":[{"context":"Release verification","integration_id":42},{"context":"Build"}],
                 "strict_required_status_checks_policy":true},"ruleset_source":"fixture-private-marker"}
