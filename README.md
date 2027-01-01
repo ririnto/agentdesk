@@ -356,6 +356,37 @@ Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
 windows, restart persistence, and worktree selection without WebGL2.
 
+### Native journal audit evidence
+
+On macOS, a disposable release WKWebView used the background configuration
+below and a synthetic `gh` on its isolated PATH. The existing Rust fixture
+host supplied `fictional/atlas`, two pull identities and a simulated review.
+Only the disposable command wrapper held or rejected audit responses after
+the real local read released the host lock. No delay or failure hook ships
+in AgentDesk.
+
+- **Input and cadence.** With keyboard events sent only to the inactive
+  app, selecting Manual survived restart. Selecting Every minute triggered
+  a real timer. The focused PR number field kept its edited value through
+  the delayed response. The one-minute interval survived another restart.
+- **Replacement and dismissal.** Reading the second PR before releasing a
+  held reply preserved the second PR's changed-head evidence. Closing
+  Journal history kept focus on its disclosure and produced no further
+  local read in 65 seconds. Reopening retained the selected interval.
+- **Announcements.** A process-scoped macOS accessibility observer checked
+  `AXAnnouncementRequested` payloads against the English and Korean UI.
+  Holding each response separately produced pending, failure, pending and
+  unchanged-result requests in order. The retry button retained focus.
+  The earlier panel-wide atomic status exposed 58 text nodes and five
+  controls and produced no matching requests in the same check. Each new
+  audit region exposed one message and no controls. A release with the
+  original command wrapper also produced pending and completion requests
+  in both languages and retained focus on the audit button.
+
+These are native API observations with synthetic input, not evidence of
+spoken output, physical IME composition or hardware timing. The WebView2
+and WebKitGTK restart checks do not establish this audit behavior.
+
 ### Repeat the macOS release check
 
 On a Mac with Command Line Tools, Python 3, and an already authorized
