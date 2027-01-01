@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 
 export async function exerciseManagedMcp(provider, fixture, evidence) {
   const panel = provider.getByRole("region", { name: "AgentDesk MCP connections" });
@@ -77,6 +78,7 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await builder.getByLabel("Arguments (JSON object)").fill(JSON.stringify({ action: "hold" }));
   await builder.getByRole("button", { name: "Call tool · measure" }).press("Enter");
   await builder.getByText("Calling · measure · 72").waitFor();
+  assert.ok(await builder.getByRole("button", {name:"Archive and close"}).isDisabled());
   await select("Reviewer");
   await reviewer.getByLabel("Allow tool · measure").press("Space");
   await reviewer.getByRole("button", { name: "Call tool · measure" }).press("Enter");
@@ -102,12 +104,14 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await reviewer.getByRole("button", { name: "Connect", exact: true }).press("Enter");
   const permit = reviewer.getByLabel("Allow tool · measure");
   await permit.press("Space");
-  await reviewer.getByLabel("Arguments (JSON object)").fill(JSON.stringify({action:"crash"}));
+  const privateArgument = "synthetic-only-call-input";
+  await reviewer.getByLabel("Arguments (JSON object)").fill(JSON.stringify({action:"crash", note:privateArgument}));
   await reviewer.getByRole("button", {name:"Call tool · measure"}).press("Enter");
   const reconnect = reviewer.getByRole("button", {name:"Reconnect", exact:true});
   await reconnect.waitFor();
   assert.ok(await reconnect.isDisabled());
   await reviewer.getByText(/Check for partial changes before calling again/).waitFor();
+  const failedCall = await reviewer.getByRole("alert").filter({hasText:/^measure ·/}).innerText();
   await reviewer.screenshot({path:join(evidence,"managed-mcp-reconnect.png")});
   await approve.press("Space");
   await reconnect.press("Enter");
@@ -118,13 +122,10 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   assert.equal(recovered.filter(e => e.event === "tools/call").length, 3);
   await reviewer.getByRole("button", { name: "Remove definition" }).press("Enter");
   await reviewer.getByText("reports").waitFor({state:"detached"});
-  await reviewer.getByRole("button", { name: "End session" }).press("Enter");
-  await reviewer.waitFor({ state: "detached" });
-  const record = await start("Notebook");
   const draft = "Work in progress · 임시 메모\n".repeat(600);
-  const textarea = record.getByLabel("Agent request",{exact:true});
+  const textarea = reviewer.getByLabel("Agent request",{exact:true});
   await textarea.fill(draft);
-  const archive = record.getByRole("button",{name:"Archive and close"});
+  const archive = reviewer.getByRole("button",{name:"Archive and close"});
   await archive.press("Enter");
   const dialog = provider.getByRole("dialog",{name:"Save this session locally?"});
   assert.ok(await dialog.getByRole("button",{name:"Cancel"}).evaluate(el=>el===document.activeElement));
@@ -140,16 +141,22 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   const filter = shelf.getByRole("searchbox");
   await filter.fill("Work in progress");
   await shelf.getByText("No saved sessions match.").waitFor();
-  await filter.fill("NOTEbook");
-  const row = shelf.getByRole("button",{name:/Notebook/});
+  await filter.fill("REVIEWer");
+  const row = shelf.getByRole("button",{name:/Reviewer.*Calls: 2/});
   await row.press("Enter");
   assert.equal(await shelf.locator("pre").textContent(),draft);
-  assert.ok(await shelf.getByRole("heading",{name:/Notebook/}).evaluate(el=>el===document.activeElement));
+  assert.ok(await shelf.getByRole("heading",{name:/Reviewer/}).evaluate(el=>el===document.activeElement));
+  await shelf.getByText("Tool completed. Output is not displayed.").waitFor();
+  assert.equal(await shelf.getByRole("alert").innerText(),failedCall);
+  assert.equal(await shelf.getByRole("button", {name:/Call tool|Reconnect|Cancel call/}).count(),0);
   await shelf.screenshot({path:join(evidence,"archive-en.png")});
   const profile = join(fixture,"state");
   const archiveFiles = (await readdir(profile,{recursive:true})).filter(file=>file.endsWith(".session"));
   assert.equal(archiveFiles.length,1);
   const path = join(profile,archiveFiles[0]);
+  const stored = await readFile(path);
+  const body = gunzipSync(stored.subarray(stored.indexOf(10)+1));
+  assert.ok(!body.includes(privateArgument));
   const backup = join(fixture,"offline-record");
   await rename(path,backup);
   try {
@@ -161,7 +168,7 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
     await rename(backup,path);
   }
   await shelf.getByRole("button",{name:"Refresh",exact:true}).press("Enter");
-  await panel.getByRole("alert").waitFor({state:"hidden"});
+  await panel.getByRole("alert").filter({hasText:"Cannot verify the session record"}).waitFor({state:"hidden"});
   await row.press("Enter");
   assert.equal(await shelf.locator("pre").textContent(),draft);
   await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
@@ -178,8 +185,10 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await textarea.waitFor({timeout:4000});
   assert.equal(await textarea.inputValue(),draft);
   assert.ok(await textarea.evaluate(el=>el===document.activeElement));
-  await record.getByRole("button",{name:"End session"}).press("Enter");
-  await record.waitFor({state:"detached"});
+  assert.ok(await reviewer.getByRole("button",{name:"Run agent"}).isDisabled());
+  assert.equal((await events()).filter(e=>e.event==="tools/call").length,3);
+  await reviewer.getByRole("button",{name:"End session"}).press("Enter");
+  await reviewer.waitFor({state:"detached"});
 }
 
 export async function exerciseCompactMcp(provider, evidence) {

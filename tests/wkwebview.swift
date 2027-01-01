@@ -60,6 +60,7 @@ func requireDraft(_ value: String) {
   _ = control("AXTextArea", value)
 }
 let phase = CommandLine.arguments[2]
+let archivedRequest = (0..<700).map { "\($0): Verify the linked review.\n" }.joined()
 func checkpoint(_ label: String) {
   print(label)
   fflush(stdout)
@@ -105,12 +106,18 @@ if phase == "blank" {
   _ = control("AXTextField", "Notes")
   press(control("AXButton", "Start MCP session"))
   press(control("AXButton", "Use workspace draft"))
-  requireDraft("review default")
+  let editor = control("AXTextArea", "review default")
+  _ = AXUIElementSetAttributeValue(editor, "AXFocused" as CFString, kCFBooleanTrue)
+  guard
+    AXUIElementSetAttributeValue(editor, "AXValue" as CFString, archivedRequest as CFString)
+      == .success
+  else { fail("edit session request") }
+  requireDraft(archivedRequest)
   press(control("AXButton", "Archive and close"))
   _ = control("AXButton", "Cancel", focused: true)
   press(control("AXButton", "Archive and close"))
-  _ = control("AXButton", "Close history")
-  print("archived linked request")
+  _ = control("AXStaticText", "Compression verified.")
+  print("verified compression before restart")
 } else if phase == "restore" {
   requireDraft("review default")
   checkpoint("ready")
@@ -126,12 +133,11 @@ if phase == "blank" {
     press(record)
   }
   selectRecord()
-  _ = control("AXStaticText", "review default")
   press(control("AXButton", "Unarchive"))
   _ = control("AXCheckBox", "Restored · 1")
   selectRecord()
   press(control("AXButton", "Continue in new session"))
-  requireDraft("review default")
+  requireDraft(archivedRequest)
   print("verified archived request after restart and continued in a new session")
 } else if phase == "confirm" {
   requireDraft("Saved outline")
