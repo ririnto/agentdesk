@@ -25,13 +25,14 @@ function linkScene(connections: Connection[], positions: {x: number; y: number}[
   };
 }
 
-export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, mode, hardwareAcceleration }: {
+export default function Topology({ nodes, connections, active, choose, unavailable, label, legend, fallback, mode, hardwareAcceleration }: {
   nodes: { id: string; label: string; detail: string; title: string; description: string; changed?: number; changes?: boolean[] }[];
   connections: Connection[];
   active: string;
   choose: (id: string) => void;
   unavailable: boolean;
   label: string;
+  legend: string;
   fallback: string;
   mode: "graph" | "list" | "districts";
   hardwareAcceleration: Acceleration;
@@ -39,6 +40,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   const graph = useRef<HTMLDivElement>(null);
   const descriptionId = useId();
   const surface = useRef<HTMLDivElement>(null);
+  const [renderer, setRenderer] = useState<T.WebGLRenderer>();
   const [failed, setFailed] = useState(false);
   const drawConnections = mode === "graph";
   const accelerated = mode !== "list" && hardwareAcceleration !== "off" && !failed;
@@ -69,9 +71,9 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   useEffect(() => {
     const host = surface.current;
     if (!host || !accelerated) return;
-    let renderer: T.WebGLRenderer;
+    let device: T.WebGLRenderer;
     try {
-      renderer = new T.WebGLRenderer({
+      device = new T.WebGLRenderer({
         alpha: true, antialias: true,
         powerPreference: hardwareAcceleration === "on" ? "high-performance" : "default",
       });
@@ -80,8 +82,23 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       return;
     }
 
-    const canvas = renderer.domElement;
+    const canvas = device.domElement;
     host.append(canvas);
+    const lost = () => setFailed(true);
+    canvas.addEventListener("webglcontextlost", lost);
+    setRenderer(device);
+    return () => {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.remove();
+      device.dispose();
+      if (!device.getContext().isContextLost()) device.forceContextLoss();
+      setRenderer(undefined);
+    };
+  }, [accelerated, hardwareAcceleration]);
+
+  useEffect(() => {
+    const host = surface.current;
+    if (!host || !renderer) return;
     const layer = spatial ? districtScene(nodes.flatMap(node => node.changes ? [node.changes] : [])) : linkScene(connections, positions);
     const slots = Array.from(graph.current!.querySelectorAll<HTMLElement>(".district-plot"));
     const draw = () => {
@@ -98,21 +115,19 @@ export default function Topology({ nodes, connections, active, choose, unavailab
     const observer = new ResizeObserver(draw);
     observer.observe(host);
     slots.forEach(slot => observer.observe(slot));
-    const lost = () => setFailed(true);
-    canvas.addEventListener("webglcontextlost", lost);
     draw();
     return () => {
       observer.disconnect();
       theme.removeEventListener("change", draw);
-      canvas.removeEventListener("webglcontextlost", lost);
-      canvas.remove();
       layer.dispose();
-      renderer.dispose();
-      if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
     };
-  }, [accelerated, connections, hardwareAcceleration, nodes, positions, spatial]);
+  }, [renderer, connections, nodes, positions, spatial]);
 
   return <>
+    {(drawConnections || spatial) && <div className="topology-legend topology-note">
+      {connections.length > 0 && <span>{legend}</span>}
+      <span>{accelerated ? renderer && "WebGL 2" : "SVG"}</span>
+    </div>}
     <div className={drawConnections ? "topology" : spatial ? "topology topology-summary districts" : "topology topology-summary"} ref={graph}
       style={drawConnections ? { minHeight: rows * 64 + 4 } : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
       role="group" aria-label={label}>

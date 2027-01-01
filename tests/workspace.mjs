@@ -1001,6 +1001,7 @@ try {
     position: [button.offsetLeft, button.offsetTop, button.offsetWidth, button.offsetHeight],
   })));
   const acceleratedEvidence = await graphEvidence();
+  await page.getByText("WebGL 2", {exact:true}).waitFor();
   assert.deepEqual(await buttonDescriptions(page, "atlas main"), ["Last checked: clean", "Last checked: clean"]);
   const changedDescriptions = await buttonDescriptions(page, "orbit docs");
   assert.deepEqual(changedDescriptions, ["Last checked: 4 changed entries", "Last checked: 4 changed entries"]);
@@ -1015,6 +1016,8 @@ try {
   await settingsDialog.getByRole("button", { name: "Done" }).click();
   const software = graph.locator("svg.topology-lines-software");
   await software.waitFor();
+  await page.getByText("SVG", {exact:true}).waitFor();
+  assert.equal(await page.getByText("WebGL 2", {exact:true}).count(),0);
   assert.deepEqual(await graphEvidence(), acceleratedEvidence);
   assert.deepEqual(await buttonDescriptions(page, "orbit docs"), changedDescriptions);
   assert.equal(await graph.getByRole("button", { name: "orbit docs" }).getAttribute("aria-pressed"), "true");

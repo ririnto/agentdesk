@@ -58,6 +58,9 @@ def launch(executable, root, env, phase, preference=''):
 
                 checkpoint('ready')
                 elapsed = round((time.monotonic() - start) * 1000)
+                if phase == 'renderer':
+                    print('continue', file=probe.stdin, flush=True)
+                    checkpoint('loaded')
                 rss = int(subprocess.check_output(['ps', '-p', str(app.pid), '-o', 'rss=']))
                 print('continue', file=probe.stdin, flush=True)
                 if phase == 'blank':
@@ -65,14 +68,38 @@ def launch(executable, root, env, phase, preference=''):
                     launcher.unlink()
                     print('continue', file=probe.stdin, flush=True)
                 result = probe.stdout.read().strip()
-                print(phase, elapsed, 'ms', rss, 'KiB', result)
+                print(phase, preference, elapsed, 'ms', rss, 'KiB', result)
                 if probe.wait() or (root / 'home/unexpected').exists():
                     raise RuntimeError('Accessibility check failed or launcher executed')
                 if phase == 'restart':
                     return elapsed, rss, float(result.split()[0])
+                if phase == 'renderer':
+                    topology, timeline, _ = result.split()
+                    return elapsed, rss, float(topology), float(timeline)
         finally:
             app.terminate()
             app.wait(timeout=5)
+
+
+def compare_renderers(executable, root, env, profile):
+    coast, review = worktrees(root, env)
+    lanes = [root / f'lane{i}' for i in range(6)]
+    for i in range(1, 8):
+        subprocess.run(['git', '-C', coast, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '--allow-empty', '-qm', f'Sample {i}'], check=True, env=env)
+    for lane in lanes:
+        subprocess.run(['git', '-C', coast, 'worktree', 'add', '-qb', lane.name, lane], check=True, env=env)
+    configure(profile, env, 'auto', [coast, *lanes, review])
+    trials = {mode: [] for mode in ('auto', 'off', 'on')}
+    modes = list(trials)
+    for _ in range(5):
+        for mode in modes:
+            configure(profile, env, mode)
+            trials[mode].append(launch(executable, root, env, 'renderer', mode))
+        modes = modes[1:] + modes[:1]
+    for mode, rows in trials.items():
+        for label, values in zip(('startup ms', 'app RSS KiB', 'topology ms', 'timeline ms'), zip(*rows)):
+            print(mode, label, 'median', statistics.median(values), 'range', min(values), max(values))
 
 
 def verify(bundle, root):
@@ -90,8 +117,10 @@ def verify(bundle, root):
     launcher.chmod(0o700)
     env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(root / 'temp'),
                PATH=f'{root}/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG='en_US.UTF-8', GIT_CONFIG_NOSYSTEM='1')
-    launch(executable, root, env, 'blank')
     profile = home / 'Library/Application Support' / IDENTIFIER
+    if sys.argv[2:] == ['--renderer']:
+        return compare_renderers(executable, root, env, profile)
+    launch(executable, root, env, 'blank')
     configure(profile, env, 'off', worktrees(root, env))
     launch(executable, root, env, 'confirm')
     launch(executable, root, env, 'archive')
