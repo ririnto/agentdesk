@@ -290,7 +290,7 @@ impl Store {
     }
 }
 fn create_private(path: &Path) -> Result<(), Problem> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
