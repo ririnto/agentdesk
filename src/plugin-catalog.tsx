@@ -10,7 +10,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
-  inspect: (root: string) => void;
+  inspect: (root: string, native: PluginImportFormat | null) => void;
   importFile: (file: File, format: PluginImportFormat) => void;
   clear: () => void;
 }) {
@@ -18,6 +18,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const chooseButton = useRef<HTMLButtonElement>(null);
   const chooseClaudeButton = useRef<HTMLButtonElement>(null);
   const folder = useRef<HTMLInputElement>(null);
+  const [native, setNative] = useState<PluginImportFormat | "auto">("auto");
   const focusAfterRead = useRef<HTMLElement | null>(null);
   const format = useRef<PluginImportFormat>("codex");
   const wasReading = useRef(false);
@@ -68,10 +69,17 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
       event.preventDefault();
       if (!folder.current || disabled) return;
       focusAfterRead.current = folder.current;
-      inspect(folder.current.value);
+      inspect(folder.current.value, native === "auto" ? null : native);
       folder.current.value = "";
     }}>
       <input ref={folder} required autoComplete="off" spellCheck={false} aria-label={text.pluginFolder} placeholder={text.pluginFolder} disabled={disabled} />
+      <label>{text.pluginNative}
+        <select disabled={disabled} value={native} onChange={event => setNative(event.currentTarget.value as typeof native)}>
+          <option value="auto">{text.accelerationAuto}</option>
+          <option value="codex">Codex</option>
+          <option value="claude">Claude</option>
+        </select>
+      </label>
       <button type="submit" className="primary" disabled={disabled}>{text.pluginInspect}</button>
     </form>
     <div className="plugin-import">

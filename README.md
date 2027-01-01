@@ -85,8 +85,9 @@ In **Plugins**, enter an absolute folder path and choose **Inspect folder**.
 AgentDesk checks the root [Agent Plugins manifest](https://agent-plugins.org/specification)
 before reading skill metadata or counting MCP and hook declarations.
 An invalid or unsupported root stops inspection. Only an absent root permits
-a standalone Codex or Claude manifest. If both native manifests exist without
-a portable root, AgentDesk rejects the ambiguity.
+a standalone Codex or Claude manifest. When both are present, choose **Codex**
+or **Claude** under **Native fallback**. **Auto** refuses to guess. The selected
+fallback never bypasses a malformed or unsupported portable root.
 [Inline Codex settings](https://developers.openai.com/plugins/build/plugins)
 replace the legacy overlay as a whole. Neither changes portable discovery.
 Counts do not prove that a component can run. No plugin is activated.

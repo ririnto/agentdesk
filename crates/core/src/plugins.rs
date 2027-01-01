@@ -61,11 +61,25 @@ pub enum ImportProblem {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginImportInput {
-    Directory { root: String },
-    Ready { document: String },
-    ClaudeManifest { document: String },
+    Directory {
+        root: String,
+        native: Option<NativeProvider>,
+    },
+    Ready {
+        document: String,
+    },
+    ClaudeManifest {
+        document: String,
+    },
     TooLarge,
     ReadFailed,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeProvider {
+    Codex,
+    Claude,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -591,8 +605,8 @@ impl ClaudeManifestInput {
 
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
-        PluginImportInput::Directory { root } => {
-            package::inspect(root).unwrap_or(PluginInventory::Invalid {
+        PluginImportInput::Directory { root, native } => {
+            package::inspect(root, *native).unwrap_or(PluginInventory::Invalid {
                 problem: ImportProblem::InvalidPackage,
             })
         }

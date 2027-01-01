@@ -47,7 +47,7 @@ export type SkillInventory = {
 export type PluginSource = "remote" | "local" | "git" | "git_subdir" | "npm";
 export type PluginImportProblem = "invalid_package" | "invalid" | "too_large" | "too_many" | "duplicate" | "read_failed";
 export type PluginImportFormat = "codex" | "claude";
-export type PluginImportInput = { state: "directory"; root: string } | { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
+export type PluginImportInput = { state: "directory"; root: string; native: PluginImportFormat | null } | { state: "ready" | "claude_manifest"; document: string } | { state: "too_large" | "read_failed" };
 export type PluginEntry = {
   id: string;
   name: string;

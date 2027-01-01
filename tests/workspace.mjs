@@ -187,6 +187,20 @@ try {
   await writeFile(join(packageRoot, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "reports", extensions: { "com.openai": { apps: "./private-app.json" } } }));
   await writeFile(join(packageRoot, "mcp.json"), JSON.stringify({$schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json", mcpServers: { example: { type: "stdio", command: launcherFiles[0].path } }}));
   const packageInput = plugins.getByRole("textbox", { name: "Plugin folder (absolute path)" });
+  const dual = join(fixture, "two-native-manifests");
+  for (const provider of ["codex", "claude"]) {
+    const dir = join(dual, `.${provider}-plugin`);
+    await mkdir(dir, {recursive:true});
+    await writeFile(join(dir, "plugin.json"), JSON.stringify({name:`study-${provider}`,version:"1.0.0"}));
+  }
+  await packageInput.fill(dual);
+  await packageInput.press("Enter");
+  await plugins.getByRole("alert").waitFor();
+  await plugins.getByLabel("Native fallback").selectOption("codex");
+  await packageInput.fill(dual);
+  await packageInput.press("Enter");
+  await plugins.getByText("study-codex", {exact:true}).waitFor();
+  await plugins.screenshot({ path: join(evidence, "native-codex-en.png") });
   await packageInput.fill(packageRoot);
   await packageInput.press("Enter");
   await plugins.getByText("Inline Codex settings").waitFor();
@@ -1868,6 +1882,12 @@ try {
   assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
   await compactPlugins.screenshot({path:join(evidence,"claude-marketplace-ko.png")});
   const compactPackage = compactPlugins.getByRole("textbox", {name:"플러그인 폴더(절대 경로)"});
+  await compactPlugins.getByLabel("기본 매니페스트가 없을 때").selectOption("claude");
+  await compactPackage.fill(dual);
+  await compactPackage.press("Enter");
+  await compactPlugins.getByText("study-claude", {exact:true}).waitFor();
+  assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await compactPlugins.screenshot({ path: join(evidence, "native-claude-ko.png") });
   await compactPackage.fill(packageRoot);
   await compactPackage.press("Enter");
   await compactPlugins.getByText("인라인 Codex 설정").waitFor();

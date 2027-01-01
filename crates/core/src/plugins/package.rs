@@ -274,7 +274,10 @@ fn declarations(root: &Dir, schema: Schema, component: &str) -> Option<Counts> {
     Some(counts)
 }
 
-pub(super) fn inspect(path: &str) -> Result<PluginInventory, ImportProblem> {
+pub(super) fn inspect(
+    path: &str,
+    provider: Option<super::NativeProvider>,
+) -> Result<PluginInventory, ImportProblem> {
     let root = skills::open_root(Path::new(path)).map_err(|_| ImportProblem::ReadFailed)?;
     if let Some(text) = document(&root, "plugin.json")? {
         let manifest: Manifest = serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
@@ -290,10 +293,15 @@ pub(super) fn inspect(path: &str) -> Result<PluginInventory, ImportProblem> {
             hooks: declarations(&root, manifest.schema, "hooks"),
         }));
     }
-    match (
-        native(&root, ".codex-plugin")?,
-        native(&root, ".claude-plugin")?,
-    ) {
+    let manifests = match provider {
+        Some(super::NativeProvider::Codex) => (native(&root, ".codex-plugin")?, None),
+        Some(super::NativeProvider::Claude) => (None, native(&root, ".claude-plugin")?),
+        None => (
+            native(&root, ".codex-plugin")?,
+            native(&root, ".claude-plugin")?,
+        ),
+    };
+    match manifests {
         (None, Some(text)) => {
             let plugin: super::ClaudeManifestInput =
                 serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
