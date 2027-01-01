@@ -843,6 +843,11 @@ try {
   await inspector.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
   assert.equal(await inspector.getByRole("button", { name: "Switch to worktree" }).getAttribute("aria-disabled"), "true");
   const inspectAtlas = scopedGraph.getByRole("button", { name: "atlas main" });
+  const branchLanes = page.getByRole("button",{name:"Branch lanes",exact:true});
+  await branchLanes.press("Enter", {timeout:3000});
+  assert.equal(await scopedGraph.locator("canvas").count(),0);
+  await scopedGraph.getByRole("button",{name:"orbit docs"}).getByText("Last checked: 1 changed entry").waitFor();
+  await inspectAtlas.getByText("Last checked: clean").waitFor();
   await inspectAtlas.press("Enter");
   await inspector.getByRole("status").getByText("atlas", { exact: true }).waitFor();
   await inspector.getByText("Last checked: clean", { exact: true }).waitFor();
@@ -850,6 +855,9 @@ try {
   await inspector.getByText(await realpath(atlas), { exact: true }).waitFor();
   assert.equal(await inspectAtlas.getAttribute("aria-pressed"), "true");
   assert.equal(await inspectAtlas.evaluate(button => button === document.activeElement), true);
+  await page.getByRole("region",{name:"Worktree overview"}).screenshot({path:join(evidence,"branch-lanes-en.png")});
+  await branchLanes.press("Enter");
+  assert.equal(await inspectAtlas.getAttribute("aria-pressed"),"true");
   assert.equal(await page.getByRole("heading", { name: "orbit", exact: true }).count(), 1);
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Review the fictional guide.");
   const switchFromInspector = inspector.getByRole("button", { name: "Switch to worktree" });
@@ -1134,6 +1142,15 @@ try {
   assert.equal(await compactGraph.getByRole("button").count(), 2);
   assert.equal(await compactGraph.getByRole("button", { name: /orbit/ }).count(), 0);
   const compactMain = compactGraph.getByRole("button", { name: "atlas main" });
+  const compactLanes = compact.getByRole("button",{name:"브랜치 레인",exact:true});
+  await compactLanes.press("Enter");
+  assert.equal(await compactGraph.getByRole("button").count(),2);
+  assert.equal(await compactGraph.getByRole("list").count(),1);
+  assert.equal(await compactGraph.getByRole("button",{name:/orbit/}).count(),0);
+  await compactMain.getByText("마지막 확인: 변경 없음").waitFor();
+  assert.ok(await compactGraph.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await compact.getByRole("region",{name:"워크트리 개요"}).screenshot({path:join(evidence,"branch-lanes-ko.png")});
+  await compactLanes.press("Enter");
   const compactInspectToggle = compact.getByRole("button", { name: "워크트리 살펴보기", exact: true });
   await compactInspectToggle.press("Enter");
   await compactMain.click();

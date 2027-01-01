@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { Acceleration, Workspace } from "./host";
 import type { Connection } from "./topology";
@@ -55,6 +55,9 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
   }, [workspaces, linked]);
   const overview = scope.kind === "repositories";
   const [spatial, setSpatial] = useState(false);
+  const [branches, setBranches] = useState(false);
+  const lanes = branches && !overview;
+  const laneId = useId();
   const districts = overview && spatial && hardwareAcceleration !== "off";
   const repository = scope.kind === "repository"
     ? repositories.find(group => group.some(member => member.root === scope.root))
@@ -146,6 +149,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
     return { nodes, connections, activeNode, page, total, first: first + 1, last };
   }, [active, scope.kind, repository, repositories, overview, navigation, text, workspaces, linked]);
 
+  const target = !overview && inspected ? inspected.root : activeNode;
+  const select = overview ? drill : inspected ? setInspection : choose;
   return <div className="topology-view">
     <div className="topology-toolbar">
       <button type="button" ref={overviewControl} aria-pressed={overview}
@@ -154,6 +159,8 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
       </button>
       {overview && hardwareAcceleration !== "off" && <button type="button" aria-pressed={districts}
         onClick={() => setSpatial(!districts)}>{text.districts}</button>}
+      {!overview && <button type="button" aria-pressed={lanes}
+        onClick={() => setBranches(!branches)}>{text.branchLanes}</button>}
       {!overview && <button type="button" aria-pressed={scope.kind === "current"}
         onClick={() => changeScope({ kind: scope.kind === "current" ? "all" : "current" })}>
         {text.graphRepositoryOnly}
@@ -171,20 +178,43 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
           changeScope({ kind: "all" });
         }}>{text.graphClearScope}</button>
       </div>}
-      {connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
+      {!lanes && connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
     {districts && <p className="topology-note">{text.districtHelp}</p>}
     {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
     {!overview && inspected && <p className="topology-note">{text.graphInspectHelp}</p>}
     <div className="topology-content">
       <div className="topology-graph">
-        <Suspense fallback={null}>
-          <Topology key={hardwareAcceleration} nodes={nodes} connections={connections} active={!overview && inspected ? inspected.root : activeNode}
-            choose={overview ? drill : inspected ? setInspection : choose}
+        {lanes ? <div className="branch-lanes" role="group" aria-label={text.graphWorktrees}>
+          {repositories.map(group => {
+            const visible = group.filter(item => nodes.some(node => node.id === item.root));
+            if (!visible.length) return null;
+            visible.sort((a,b) => (a.branch ?? text.detached).localeCompare(b.branch ?? text.detached));
+            const label = text.graphScopedRepository(group[0].name);
+            return <section key={group[0].root}>
+              <h3><bdi>{label}</bdi></h3>
+              <ul aria-label={label}>{visible.map(item => {
+                const branch = item.branch ?? text.detached;
+                const description = `${laneId}-${nodes.findIndex(node => node.id === item.root)}`;
+                return <li key={item.root}>
+                  <button type="button" aria-pressed={item.root === target} aria-disabled={unavailable}
+                    aria-label={`${item.name} ${branch}`} aria-describedby={description} title={item.root}
+                    onClick={() => { if (!unavailable) select(item.root); }}>
+                    <span className="lane-pin" data-changed={item.changed > 0} aria-hidden="true" />
+                    <span><strong><bdi>{branch}</bdi></strong><bdi>{item.name}</bdi></span>
+                    <span id={description}>{text.observedWorktreeState(item.changed)}<small>{text.graphNamedDrafts}: {item.session_drafts.length}</small></span>
+                  </button>
+                </li>;
+              })}</ul>
+            </section>;
+          })}
+        </div> : <Suspense fallback={null}>
+          <Topology key={hardwareAcceleration} nodes={nodes} connections={connections} active={target}
+            choose={select}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
             fallback={districts ? text.districtFallback : text.graphAccelerationUnavailable}
             mode={overview ? (districts ? "districts" : "list") : "graph"} hardwareAcceleration={hardwareAcceleration} />
-        </Suspense>
+        </Suspense>}
         {total > MAX_VISIBLE && <div className="topology-toolbar">
           <button type="button" aria-disabled={page === 0}
             onClick={() => { if (page > 0) setNavigation({ root: active.root, page: page - 1 }); }}>
