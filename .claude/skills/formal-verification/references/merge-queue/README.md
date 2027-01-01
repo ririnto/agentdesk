@@ -2,12 +2,12 @@
 
 The comparison source is AgentDesk commit
 `4e9e35dceaeee78c0d184c354fa9a5e56a097622`.
-The queue implementation is unchanged from the previous checked base
-`bfdf73b995156e28ea9ab25a8d94e4460b1ebf42`.
+Compared with that base, the build now identifies the author and the
+completed review retains its assigned actor and ticket for dismissal.
 
 ## Correspondence
 
-- `submit`, `assign`, `review`: fresh review ticket and current head.
+- `submit`, `assign`, `review`: fresh ticket, current head, independent reviewer.
 - `start`, `record_check`, `ready_merge`: serialized attempts, exact
   receipts, no batch or probe permit.
 - `retract_check`, `withdraw`, `finish`, `AdvanceBase`: revocation.
@@ -26,7 +26,13 @@ observations, changed base, and simulation.
 [TLA+](../../assets/merge-queue/MergeQueue.tla) explores two pull requests, two
 candidate generations per PR, two base epochs, three required platforms,
 both live and simulation modes, and up to ten accepted transitions.
-Roles are symbolic coordinator, observer, reviewer, and distinct builders.
+Roles are symbolic coordinator, observer, reviewer, authors and builders.
+`SelfReview` allows the author to take the ticket. Starting that accepted
+candidate violates `ActiveCurrent`. The Lean `Current` predicate and permit
+theorem now also distinguish author from reviewer. Exact-ticket dismissal is
+a guarded `Withdraw`. Git, signature and permission checks are outside the
+finite model and exercised by the real checkout and OpenSSH test in
+[review tests](../../../../../crates/core/src/integration/review/tests.rs).
 Nonpassing receipts are abstracted to Blocked.
 The positive model admits any nonempty subset of reviewed current-base
 candidates as a batch, including probe attempts.
@@ -67,6 +73,7 @@ each guard separately. Restore the original source before the next run.
 
 | Remove or weaken in the disposable implementation | Expected failure |
 | --- | --- |
+| `assign` author guard | Independent reviewer test accepts the author |
 | `record_check` attempt-ID filter | Stale attempt rejected |
 | `record_check` exact head guard | Wrong SHA rejected |
 | `record` authorization for `ObserveMerge` | Unauthorized observation |

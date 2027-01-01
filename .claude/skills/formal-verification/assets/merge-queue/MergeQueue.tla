@@ -8,6 +8,7 @@ Modes == {"Live", "Simulation"}
 Outcomes == {"Passed", "Blocked"}
 Head(p, generation) == 10 * p + generation
 Tree(p, generation) == 100 + Head(p, generation)
+Author(p) == IF p = 1 THEN "Author1" ELSE "Author2"
 Builder(p) == IF p = 1 THEN "Builder1" ELSE "Builder2"
 EmptyCandidate == [gen |-> 0, base |-> 0, status |-> "Absent",
                    ticket |-> 0, reviewedHead |-> 0, reviewer |-> "None"]
@@ -42,11 +43,12 @@ Submit(p, actor) ==
         ticket |-> 0, reviewedHead |-> 0, reviewer |-> "None"]]
   /\ UNCHANGED <<base, active, usedJobs, mode, pinnedMode, lastMerge>>
 
-Assign(p, actor) ==
+Assign(p, actor, reviewer) ==
   /\ actor = "Coordinator"
+  /\ (reviewer # Author(p) \/ Fault = "SelfReview")
   /\ candidates[p].status = "Pending" /\ candidates[p].base = base
   /\ candidates' = [candidates EXCEPT ![p].status = "Assigned",
-                        ![p].ticket = revision + 1, ![p].reviewer = "Reviewer"]
+                        ![p].ticket = revision + 1, ![p].reviewer = reviewer]
   /\ UNCHANGED <<base, active, usedJobs, mode, pinnedMode, lastMerge>>
 
 Review(p, actor, ticket, result) ==
@@ -114,8 +116,9 @@ Replay(requestedMode) ==
 Next ==
   /\ revision < MaxRevision /\ revision' = revision + 1
   /\ ( \/ \E p \in PRs, actor \in {"Coordinator", "Reviewer"} :
-             Submit(p, actor) \/ Assign(p, actor) \/ Withdraw(p, actor)
-       \/ \E p \in PRs : \E actor \in {"Reviewer", Builder(p)}, result \in {"Accepted", "Rejected"},
+             Submit(p, actor) \/ Withdraw(p, actor) \/
+             (\E reviewer \in {"Reviewer", Author(p)} : Assign(p, actor, reviewer))
+       \/ \E p \in PRs : \E actor \in {"Reviewer", Builder(p), Author(p)}, result \in {"Accepted", "Rejected"},
              ticket \in {candidates[p].ticket, candidates[p].ticket - 1} :
              Review(p, actor, ticket, result)
        \/ \E members \in SUBSET PRs, probe \in BOOLEAN, actor \in {"Coordinator", "Reviewer"} :
@@ -137,7 +140,7 @@ ActiveCurrent ==
     (active.base = base /\ active.members # {} /\
      \A p \in active.members : Ready(p) /\
        candidates[p].reviewedHead = Head(p, candidates[p].gen) /\
-       candidates[p].reviewer # Builder(p) /\
+       candidates[p].reviewer # Builder(p) /\ candidates[p].reviewer # Author(p) /\
        (Cardinality(active.members) # 1 \/ active.head = Head(p, candidates[p].gen)))
 
 ExactReceipts ==

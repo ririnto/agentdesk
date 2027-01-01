@@ -23,6 +23,7 @@ fn build(queue: &Queue, number: u64, revision: u64, lane: Lane, risk: Risk) -> B
         pull_request: pr(number),
         lane,
         risk,
+        author: agent(90 + number),
         builder: agent(10 + number),
         isolation: NonZeroU64::new(100 * revision + number).unwrap(),
         base: queue.base().clone(),
@@ -134,6 +135,10 @@ fn an_independent_reviewer_accepts_a_blinded_ticket_only_once_for_the_current_bu
     );
     assert_eq!(
         record(&mut queue, COORDINATOR, assign(candidate.builder)),
+        Err(Rejection::InvalidReview)
+    );
+    assert_eq!(
+        record(&mut queue, COORDINATOR, assign(candidate.author)),
         Err(Rejection::InvalidReview)
     );
     record(&mut queue, COORDINATOR, assign(REVIEWER)).unwrap();

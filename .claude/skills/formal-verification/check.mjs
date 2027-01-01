@@ -24,6 +24,7 @@ for (const [directory, module, name, violation] of [
   ["draft-persistence", "DraftPersistence", "PublishBeforePersist", "StableAgreement"],
   ["draft-persistence", "DraftPersistence", "SelectMissing", "ValidSelection"],
   ["merge-queue", "MergeQueue", "MergeQueue", null],
+  ["merge-queue", "MergeQueue", "SelfReview", "ActiveCurrent"],
   ["merge-queue", "MergeQueue", "StaleReceipt", "ExactReceipts"],
   ["merge-queue", "MergeQueue", "UnauthorizedCheck", "ExactReceipts"],
   ["merge-queue", "MergeQueue", "SimulationPermit", "PermitSafe"],
