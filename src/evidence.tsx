@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { DiffPreview, QueueHistory, Snapshot, WorktreeActivity } from "./host";
+import type { DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
@@ -93,6 +93,7 @@ function JournalAudit({ enabled, audit, locale, text, history }: AuditControls &
   }, [minutes]);
   const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
   return <div className="journal-audit">
+    {history.change && <strong>{text.auditChanges[history.change]}</strong>}
     <div className="candidate-pair">
       <CandidateHistory label={text.queueObserved} candidate={history.observed} text={text} />
       <CandidateHistory label={text.queueSimulation} candidate={history.simulation} text={text} />
@@ -111,6 +112,15 @@ function JournalAudit({ enabled, audit, locale, text, history }: AuditControls &
   </div>;
 }
 
+type Check = Extract<HeadCheckObservation, {state:"reported"}>["checks"][number];
+
+function CheckResult({check, text}: {check: Check; text: Copy}) {
+  return <>
+    <span>{check.app_id === null ? text.headCheckUnknownApp : `${text.headCheckApp}: ${check.app_id}`}</span>
+    <span>{text.headCheckStatus[check.status]}{check.conclusion && ` · ${text.headCheckConclusion[check.conclusion]}`}</span>
+  </>;
+}
+
 function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: AuditControls & {
   pull: Extract<NonNullable<Snapshot["pull_identity"]>, { state: "ready" }>;
   history: Snapshot["queue_history"];
@@ -122,17 +132,31 @@ function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: A
   const [expanded, setExpanded] = useState(false);
   const journal = useRef<HTMLDetailsElement>(null);
   const checks = pull.checks.state === "reported" && !pull.checks.partial ? pull.checks.checks : null;
-  const gaps: string[] = [];
-  if (!pull.open) gaps.push(text.pullClosed);
-  if (pull.rules.state !== "reported") gaps.push(text.blockPolicy);
-  if (!checks) gaps.push(text.blockChecks);
+  const gaps = [];
   if (checks && pull.rules.state === "reported") {
     for (const required of pull.rules.checks) {
       const matches = checks.filter(check => check.name === required.context);
-      if (!matches.length) gaps.push(`${text.missingCheck}: ${required.context}`);
-      else if (matches.length > 1) gaps.push(`${text.ambiguousCheck}: ${required.context}`);
-      else if (required.app_id && matches[0].app_id !== required.app_id) gaps.push(`${text.wrongReporter}: ${required.context}`);
-      else if (matches[0].conclusion !== "success") gaps.push(`${matches[0].conclusion ? text.headCheckConclusion[matches[0].conclusion] : text.headCheckStatus[matches[0].status]}: ${required.context}`);
+      const [report] = matches;
+      let issue, action;
+      if (!report) [issue, action] = [text.missingCheck, text.missingAction];
+      else if (matches.length > 1) [issue, action] = [text.ambiguousCheck, text.ambiguousAction];
+      else if (required.app_id && report.app_id !== required.app_id) [issue, action] = [text.wrongReporter, text.reporterAction];
+      else if (report.status !== "completed" || report.conclusion !== "success") {
+        issue = report.status === "completed" && report.conclusion ? text.headCheckConclusion[report.conclusion] : text.headCheckStatus[report.status];
+        action = text.jobAction;
+      } else continue;
+      const label = `${issue}: ${required.context}`;
+      gaps.push(<details key={required.context} className="check-blocker">
+        <summary dir="auto">{label}</summary>
+        <section aria-label={label}>
+          <p><strong>{text.ciObserver}</strong> · {action}</p>
+          {required.app_id && <p>{text.rulesApp}: {required.app_id}</p>}
+          {matches.length > 0 && <ul className="head-checks">{matches.map(check => <li key={check.id}>
+            <code>#{check.id}</code>
+            <CheckResult check={check} text={text} />
+          </li>)}</ul>}
+        </section>
+      </details>);
     }
   }
   const skipped = checks?.filter(check => check.conclusion === "skipped").map(check => check.name) ?? [];
@@ -151,7 +175,10 @@ function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: A
         journal.current.querySelector("summary")?.focus();
       }}>{text.reviewStage}<strong>{text.queueStates[history.observed.state]}</strong></button>}
     </nav>
-    {gaps.length > 0 && <ul>{gaps.map(gap => <li key={gap}><bdi>{gap}</bdi></li>)}</ul>}
+    {!pull.open && <p>{text.pullClosed}</p>}
+    {pull.rules.state !== "reported" && <p>{text.blockPolicy}</p>}
+    {!checks && <p>{text.blockChecks}</p>}
+    {gaps}
     {skipped.length > 0 && <p>{text.headCheckConclusion.skipped}: <bdi>{skipped.join(", ")}</bdi></p>}
     <p>{text.noAtomicMerge}</p>
     {history && <details ref={journal} onToggle={event => setExpanded(event.currentTarget.open)}>
@@ -235,8 +262,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
             {observation.checks.checks.length === 0 ? <p>{text.headChecksEmpty}</p> : <ul className="head-checks">
               {observation.checks.checks.map(check => <li key={check.id}>
                 <strong><bdi>{check.name}</bdi></strong>
-                <span>{check.app_id === null ? text.headCheckUnknownApp : `${text.headCheckApp}: ${check.app_id}`}</span>
-                <span>{text.headCheckStatus[check.status]}{check.conclusion !== null && <> · {text.headCheckConclusion[check.conclusion]}</>}</span>
+                <CheckResult check={check} text={text} />
               </li>)}
             </ul>}
           </>}

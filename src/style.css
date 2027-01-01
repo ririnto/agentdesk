@@ -160,6 +160,11 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .evidence-path strong { display: block; font-size: 0.88rem; margin-top: 3px; overflow-wrap: anywhere; }
 .queue-evidence li, .queue-evidence summary { font-weight: 600; }
 .queue-evidence details { margin-block-start: 10px; }
+.queue-evidence .check-blocker { margin: 0; border-bottom: 1px solid var(--border); }
+.check-blocker summary { padding-block: 8px; cursor: pointer; }
+.check-blocker section { border-inline-start: 2px solid var(--warning); padding: 6px 10px; background: var(--panel); }
+.check-blocker p { margin: 2px 0; }
+.check-blocker strong { color: var(--text); }
 .journal-audit { display: grid; gap: 8px; padding-block-start: 10px; }
 .journal-audit p { margin: 0; }
 .candidate-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 10px; }

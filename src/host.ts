@@ -215,7 +215,7 @@ export type Snapshot = {
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_checkout: { commit: string; tree: string } | null;
   pull_identity: PullIdentityObservation | null;
-  queue_history: { observed: QueueHistory; simulation: QueueHistory; checked_at: number | null } | null;
+  queue_history: { observed: QueueHistory; simulation: QueueHistory; checked_at: number | null; change: "neither" | "observed" | "simulation" | "both" | null } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";

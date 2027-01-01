@@ -550,10 +550,15 @@ impl Desk {
             }
             if let Request::ObservePullIdentity { input } = &request {
                 self.pull_identity = Some(github_evidence::observe_pull_identity(input));
+                self.queue_history = None;
             }
             self.queue_history = match (&self.pull_identity, self.path.parent()) {
                 (Some(PullIdentityObservation::Ready(pull)), Some(profile)) => {
-                    Some(integration::writer::HistoryView::read(profile, pull))
+                    Some(integration::writer::HistoryView::read(
+                        profile,
+                        pull,
+                        self.queue_history.as_ref(),
+                    ))
                 }
                 _ => None,
             };

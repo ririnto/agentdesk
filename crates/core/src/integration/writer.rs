@@ -111,10 +111,20 @@ pub struct HistoryView {
     pub observed: History,
     pub simulation: History,
     pub checked_at: Option<u64>,
+    pub change: Option<AuditChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditChange {
+    Neither,
+    Observed,
+    Simulation,
+    Both,
 }
 
 impl HistoryView {
-    pub(crate) fn read(profile: &Path, pull: &PullIdentity) -> Self {
+    pub(crate) fn read(profile: &Path, pull: &PullIdentity, previous: Option<&Self>) -> Self {
         let state = |mode| {
             let file = path(profile, pull.repository_id, mode);
             let record: Record = match fs::read(file) {
@@ -204,9 +214,21 @@ impl HistoryView {
                 _ => History::Unreadable,
             }
         };
+        let observed = state(QueueMode::Live);
+        let simulation = state(QueueMode::Simulation);
+        let change =
+            previous.map(
+                |old| match (old.observed != observed, old.simulation != simulation) {
+                    (false, false) => AuditChange::Neither,
+                    (true, false) => AuditChange::Observed,
+                    (false, true) => AuditChange::Simulation,
+                    (true, true) => AuditChange::Both,
+                },
+            );
         Self {
-            observed: state(QueueMode::Live),
-            simulation: state(QueueMode::Simulation),
+            observed,
+            simulation,
+            change,
             checked_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()

@@ -277,7 +277,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     let actual = writer().snapshot().unwrap();
     assert!(actual.merge_permit().is_some());
     let history = |profile: &Path, pull: &PullIdentity| {
-        serde_json::to_value(HistoryView::read(profile, pull)).unwrap()["observed"].clone()
+        serde_json::to_value(HistoryView::read(profile, pull, None)).unwrap()["observed"].clone()
     };
     assert_eq!(
         history(&root, &pull),

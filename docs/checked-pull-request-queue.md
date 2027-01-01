@@ -21,6 +21,13 @@ inspector or selecting another candidate stops the timer. These checks
 do not contact GitHub, revalidate signatures, write the queue or grant
 permission to merge. Read GitHub identity again for current remote evidence.
 
+Each local audit identifies which candidate evidence changed since the last
+read: observed, simulated, both or neither. The comparison excludes timestamps
+and unrelated PRs. Reading GitHub identity starts a new baseline.
+Open a blocked required check with Enter to compare its required reporter
+with every matching check ID, reporting app and outcome. The CI observer
+guidance describes who should resolve the gap, not who ran the job.
+
 The observed column distinguishes a recorded review from a checked candidate.
 **Checks recorded** shows the tested tree and required platforms, not a live
 authorization. The tree may be a synthetic merge rather than the head tree.
