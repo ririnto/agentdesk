@@ -26,7 +26,7 @@ function linkScene(connections: Connection[], positions: {x: number; y: number}[
 }
 
 export default function Topology({ nodes, connections, active, choose, unavailable, label, fallback, mode, hardwareAcceleration }: {
-  nodes: { id: string; label: string; detail: string; title: string; description?: string; changes?: boolean[] }[];
+  nodes: { id: string; label: string; detail: string; title: string; description: string; changed?: number; changes?: boolean[] }[];
   connections: Connection[];
   active: string;
   choose: (id: string) => void;
@@ -124,15 +124,17 @@ export default function Topology({ nodes, connections, active, choose, unavailab
       {nodes.map((node, index) => {
         const { x, y } = positions[index];
         return <button className="topology-node" type="button" key={node.id}
-          title={node.title} aria-pressed={node.id === active} aria-disabled={unavailable}
-          aria-label={node.description ? `${node.label} ${node.detail}` : undefined}
-          aria-describedby={node.description ? `${descriptionId}-${index}` : undefined}
+          title={`${node.title}\n${node.description}`} aria-pressed={node.id === active} aria-disabled={unavailable}
+          aria-label={`${node.label} ${node.detail}`} aria-describedby={`${descriptionId}-${index}`}
           style={drawConnections ? { left: `${x * 100}%`, top: `${y * 100}%`, width: `calc(${100 / columns}% - 12px)` } : undefined}
           onClick={() => { if (!unavailable) choose(node.id); }}>
           {spatial && <span aria-hidden="true" className="district-plot" />}
           <strong><bdi>{node.label}</bdi></strong>
+          {node.changed !== undefined && <span className="map-state" aria-hidden="true">
+            <span className="lane-pin" data-changed={node.changed > 0} />{node.changed || null}
+          </span>}
           <span><bdi>{node.detail}</bdi></span>
-          {node.description && <span id={`${descriptionId}-${index}`}>{node.description}</span>}
+          <span id={`${descriptionId}-${index}`} hidden={drawConnections}>{node.description}</span>
         </button>;
       })}
     </div>

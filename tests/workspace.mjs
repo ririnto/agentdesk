@@ -59,6 +59,17 @@ const browser = await chromium.launch({
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 });
 
+async function buttonDescriptions(page, name) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const {nodes} = await session.send("Accessibility.getFullAXTree");
+    return nodes.filter(node => node.role?.value === "button" && node.name?.value === name)
+      .map(node => node.description?.value);
+  } finally {
+    await session.detach();
+  }
+}
+
 function startHost(locale) {
   const child = spawn("target/debug/examples/fixture_host", [state, locale], {
     stdio: ["pipe", "pipe", "inherit"],
@@ -955,6 +966,16 @@ try {
   const previousCanvas = await canvas.elementHandle();
   assert.ok(previousCanvas);
   const graph = page.getByRole("group", { name: "Topology worktrees" });
+  const graphEvidence = () => graph.getByRole("button").evaluateAll(buttons => buttons.map(button => ({
+    selected: button.getAttribute("aria-pressed"),
+    position: [button.offsetLeft, button.offsetTop, button.offsetWidth, button.offsetHeight],
+  })));
+  const acceleratedEvidence = await graphEvidence();
+  assert.deepEqual(await buttonDescriptions(page, "atlas main"), ["Last checked: clean", "Last checked: clean"]);
+  const changedDescriptions = await buttonDescriptions(page, "orbit docs");
+  assert.deepEqual(changedDescriptions, ["Last checked: 4 changed entries", "Last checked: 4 changed entries"]);
+  await graph.getByRole("button", { name: "orbit docs" }).getByText("4", { exact: true }).waitFor();
+  await graph.screenshot({ path: join(evidence, "topology-webgl-en.png") });
   await settings.click();
   const acceleration = settingsDialog.getByLabel("Hardware acceleration");
   assert.equal(await acceleration.inputValue(), "auto");
@@ -964,6 +985,8 @@ try {
   await settingsDialog.getByRole("button", { name: "Done" }).click();
   const software = graph.locator("svg.topology-lines-software");
   await software.waitFor();
+  assert.deepEqual(await graphEvidence(), acceleratedEvidence);
+  assert.deepEqual(await buttonDescriptions(page, "orbit docs"), changedDescriptions);
   assert.equal(await graph.getByRole("button", { name: "orbit docs" }).getAttribute("aria-pressed"), "true");
   await graph.screenshot({ path: join(evidence, "topology-software-en.png") });
   const reopenedHost = startHost("fr-FR");
@@ -1171,6 +1194,7 @@ try {
   assert.equal(await compactGraph.getByRole("button").count(), 2);
   assert.equal(await compactGraph.getByRole("button", { name: /orbit/ }).count(), 0);
   const compactMain = compactGraph.getByRole("button", { name: "atlas main" });
+  assert.deepEqual(await buttonDescriptions(compact, "atlas main"), ["마지막 확인: 변경 없음", "마지막 확인: 변경 없음"]);
   const compactLanes = compact.getByRole("button",{name:"브랜치 레인",exact:true});
   await compactLanes.press("Enter");
   assert.equal(await compactGraph.getByRole("button").count(),2);

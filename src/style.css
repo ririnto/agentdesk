@@ -229,8 +229,9 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
   text-align: start; font-size: 0.85rem; overflow-wrap: anywhere; background: var(--panel);
 }
 .schema-stage .branch-lanes button[aria-pressed="true"] { background: linear-gradient(100deg,var(--selected),var(--panel)); border-color: var(--accent); }
-.branch-lanes .lane-pin { z-index: 1; justify-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--panel); }
-.branch-lanes .lane-pin[data-changed="true"] { background: light-dark(#ad5c00,#ffc24f); border-radius: 2px; transform: rotate(45deg); }
+.lane-pin { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.branch-lanes .lane-pin { z-index: 1; justify-self: center; box-shadow: 0 0 0 3px var(--panel); }
+.lane-pin[data-changed="true"] { background: light-dark(#ad5c00,#ffc24f); border-radius: 2px; transform: rotate(45deg); }
 .branch-lanes strong { display: block; color: var(--accent); font: 600 0.94rem ui-monospace, monospace; }
 .branch-lanes small { display: block; color: var(--muted); font-size: 0.8rem; }
 @container (max-width: 24rem) {
@@ -275,6 +276,8 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .topology-node[aria-disabled="true"] { cursor: default; }
 .topology-node strong, .topology-node span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topology-node span { color: var(--muted); font-size: 0.8rem; }
+.topology-node span[hidden] { display: none; }
+.topology-node .map-state { float: inline-end; display: flex; align-items: center; gap: 5px; padding-inline: 5px 2px; min-height: 1.3em; font-variant-numeric: tabular-nums; }
 .topology-summary { display: grid; gap: 8px; padding-block: 4px; justify-items: center; }
 .schema-stage .topology-summary .topology-node {
   position: static; transform: none; width: 100%; max-width: 16rem; align-self: stretch;

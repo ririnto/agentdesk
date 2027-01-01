@@ -15,6 +15,9 @@ Duplicate named request drafts to edit variations independently.
 Deleting a named draft requires confirmation and returns to the default.
 
 The topology connects worktrees that share a Git repository.
+On the map a circle means clean, and a diamond shows the number of changed
+entries at the last Git check. Focus a worktree for its accessible status
+or hover to see it with the path. Turning acceleration off keeps these markers.
 Drill into a repository or inspect a node without switching the editor.
 Use **Switch to worktree** in the inspector to change the active editor.
 Keyboard selection also works without WebGL2.
