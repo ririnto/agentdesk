@@ -41,6 +41,11 @@ entries together. Intermediate states are private until atomic replacement.
   reviewer, assigned reviewer and checked aliases after reload. Stale
   observations and withdrawals do not project current owners. These labels
   do not change the actors, review packets or authorization predicates.
+  Before hosted assessment, the replay also retargets the same commits and
+  renames the repository, both before and after signing. Dropping the branch
+  comparison in `Assignment::matches_target` must incorrectly retain current
+  owners. Removing an assignment or changing only its receipt must yield an
+  unreadable history. These are local projections outside `Queue::record`.
   A typed permit can never trigger a network write. `ObserveMerge` remains a
   core transition and is not exposed by the live journal writer.
 

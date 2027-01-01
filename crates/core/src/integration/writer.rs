@@ -219,10 +219,26 @@ impl HistoryView {
                 {
                     return History::StaleObservation;
                 }
-                if let ReviewState::Complete { ticket, .. } = candidate.review
-                    && !record.receipts.contains_key(&ticket.0)
+                if let ReviewState::Assigned { ticket, .. } | ReviewState::Complete { ticket, .. } =
+                    candidate.review
                 {
-                    return History::Unreadable;
+                    let Some(saved) = record.assignments.get(&ticket.0) else {
+                        return History::Unreadable;
+                    };
+                    if !saved.matches_review(candidate, queue.policy.coordinator) {
+                        return History::Unreadable;
+                    }
+                    if let ReviewState::Complete { result, .. } = candidate.review
+                        && !record
+                            .receipts
+                            .get(&ticket.0)
+                            .is_some_and(|receipt| receipt.records(saved, result))
+                    {
+                        return History::Unreadable;
+                    }
+                    if !saved.matches_target(pull) {
+                        return History::StaleObservation;
+                    }
                 }
                 if let Some(active) = queue
                     .active()
