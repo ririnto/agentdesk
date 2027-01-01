@@ -122,6 +122,9 @@ def audit(wait, home, restore=False):
     fields[0].send_keys('fictional/atlas')
     fields[1].send_keys('1', Keys.ENTER)
     history = '.queue-evidence > details:not(.check-blocker) > summary'
+    wait.until(expected.visibility_of_element_located((By.CSS_SELECTOR, history)))
+    assert fields[1].parent.switch_to.active_element == fields[1]
+    print('WebKitGTK: submitting the PR number kept the field focused.')
     key(history)
     button = wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, '.journal-audit button')))
     interval = (By.CSS_SELECTOR, '.journal-audit select')

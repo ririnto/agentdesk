@@ -135,9 +135,11 @@ let host = startHost("fr-FR");
 try {
   let audits = 0;
   let holdAudit;
+  let holdIdentity;
   let failAudit = false;
   const auditFixture = {send: async request => {
     const result = await host.send(request);
+    if (request.kind === "observe_pull_identity" && holdIdentity) await holdIdentity.promise;
     if (request.kind === "audit_pull_history") {
       audits++;
       if (failAudit) throw new Error("Fixture could not deliver audit");
@@ -662,9 +664,18 @@ try {
   const pullIdentity = page.locator(".pull-identity");
   await pullIdentity.getByText("GitHub pull request identity", { exact: true }).press("Enter");
   await pullIdentity.getByLabel("Repository (owner/name)").fill("fictional/atlas");
-  await pullIdentity.getByLabel("Pull request number").fill("1");
-  await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
+  const number = pullIdentity.getByLabel("Pull request number");
+  await number.fill("1");
+  holdIdentity = Promise.withResolvers();
+  await number.press("Enter");
+  await pullIdentity.getByRole("button", {name:"Read GitHub identity", disabled:true}).waitFor({timeout:4000});
+  assert.ok(await number.evaluate(el => el === document.activeElement), "PR lookup lost number focus");
+  await page.keyboard.type("2");
+  assert.equal(await number.inputValue(), "1");
+  holdIdentity.resolve();
+  holdIdentity = undefined;
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
+  assert.ok(await number.evaluate(el => el === document.activeElement));
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
   const blockers = pullIdentity.getByRole("region", { name: "Integration blocked" });
@@ -766,7 +777,6 @@ try {
 
   assert.ok(!(await pullIdentity.innerText()).includes("fixture-private-marker"));
   await pullIdentity.screenshot({ path: join(evidence, "pull-identity-en.png") });
-  const number = pullIdentity.getByLabel("Pull request number");
   await number.focus();
   await number.press("End");
   holdAudit = Promise.withResolvers();
@@ -815,7 +825,14 @@ try {
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByRole("alert").waitFor();
   assert.equal(await pullIdentity.locator("dd code").count(), 0);
-  await pullIdentity.getByLabel("Pull request number").fill("1");
+  const clearEvidence = pullIdentity.getByRole("button", {name:"Clear pull request evidence"});
+  await clearEvidence.press("Enter");
+  await clearEvidence.waitFor({state:"detached"});
+  assert.ok(await number.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("1");
+  assert.equal(await number.inputValue(), "1");
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Matches the last observed committed checkout.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
@@ -1291,6 +1308,7 @@ try {
   await compactPull.screenshot({ path: join(evidence, "pull-identity-ko-dark.png") });
   await compactPull.getByRole("button", { name: "풀 리퀘스트 증거 지우기" }).press("Enter");
   await compactPull.getByRole("button", { name: "풀 리퀘스트 증거 지우기" }).waitFor({ state: "hidden" });
+  assert.ok(await compactPull.getByLabel("풀 리퀘스트 번호").evaluate(el => el === document.activeElement));
   await compact.screenshot({ path: join(evidence, "workspace-compact.png"), fullPage: true });
   const links = compact.getByRole("region", { name: "연결된 워크트리" });
   await links.getByRole("button", { name: /review/ }).waitFor();

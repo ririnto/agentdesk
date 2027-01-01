@@ -127,6 +127,11 @@ function Check-Audit([switch]$Restore) {
         if ($value.Current.Value -cne 'Every minute') { throw 'Audit interval not restored' }
         Write-Host 'WebView2: restored Every minute after restart.'
         $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
+        $clear = Find-Control ([ControlType]::Button) 'Clear pull request evidence'
+        $clear.SetFocus()
+        $clear.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Find-Control ([ControlType]::Edit) 'Pull request number' '1' -Focused
+        Write-Host 'WebView2: clearing PR evidence returned focus to the retained number.'
         return
     }
     if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }

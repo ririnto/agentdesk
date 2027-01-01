@@ -231,6 +231,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
   const [open,setOpen] = useState(false);
   const policy = useRef<HTMLElement>(null);
   const jobs = useRef<HTMLElement>(null);
+  const numberField = useRef<HTMLInputElement>(null);
   const [repository, setRepository] = useState("");
   const [number, setNumber] = useState("");
   return <details className="pull-identity" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -240,13 +241,17 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
       event.preventDefault();
       if (enabled) read(repository.trim(), number.trim());
     }}>
-      <label>{text.pullRepository}<input required value={repository} maxLength={201} disabled={!enabled}
+      <label>{text.pullRepository}<input required value={repository} maxLength={201} readOnly={!enabled}
         spellCheck={false} autoComplete="off" onChange={event => setRepository(event.currentTarget.value)} /></label>
-      <label>{text.pullNumber}<input required inputMode="numeric" pattern="[0-9]+" value={number}
-        maxLength={20} disabled={!enabled} onChange={event => setNumber(event.currentTarget.value)} /></label>
+      <label>{text.pullNumber}<input ref={numberField} required inputMode="numeric" pattern="[0-9]+" value={number}
+        maxLength={20} readOnly={!enabled} onChange={event => setNumber(event.currentTarget.value)} /></label>
       <div className="actions">
         <button type="submit" className="primary" aria-disabled={!enabled}>{text.pullRead}</button>
-        {observation && <button type="button" aria-disabled={!enabled} onClick={() => { if (enabled) clear(); }}>{text.pullClear}</button>}
+        {observation && <button type="button" aria-disabled={!enabled} onClick={event => {
+          if (!enabled) return;
+          if (event.currentTarget === document.activeElement) numberField.current?.focus();
+          clear();
+        }}>{text.pullClear}</button>}
       </div>
     </form>
     {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
