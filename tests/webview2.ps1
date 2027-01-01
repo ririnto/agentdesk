@@ -61,18 +61,34 @@ function Start-AgentDesk($ChildPath) {
     Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
 }
 
-function Check-Launchers($ExpectedMissing) {
+function Check-Launchers($ExpectedCodex) {
     $settings = Find-Control ([ControlType]::Button) 'Settings'
     $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     Invoke-Button 'Check agent launchers'
-    $missing = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Not found on PATH')
+    $list = Find-Control ([ControlType]::List) 'Launcher evidence'
+    $items = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ListItem)
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($window.FindAll([TreeScope]::Descendants, $missing).Count -ne $ExpectedMissing) {
-        if ($timer.Elapsed.TotalSeconds -gt 15) { throw "Expected $ExpectedMissing missing launchers" }
-    }
-    if ($ExpectedMissing -eq 3) {
-        $path = Find-Control ([ControlType]::Text) '*codex.cmd'
-        if (!$path.Current.Name.EndsWith($launcher, [StringComparison]::OrdinalIgnoreCase)) { throw 'Wrong launcher path' }
+    do {
+        $rows = @{}
+        foreach ($item in $list.FindAll([TreeScope]::Descendants, $items)) {
+            $names = @($item.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+            if ($names.Count) { $rows[$names[0]] = $names }
+        }
+        $ready = $rows.Count -eq 4
+        foreach ($name in 'Codex','OpenCode','Freehand','Claude Code') {
+            $row = $rows[$name]
+            if ($name -eq 'Codex' -and $ExpectedCodex) {
+                $ready = $ready -and $row -contains 'Found on PATH' -and $row -like "*$ExpectedCodex"
+            } else {
+                $ready = $ready -and $row -contains 'Not found on PATH'
+            }
+        }
+    } until ($ready -or $timer.Elapsed.TotalSeconds -gt 15)
+    if (!$ready) {
+        $list.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition) | ForEach-Object {
+            Write-Host $_.Current.ControlType.ProgrammaticName $_.Current.Name
+        }
+        throw 'Unexpected launcher evidence'
     }
     if (Test-Path -LiteralPath "$launcher.executed") { throw 'Launcher discovery ran the fixture' }
     Invoke-Button 'Done'
@@ -96,7 +112,7 @@ try {
     $gitBin = Split-Path (Get-Command git.exe).Source
     $basePath = "$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
     Start-AgentDesk "$tools;$basePath"
-    Check-Launchers 3
+    Check-Launchers $launcher
     Write-Host 'WebView2: discovered synthetic codex.cmd before opening a worktree without executing it.'
     (Field 'Git worktree folder').SetValue($repo)
     Invoke-Button 'Open worktree'
@@ -128,7 +144,7 @@ try {
     Invoke-Button 'coast main'
     $null = Field 'Request draft' $message
     Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
-    Check-Launchers 4
+    Check-Launchers $null
     Write-Host 'WebView2: all four launchers missing with the fixture directory off the app PATH.'
 } finally {
     if ($app -and !$app.HasExited) {
