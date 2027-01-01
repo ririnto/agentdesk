@@ -3,7 +3,7 @@
 use std::num::{NonZeroU8, NonZeroU64, NonZeroUsize};
 use std::{collections::HashSet, fmt, ptr};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ExecutionBoundary<'a> {
     /// Versioned identity of the sandbox, fixture setup, permissions, audit and approvals.
     pub policy: &'a str,
@@ -13,7 +13,7 @@ pub struct ExecutionBoundary<'a> {
     pub memory_limit_bytes: NonZeroU64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EvaluationScope<'a> {
     pub model_revision: &'a str,
     pub effort: &'a str,
@@ -29,7 +29,7 @@ pub enum BlindArm {
     B,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EvaluationPlan<'a> {
     pub id: &'a str,
     pub scope: EvaluationScope<'a>,
@@ -63,7 +63,7 @@ impl EvaluationPlan<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Gates {
     pub minimum_fixtures: NonZeroUsize,
     pub minimum_wall_time_improvement_percent: NonZeroU8,

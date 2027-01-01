@@ -62,7 +62,20 @@ This is not authenticated distributed grading or protection against arbitrary
 encoded labels.
 The pinned in-process plan, source, fixture commit, revealed order, grade
 and measured local elapsed time are retained after complete review.
-Interrupted batches fail closed; durable partial receipts remain future work.
+Interrupted batches fail closed. To preserve partial measurements, pass
+`-- --record <new-directory>` to the example below. Choose a new directory
+under a private coordinator-owned parent. The runner refuses to reuse one.
+It writes the plan and slot matrix to `progress.json` before dispatch and
+atomically replaces that file after each measured slot. Checkpoint writes
+are outside each timed trial. A controlled stop records the reason in
+`stopped` when storage is available. After a crash, inspect the last complete
+file. A null measurement means no result was published for that slot, not
+that the slot ran for zero time. A null `stopped` does not prove completion.
+
+Keep the checkpoint private. It contains fixture order and timings but not
+the arm assignment, source, grades or checkout paths. It cannot resume a
+batch, unblind it or qualify a strategy. Only the final graded report on
+standard output reveals the assignment.
 Model usage, cost, tool calls and peak memory are unavailable, not zero.
 The synthetic policy label identifies the local fixture workflow, not an
 enforced production sandbox or memory budget.

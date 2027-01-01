@@ -2,6 +2,7 @@
 
 use crate::execution::{
     BlindArm, Evaluation, EvaluationPlan, EvaluationScope, ExecutionBoundary, Gates, TrialOutcome,
+    TrialSlot,
 };
 use std::num::NonZero;
 use std::{
@@ -13,7 +14,7 @@ use std::{
 };
 
 pub const MODEL: &str = "synthetic-fake-provider@1";
-pub const RUNNER: &str = "synthetic-worktree@2";
+pub const RUNNER: &str = "synthetic-worktree@3";
 pub const STRUCTURED: &str = "synthetic-structured@1";
 pub const SHELL: &str = "synthetic-bash@1";
 pub const POLICY: &str = "synthetic-local-fixture@1";
@@ -105,7 +106,7 @@ pub enum SyntheticHarness {
     ShellFirst,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Verification {
     Passed,
     AssertionFailed,
@@ -114,8 +115,10 @@ pub enum Verification {
     DeadlineExceeded,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub enum TrialError {
+    Storage,
+    DeadlineExceeded,
     InvalidPlan,
     SetupUnavailable,
     Incomplete,
@@ -156,6 +159,22 @@ pub struct SyntheticRow {
     pub model_cost_micros: Option<u64>,
     pub model_tool_calls: Option<u64>,
     pub peak_memory_bytes: Option<u64>,
+}
+
+impl SyntheticRow {
+    pub fn measurement(&self) -> serde_json::Value {
+        serde_json::json!({
+            "commit": self.fixture_commit,
+            "baseline": self.artifact.baseline,
+            "verification": self.artifact.verification,
+            "edit_ns": self.edit_elapsed.as_nanos(),
+            "elapsed_ns": self.elapsed.as_nanos(),
+            "tokens": self.model_tokens,
+            "cost_micros": self.model_cost_micros,
+            "tool_calls": self.model_tool_calls,
+            "peak_memory_bytes": self.peak_memory_bytes,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -213,9 +232,10 @@ pub fn outcome(artifact: &BlindArtifact) -> TrialOutcome {
 pub fn run<'a>(
     plan: &'a EvaluationPlan<'a>,
     shell_first: BlindArm,
+    output: Option<&Path>,
 ) -> Result<SyntheticBatch<'a>, TrialError> {
     let root = tempfile::tempdir().map_err(|_| TrialError::SetupUnavailable)?;
-    run_with(plan, shell_first, root, |_, source| {
+    run_with(plan, shell_first, root, output, |_, source| {
         Some((source.to_owned(), POLICY))
     })
 }
@@ -224,7 +244,8 @@ fn run_with<'a>(
     plan: &'a EvaluationPlan<'a>,
     shell_first: BlindArm,
     root: tempfile::TempDir,
-    mut fake: impl FnMut(SyntheticHarness, &str) -> Option<(String, &'static str)>,
+    output: Option<&Path>,
+    fake: impl FnMut(SyntheticHarness, &str) -> Option<(String, &'static str)>,
 ) -> Result<SyntheticBatch<'a>, TrialError> {
     if plan.validate().is_err()
         || plan.scope.model_revision != MODEL
@@ -237,6 +258,50 @@ fn run_with<'a>(
     {
         return Err(TrialError::InvalidPlan);
     }
+    let evaluation = Evaluation::new(plan, shell_first);
+    if let Some(directory) = output {
+        fs::create_dir(directory).map_err(|_| TrialError::Storage)?;
+    }
+    let checkpoint = |rows: &[SyntheticRow], stopped: Option<&TrialError>| {
+        let Some(directory) = output else {
+            return Ok(());
+        };
+        use serde_json::json;
+        let slots: Vec<_> = evaluation
+            .slots()
+            .map(|slot| {
+                let measurement = rows.get(slot.ordinal).map(SyntheticRow::measurement);
+                json!({"fixture":slot.fixture,"ordinal":slot.ordinal,"measurement":measurement})
+            })
+            .collect();
+        crate::persist(
+            &directory.join("progress.json"),
+            &json!({"plan":plan,"slots":slots,"stopped":stopped}),
+        )
+        .map_err(|_| TrialError::Storage)
+    };
+    let mut rows = Vec::new();
+    checkpoint(&rows, None)?;
+    let result = dispatch(plan, shell_first, evaluation.slots(), root, fake, |row| {
+        rows.push(row);
+        checkpoint(&rows, None)
+    });
+    if let Err(problem) = result {
+        checkpoint(&rows, Some(&problem))?;
+        return Err(problem);
+    }
+    rows.sort_by(|a, b| a.artifact.id.cmp(&b.artifact.id));
+    Ok(SyntheticBatch { plan, rows })
+}
+
+fn dispatch<'a>(
+    plan: &EvaluationPlan<'_>,
+    shell_first: BlindArm,
+    schedule: impl Iterator<Item = TrialSlot<'a>>,
+    root: tempfile::TempDir,
+    mut fake: impl FnMut(SyntheticHarness, &str) -> Option<(String, &'static str)>,
+    mut measured: impl FnMut(SyntheticRow) -> Result<(), TrialError>,
+) -> Result<(), TrialError> {
     let runner = Runner {
         runtime: tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -263,10 +328,8 @@ fn run_with<'a>(
         );
         fixtures.insert(fixture_id, (repository, commit, specification, baseline));
     }
-    let evaluation = Evaluation::new(plan, shell_first);
-    let mut rows = Vec::new();
     let mut slots = Vec::new();
-    for slot in evaluation.slots() {
+    for slot in schedule {
         let started = Instant::now();
         let (&fixture_id, (repository, commit, specification, baseline)) = fixtures
             .get_key_value(slot.fixture)
@@ -329,7 +392,7 @@ fn run_with<'a>(
             verification,
         };
         let elapsed = started.elapsed();
-        rows.push(SyntheticRow {
+        measured(SyntheticRow {
             grade: outcome(&artifact),
             artifact,
             fixture_commit: commit.clone(),
@@ -344,11 +407,10 @@ fn run_with<'a>(
             model_cost_micros: None,
             model_tool_calls: None,
             peak_memory_bytes: None,
-        });
+        })?;
         slots.push(directory);
     }
-    rows.sort_by(|a, b| a.artifact.id.cmp(&b.artifact.id));
-    Ok(SyntheticBatch { plan, rows })
+    Ok(())
 }
 
 fn leaks_label(source: &str) -> bool {
@@ -431,7 +493,7 @@ impl Runner {
         started: Instant,
     ) -> Result<(), TrialError> {
         if started.elapsed() >= self.limit {
-            return Err(TrialError::Incomplete);
+            return Err(TrialError::DeadlineExceeded);
         }
         match harness {
             SyntheticHarness::Structured => fs::write(worktree.join("candidate.rs"), candidate)
@@ -461,7 +523,7 @@ impl Runner {
                 );
                 match self.wait(command, started) {
                     Ok(Some(status)) if status.success() => Ok(()),
-                    Ok(None) => Err(TrialError::Incomplete),
+                    Ok(None) => Err(TrialError::DeadlineExceeded),
                     _ => Err(TrialError::SetupUnavailable),
                 }
             }
@@ -546,7 +608,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir_in(parent.path()).unwrap();
         let root_path = root.path().to_owned();
-        let batch = run_with(&plan, BlindArm::B, root, |_, source| {
+        let batch = run_with(&plan, BlindArm::B, root, None, |_, source| {
             Some((source.into(), POLICY))
         })
         .unwrap();
@@ -701,21 +763,59 @@ mod tests {
         let mut plan = plan();
         plan.scope.model_revision = "external-model";
         assert!(matches!(
-            run(&plan, BlindArm::A),
+            run(&plan, BlindArm::A, None),
             Err(TrialError::InvalidPlan)
         ));
         plan.scope.model_revision = MODEL;
         plan.scope.boundary.policy = "other-policy";
         assert!(matches!(
-            run(&plan, BlindArm::A),
+            run(&plan, BlindArm::A, None),
             Err(TrialError::InvalidPlan)
         ));
         plan.scope.boundary.policy = POLICY;
         plan.fixtures = &["bug-fix@1", "feature@1", "feature@1"];
         assert!(matches!(
-            run(&plan, BlindArm::A),
+            run(&plan, BlindArm::A, None),
             Err(TrialError::InvalidPlan)
         ));
+    }
+
+    #[test]
+    fn interrupted_matrix_keeps_completed_measurements_without_revealing_assignments() {
+        let plan = plan();
+        let parent = tempfile::tempdir().unwrap();
+        let output = parent.path().join("experiment");
+        let mut remaining = 1;
+        let result = run_with(
+            &plan,
+            BlindArm::A,
+            tempfile::tempdir().unwrap(),
+            Some(&output),
+            |_, source| {
+                if remaining == 0 {
+                    return None;
+                }
+                remaining -= 1;
+                Some((source.into(), POLICY))
+            },
+        );
+        assert!(matches!(result, Err(TrialError::Incomplete)));
+        let file = output.join("progress.json");
+        let before = fs::read(&file).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&before).unwrap();
+        assert_eq!(record["stopped"], "Incomplete");
+        let slots = record["slots"].as_array().unwrap();
+        assert_eq!(slots.len(), 12);
+        let measurement = &slots[0]["measurement"];
+        assert_eq!(measurement["verification"], "Passed");
+        assert!(measurement["elapsed_ns"].as_u64().unwrap() > 0);
+        assert!(measurement.get("harness").is_none() && measurement.get("grade").is_none());
+        assert!(slots[1..].iter().all(|slot| slot["measurement"].is_null()));
+        assert!(matches!(
+            run(&plan, BlindArm::B, Some(&output)),
+            Err(TrialError::Storage)
+        ));
+        assert_eq!(fs::read(file).unwrap(), before);
     }
 
     #[test]
@@ -728,7 +828,7 @@ mod tests {
         ] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().to_owned();
-            let result = run_with(&plan, BlindArm::A, root, |_, source| match fault {
+            let result = run_with(&plan, BlindArm::A, root, None, |_, source| match fault {
                 0 => Some((format!("{source}\n// {STRUCTURED}"), POLICY)),
                 1 => None,
                 _ => Some((source.into(), "other-policy")),
@@ -746,6 +846,7 @@ mod tests {
                 &plan,
                 BlindArm::A,
                 tempfile::tempdir().unwrap(),
+                None,
                 |_, source| {
                     Some((
                         if source == fixture("bug-fix@1").candidate {

@@ -12,7 +12,13 @@ fn main() -> Result<(), TrialError> {
     } else {
         BlindArm::B
     };
-    let batch = synthetic_trials::run(&plan, shell)?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let directory = match args.as_slice() {
+        [] => None,
+        [flag, path] if flag == "--record" => Some(std::path::Path::new(path)),
+        _ => return Err(TrialError::InvalidPlan),
+    };
+    let batch = synthetic_trials::run(&plan, shell, directory)?;
     let grades = batch
         .artifacts()
         .map(|artifact| BlindGrade {
@@ -25,25 +31,16 @@ fn main() -> Result<(), TrialError> {
         .rows
         .iter()
         .map(|row| {
-            json!({
-                "ordinal": row.ordinal,
-                "arm": format!("{:?}",row.arm),
-                "harness": match row.harness {
-                    SyntheticHarness::ShellFirst => plan.scope.shell_first_revision,
-                    SyntheticHarness::Structured => plan.scope.structured_revision,
-                },
-                "fixture": row.artifact.fixture,
-                "commit": row.fixture_commit,
-                "baseline": format!("{:?}",row.artifact.baseline),
-                "verification": format!("{:?}",row.artifact.verification),
-                "grade": format!("{:?}",row.grade),
-                "edit_ns": row.edit_elapsed.as_nanos(),
-                "elapsed_ns": row.elapsed.as_nanos(),
-                "tokens": row.model_tokens,
-                "cost_micros": row.model_cost_micros,
-                "tool_calls": row.model_tool_calls,
-                "peak_memory_bytes": row.peak_memory_bytes,
-            })
+            let mut result = row.measurement();
+            result["ordinal"] = json!(row.ordinal);
+            result["arm"] = json!(format!("{:?}", row.arm));
+            result["harness"] = json!(match row.harness {
+                SyntheticHarness::ShellFirst => plan.scope.shell_first_revision,
+                SyntheticHarness::Structured => plan.scope.structured_revision,
+            });
+            result["fixture"] = json!(row.artifact.fixture);
+            result["grade"] = json!(format!("{:?}", row.grade));
+            result
         })
         .collect();
     println!(
