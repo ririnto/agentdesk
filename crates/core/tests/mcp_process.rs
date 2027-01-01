@@ -238,6 +238,87 @@ async fn refuses_ambiguous_legacy_callbacks_and_invalidates_changed_tools() {
 }
 
 #[tokio::test]
+async fn reconnect_retires_a_failed_group_without_replay_or_transferring_grants() {
+    let mut f = Fixture::new("modern", true).await;
+    let (a, b) = f.pair().await;
+    let mut third = f.b.clone();
+    third.project = Some(third.workspace.clone());
+    let revision = f.broker.list(&third)[0].revision.clone();
+    let other = f
+        .broker
+        .connect(&third, "fixture", &revision)
+        .await
+        .unwrap();
+    f.broker
+        .grant(&third, &other, ["measure".into()].into())
+        .unwrap();
+    let survivor = text(f.call(&third, &other, "pid")).await;
+    let mut held = f.call(&f.b, &b, "hold");
+    progress(&mut held).await;
+    assert!(f.call(&f.a, &a, "crash").result().await.is_err());
+    assert!(held.result().await.is_err());
+    assert!(f.broker.list(&f.b)[0].connection.as_ref().unwrap().closed);
+    let fresh = f.broker.connect(&f.b, "fixture", &revision).await.unwrap();
+    assert_eq!(f.events("start").len(), 3);
+    assert_eq!(f.events("tools/call").len(), 3);
+    assert!(f.broker.list(&f.a)[0].connection.is_none());
+    assert!(matches!(f.broker.agent(&f.a, &a), Err(Problem::Denied)));
+    assert!(matches!(f.broker.agent(&f.b, &b), Err(Problem::Denied)));
+    assert!(matches!(
+        f.broker.call(&f.b, &fresh, "measure", Default::default()),
+        Err(Problem::Denied)
+    ));
+    let joined = f.broker.connect(&f.a, "fixture", &revision).await.unwrap();
+    assert_eq!(f.events("start").len(), 3);
+    assert_eq!(
+        f.broker.list(&f.a)[0]
+            .connection
+            .as_ref()
+            .unwrap()
+            .consumers,
+        2
+    );
+    f.broker
+        .grant(&f.a, &joined, ["measure".into()].into())
+        .unwrap();
+    f.broker.end(&f.b).await;
+    assert_ne!(text(f.call(&f.a, &joined, "pid")).await, survivor);
+    f.broker.end(&f.a).await;
+    assert_eq!(text(f.call(&third, &other, "pid")).await, survivor);
+    f.broker.end(&third).await;
+    assert_eq!(f.events("eof").len(), 2);
+}
+
+#[tokio::test]
+async fn retries_only_interrupted_shared_inventory_once() {
+    let mut f = Fixture::new("exit-once", true).await;
+    let (a, b) = f.pair().await;
+    assert_eq!(f.events("start").len(), 2);
+    assert_eq!(
+        text(f.call(&f.a, &a, "pid")).await,
+        text(f.call(&f.b, &b, "pid")).await
+    );
+    f.broker.end(&f.a).await;
+    f.broker.end(&f.b).await;
+    for (era, shared, starts) in [
+        ("always-exit", true, 2),
+        ("always-exit", false, 1),
+        ("refuse", true, 1),
+        ("future", true, 1),
+    ] {
+        let mut f = Fixture::new(era, shared).await;
+        let revision = f.broker.list(&f.a)[0].revision.clone();
+        assert_eq!(
+            f.broker.connect(&f.a, "fixture", &revision).await,
+            Err(Problem::Unavailable)
+        );
+        assert!(f.broker.list(&f.a)[0].connection.is_none());
+        assert_eq!(f.events("start").len(), starts, "{era}");
+        assert!(f.events("tools/call").is_empty());
+    }
+}
+
+#[tokio::test]
 async fn crashes_never_replay_or_downgrade_on_unsupported_discovery() {
     let mut f = Fixture::new("modern", true).await;
     let (a, b) = f.pair().await;
@@ -258,6 +339,21 @@ async fn crashes_never_replay_or_downgrade_on_unsupported_discovery() {
         Err(Problem::Unavailable)
     );
     assert!(f.events("initialize").is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interrupted_inventory_does_not_restart_in_a_replaced_directory() {
+    let mut f = Fixture::new("modern", true).await;
+    f.define("replace-directory", ProcessMode::Shared { directory: None })
+        .await;
+    let revision = f.broker.list(&f.a)[0].revision.clone();
+    assert_eq!(
+        f.broker.connect(&f.a, "fixture", &revision).await,
+        Err(Problem::Stale)
+    );
+    assert!(f.root.path().join("build-previous").is_dir());
+    assert_eq!(f.events("start").len(), 1);
 }
 
 #[cfg(unix)]

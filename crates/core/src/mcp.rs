@@ -17,7 +17,7 @@ use invocation::Routing;
 pub use invocation::{Invocation, Progress};
 pub use native::{Outcome, Provider, RunView, relay_if_requested};
 use rmcp::{
-    ClientLifecycleMode, ClientServiceExt, RoleClient,
+    ClientLifecycleMode, ClientServiceExt, RoleClient, ServiceError,
     model::{CallToolRequestParams, ProtocolVersion},
     service::RunningService,
     transport::{
@@ -75,6 +75,12 @@ struct Upstream {
     protocol: String,
 }
 impl Upstream {
+    fn matches(&self, wanted: Option<&ProcessKey>) -> bool {
+        self.key
+            .as_ref()
+            .zip(wanted)
+            .is_some_and(|(key, wanted)| key.matches(wanted))
+    }
     fn closed(&self) -> bool {
         self.client.is_closed() || self.client.service().invalidated.is_cancelled()
     }
@@ -314,6 +320,54 @@ impl Server {
             }
         }
     }
+    async fn discover(
+        &self,
+        s: &Session,
+        key: Option<ProcessKey>,
+    ) -> Result<Arc<Upstream>, Problem> {
+        let mut retry = key.as_ref();
+        loop {
+            let client = self.open(s, key.as_ref()).await?;
+            let info = client.peer_info().ok_or(Problem::Unavailable)?;
+            if info.capabilities.tools.is_none() {
+                return Err(Problem::Unavailable);
+            }
+            let page = match client.list_tools(None).await {
+                Ok(page) => page,
+                Err(ServiceError::TransportClosed) => {
+                    let original = retry.take().ok_or(Problem::Unavailable)?;
+                    let current = self.process_key(s)?.ok_or(Problem::Stale)?;
+                    if !original.matches(&current) {
+                        return Err(Problem::Stale);
+                    }
+                    continue;
+                }
+                Err(_) => return Err(Problem::Unavailable),
+            };
+            let protocol = info.protocol_version.to_string();
+            if page.next_cursor.is_some() || page.tools.len() > 256 {
+                return Err(Problem::Limit);
+            }
+            let mut tools = BTreeMap::new();
+            let mut inventory = page.tools;
+            let checkout_selection =
+                codegraph::prepare(&self.endpoint, info.server_info.as_ref(), &mut inventory)?;
+            for tool in inventory {
+                if !safe_identifier(&tool.name)
+                    || tools.insert(tool.name.to_string(), tool).is_some()
+                {
+                    return Err(Problem::Invalid);
+                }
+            }
+            return Ok(Arc::new(Upstream {
+                client,
+                checkout_selection,
+                tools,
+                key,
+                protocol,
+            }));
+        }
+    }
 }
 impl Broker {
     fn effective(&self, s: &Session, name: &str) -> Option<&Server> {
@@ -343,7 +397,11 @@ impl Broker {
                         allowed: l.grants.keys().cloned().collect(),
                         closed: l.upstream.closed(),
                         protocol: l.upstream.protocol.clone(),
-                        consumers: Arc::strong_count(&l.upstream),
+                        consumers: self
+                            .leases
+                            .values()
+                            .filter(|other| Arc::ptr_eq(&other.upstream, &l.upstream))
+                            .count(),
                     });
                 let transport = match server.endpoint {
                     Definition::Disabled => None,
@@ -432,69 +490,38 @@ impl Broker {
             .effective(s, name)
             .filter(|server| server.revision == revision)
             .ok_or(Problem::Stale)?;
-        if self
-            .leases
-            .values()
-            .any(|l| l.session == *s && l.name == name)
-        {
-            return Err(Problem::Stale);
+        let key = server.process_key(s)?;
+        let mut retired = Vec::new();
+        let mut shared = None;
+        for (id, lease) in &self.leases {
+            if lease.revision != revision {
+                continue;
+            }
+            let own = lease.session == *s;
+            if !own && !lease.upstream.matches(key.as_ref()) {
+                continue;
+            }
+            if lease.upstream.closed() {
+                retired.push(id.clone());
+            } else if own {
+                return Err(Problem::Stale);
+            } else {
+                shared = Some(Arc::clone(&lease.upstream));
+            }
+        }
+        for id in retired {
+            self.release(&id).await;
         }
         if self.leases.len() >= 64 {
             return Err(Problem::Limit);
         }
-        let key = server.process_key(s)?;
-        let shared = key.as_ref().and_then(|wanted| {
-            self.leases.values().find(|l| {
-                l.upstream
-                    .key
-                    .as_ref()
-                    .is_some_and(|key| key.matches(wanted))
-            })
-        });
-        let upstream = if let Some(lease) = shared {
-            if lease.upstream.closed() {
-                return Err(Problem::Stale);
-            }
-            Arc::clone(&lease.upstream)
+        let upstream = if let Some(shared) = shared {
+            shared
         } else {
-            timeout(DEADLINE * 2, async {
-                let client = server.open(s, key.as_ref()).await?;
-                let info = client.peer_info().ok_or(Problem::Unavailable)?;
-                if info.capabilities.tools.is_none() {
-                    return Err(Problem::Unavailable);
-                }
-                let protocol = info.protocol_version.to_string();
-                let page = client
-                    .list_tools(None)
-                    .await
-                    .map_err(|_| Problem::Unavailable)?;
-                if page.next_cursor.is_some() || page.tools.len() > 256 {
-                    return Err(Problem::Limit);
-                }
-                let mut tools = BTreeMap::new();
-                let mut inventory = page.tools;
-                let checkout_selection = codegraph::prepare(
-                    &server.endpoint,
-                    info.server_info.as_ref(),
-                    &mut inventory,
-                )?;
-                for tool in inventory {
-                    if !safe_identifier(&tool.name)
-                        || tools.insert(tool.name.to_string(), tool).is_some()
-                    {
-                        return Err(Problem::Invalid);
-                    }
-                }
-                Ok(Arc::new(Upstream {
-                    client,
-                    checkout_selection,
-                    tools,
-                    key,
-                    protocol,
-                }))
-            })
-            .await
-            .map_err(|_| Problem::Timeout)??
+            let server = self.effective(s, name).ok_or(Problem::Stale)?;
+            timeout(DEADLINE * 2, server.discover(s, key))
+                .await
+                .map_err(|_| Problem::Timeout)??
         };
         let checkout = upstream
             .checkout_selection

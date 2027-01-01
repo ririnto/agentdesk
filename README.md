@@ -128,6 +128,9 @@ Sharing a definition does not start the server. Each session must connect and
 approve its own tools before calling them. The panel reports whether a call
 succeeded without displaying its output.
 
+New STDIO definitions default to sharing one process in this worktree.
+After a crash, **Reconnect** starts discovery without restoring permissions
+or repeating calls. Other sessions can then join the new process.
 For a stateful STDIO server, choose an isolated process unless the sessions
 can safely share its state. To share a child between linked worktrees, use a
 project definition with a common working directory. Closing a worktree ends

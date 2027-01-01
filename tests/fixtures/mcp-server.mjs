@@ -1,4 +1,5 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const [, , trace, era = 'modern'] = process.argv;
@@ -11,6 +12,7 @@ const cached = {resultType:'complete', cacheScope:'private', ttlMs:0};
 let pending;
 let cancelled;
 let waiter;
+const first = !existsSync(trace);
 record({event:'start', inherited:Boolean(process.env.AGENTDESK_FIXTURE_HEAD)});
 for await (const line of createInterface({input:process.stdin})) {
   const {id, method, params, error} = JSON.parse(line);
@@ -18,7 +20,7 @@ for await (const line of createInterface({input:process.stdin})) {
   switch (method) {
     case 'server/discover':
       if (era === 'legacy' || era === 'cwd-only') send({id,error:{code:-32602,message:'Initialize first'}});
-      else send({id,result:{...cached, capabilities, supportedVersions:[era === 'modern' ? version : '2099-01-01']}});
+      else send({id,result:{...cached, capabilities, supportedVersions:[era === 'future' ? '2099-01-01' : version]}});
       break;
     case 'initialize': {
       const serverInfo = era === 'cwd-only' ? {name:'codegraph',version:'1.6.7'} : {name:'fixture',version:'1'};
@@ -26,6 +28,18 @@ for await (const line of createInterface({input:process.stdin})) {
       break;
     }
     case 'tools/list':
+      if (era === 'replace-directory' && first) {
+        const cwd = process.cwd();
+        if (cwd !== join(realpathSync(dirname(trace)), 'build')) throw new Error('Expected the disposable build folder');
+        renameSync(cwd, `${cwd}-previous`);
+        mkdirSync(cwd);
+        process.exit(1);
+      }
+      if (era === 'always-exit' || (era === 'exit-once' && first)) process.exit(1);
+      if (era === 'refuse') {
+        send({id,error:{code:-32603,message:'Inventory refused'}});
+        break;
+      }
       send({id,result:{...cached, tools:[{name:'measure',inputSchema:{type:'object'}}]}});
       break;
     case 'resources/list':
