@@ -66,7 +66,7 @@ func checkpoint(_ label: String) {
   fflush(stdout)
   guard readLine() == "continue" else { fail("coordinator stopped") }
 }
-if phase == "renderer" {
+if phase == "renderer" || phase == "frames" {
   requireDraft("Saved outline")
   checkpoint("ready")
   guard let target = NSRunningApplication(processIdentifier: pid),
@@ -77,14 +77,17 @@ if phase == "renderer" {
       find({ CFEqual($0, item) && attr($0, "AXFocused") as? Bool == true }) != nil
     else { fail("Control did not take keyboard focus") }
   }
-  func space() {
+  func space() -> UInt64 {
     guard !target.isActive else { fail("Test app took foreground activation") }
+    var start: UInt64 = 0
     for down in [true, false] {
       guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)
       else { fail("Cannot create Space event") }
       event.flags = []
+      if down { start = mach_absolute_time() }
       event.postToPid(pid)
     }
+    return start
   }
   let preference = CommandLine.arguments[4]
   let backend = preference == "Off" ? "SVG" : "WebGL 2"
@@ -100,12 +103,31 @@ if phase == "renderer" {
   guard nodes.count == 8, let main = nodes["coast main"] else {
     fail("incomplete topology: \(nodes.keys)")
   }
-  let clock = ProcessInfo.processInfo
+  #if WINDOW_FRAMES
+    guard let review = nodes["review verify"] else { fail("Missing review worktree") }
+    let frames = WindowFrames()
+    frames.start(target: target)
+    press(main)
+    requireDraft("coast default")
+    focus(main)
+    frames.expect(main)
+    press(review)
+    requireDraft("Saved outline")
+  #endif
   focus(main)
-  let start = clock.systemUptime
-  space()
-  requireDraft("coast default")
-  let selection = (clock.systemUptime - start) * 1000
+  #if WINDOW_FRAMES
+    let selection = frames.measure("topology", key: space)
+    requireDraft("coast default")
+  #else
+    func accessible(_ verify: () -> Void) -> Double {
+      let clock = ProcessInfo.processInfo
+      let start = clock.systemUptime
+      _ = space()
+      verify()
+      return (clock.systemUptime - start) * 1000
+    }
+    let selection = accessible { requireDraft("coast default") }
+  #endif
   press(control("AXButton", "Refresh"))
   press(control("AXDisclosureTriangle", "Activity timeline"))
   _ = control("AXStaticText", "Worktree opened")
@@ -121,6 +143,11 @@ if phase == "renderer" {
     else { fail("missing filter \(name)") }
     return item
   }
+  #if WINDOW_FRAMES
+    press(filter("Git"))
+    _ = control("AXStaticText", "Seed")
+    frames.expect(control("AXStaticText", "Sample 7"))
+  #endif
   let workspace = filter("Workspace")
   press(workspace)
   guard
@@ -132,19 +159,33 @@ if phase == "renderer" {
     fail("Git rows still visible in workspace filter")
   }
   focus(filter("Git"))
-  let before = clock.systemUptime
-  space()
-  _ = control("AXStaticText", "Seed")
-  let timeline = (clock.systemUptime - before) * 1000
+  #if WINDOW_FRAMES
+    let timeline = frames.measure("timeline", key: space)
+    frames.stop()
+    _ = control("AXStaticText", "Seed")
+  #else
+    let timeline = accessible { _ = control("AXStaticText", "Seed") }
+  #endif
   for i in 1...7 { _ = control("AXStaticText", "Sample \(i)") }
-  checkpoint("loaded")
+  if phase == "renderer" { checkpoint("loaded") }
   press(control("AXCheckBox", "review verify"))
   requireDraft("Saved outline")
+  #if WINDOW_FRAMES
+    let prefix = "Canvas evidence: "
+    guard let report = find({ text($0, "AXValue").hasPrefix(prefix) }) else {
+      fail("Missing context observer")
+    }
+    let canvas = String(text(report, "AXValue").dropFirst(prefix.count))
+  #endif
   press(control("AXPopUpButton", "Settings"))
   guard text(control("AXPopUpButton", "Hardware acceleration"), "AXValue") == preference else {
     fail("unexpected preference")
   }
-  print(selection, timeline, backend.replacingOccurrences(of: " ", with: ""))
+  #if WINDOW_FRAMES
+    print(selection.ms, timeline.ms, selection.gap, timeline.gap, canvas)
+  #else
+    print(selection, timeline, backend.replacingOccurrences(of: " ", with: ""))
+  #endif
 } else if phase == "blank" {
   let settings = control("AXPopUpButton", "Settings")
   checkpoint("ready")

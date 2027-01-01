@@ -328,8 +328,10 @@ replaying them or exposing call arguments in the compressed record.
   closes the process, reopens the installed app without the synthetic PATH
   entry and checks both drafts and the missing launchers.
 
-Physical IME composition, screen reader use, hardware rendering, and interactive
-installer dialogs remain unverified.
+The [macOS window-frame comparison](docs/window-frames.md) covers the
+WebGL draw path and rendered changes on one Apple silicon Mac. Physical IME
+composition, screen reader use, physical display latency, Windows and Linux
+hardware rendering, and interactive installer dialogs remain unverified.
 Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
 windows, restart persistence, and worktree selection without WebGL2.
@@ -412,6 +414,11 @@ include background event dispatch, accessibility traversal and polling,
 not physical key or display presentation times. Ready text can take most
 of a short interval to locate. WebKit may composite on the GPU even in Off mode.
 Neither the backend label nor a GPU process proves hardware presentation.
+
+To measure changed window pixels instead of accessibility discovery, follow
+the [frame course](docs/window-frames.md) **before building**. It requires
+an additional observer in the disposable copy and existing window capture
+access. It does not modify the production app or its permissions.
 
 ## Architecture
 
