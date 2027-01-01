@@ -68,10 +68,10 @@ fn catalog_fixture() -> io::Result<u16> {
                             json!({"cwds":[],"marketplaceKinds":["local"],"forceRefetch":false})
                         );
                         socket.send(Message::Text(json!({"id":2,"result":{"marketplaces":[{"name":"local","path":std::env::temp_dir().join("fixture-private-marker"),"plugins":[{
-                        "id":"review@local","name":"review","version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,
+                        "id":"review@local","name":"review","eligiblePlanTypes":["fixture-private-marker","team"],"version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":true,"installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"
                     },{
-                        "id":"notes@local","name":"notes","version":"3.0.0","localVersion":"3.0.0","installed":true,"enabled":true,
+                        "id":"notes@local","name":"notes","shareContext":{"remotePluginId":"fixture-private-marker","remoteVersion":"3.0.0"},"version":"3.0.0","localVersion":"3.0.0","installed":true,"enabled":true,
                         "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":false,"installPolicySource":"IMPLICIT_CANONICAL_APP","authPolicy":"ON_USE"
                     },{
                         "id":"unknown@local","name":"unknown","version":null,"localVersion":"1.3.0","installed":true,"installedAt":9223372036854775807i64,"enabled":false,
@@ -98,14 +98,14 @@ fn catalog_fixture() -> io::Result<u16> {
                         request["params"],
                         json!({"marketplacePath":path,"pluginName":name})
                     );
-                    let reported = if name == "notes" {
-                        path.join("other")
+                    let summary = if name == "notes" {
+                        json!({"id":"notes@local","name":"notes","shareContext":{"remotePluginId":"fixture-private-marker","remoteVersion":"3.0.1"},"version":"3.0.0","localVersion":"3.0.0","installed":true,"enabled":true,
+                            "source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":false,"installPolicySource":"IMPLICIT_CANONICAL_APP","authPolicy":"ON_USE"})
                     } else {
-                        path
+                        json!({"id":"review@local","name":"review","eligiblePlanTypes":["team","fixture-private-marker"],"version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":true,"installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"})
                     };
                     socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
-                        "marketplaceName":"local","marketplacePath":reported,
-                        "summary":{"id":format!("{name}@local"),"name":name,"version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":true,"installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"},
+                        "marketplaceName":"local","marketplacePath":path,"summary":summary,
                         "skills":[{"name":"review:inspect","enabled":false,"description":"fixture-private-marker","path":"/fixture-private-marker"}],
                         "mcpServers":["fixture-docs"],"hooks":[{"eventName":"preToolUse","key":"fixture-private-marker"}],"description":"fixture-private-marker"
                     }}}).to_string().into())).unwrap();
