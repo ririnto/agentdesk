@@ -121,3 +121,9 @@ combines classic protection and applicable branch rules. Its observations
 are outside the `Report` transition. Neither a policy observation nor a
 reported head check can issue a typed permit. The reader tests cover changes
 to visibility, account, tree, policy and ref between observations.
+
+[Verified job bindings](../../../../../crates/core/src/github_evidence/verified.rs)
+verify hosted checkout provenance separately from the read-only `inspect`
+result. This is still outside `Queue::record`. The positive replay uses a
+mock attestation verifier, not a claim that the project's existing CI issues
+signed checkout manifests. A real attestation requires a trusted workflow.

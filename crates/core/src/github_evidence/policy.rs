@@ -355,7 +355,7 @@ mod tests {
             let mut value = match endpoint {
                 "user" => json!({"id":1,"login":"reader"}),
                 "repos/sample/desk/pulls/17" => {
-                    json!({"number":17,"head":{"sha":head},"base":{"ref":"release/v1","sha":base,"repo":{"full_name":"sample/desk"}},"state":"open"})
+                    json!({"number":17,"user":{"id":4},"head":{"sha":head},"base":{"ref":"release/v1","sha":base,"repo":{"id":9,"full_name":"sample/desk"}},"state":"open"})
                 }
                 query if query.starts_with("query ") => {
                     json!({"data":{"repository":{"nameWithOwner":"sample/desk","viewerPermission":"ADMIN","ref":{"name":"release/v1","target":{"oid":base},"branchProtectionRule":classic}}}})
