@@ -4,9 +4,11 @@ import type { AuditInterval, DiffPreview, HeadCheckObservation, QueueHistory, Sn
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
-  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence,
+  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence, sessions, openTimeline,
 }: {
   root: string;
+  sessions: NonNullable<Snapshot["managed_mcp"]>["sessions"];
+  openTimeline: (id: string) => void;
   activeChanges: Snapshot["active_changes"];
   checkout: Snapshot["active_checkout"];
   pullIdentity: Snapshot["pull_identity"];
@@ -33,6 +35,17 @@ export function WorktreeEvidence({
       <h2>{text.evidence}</h2>
       <a href="#request-draft">{text.editDraft}</a>
     </div>
+    {sessions.some(session => session.run) && <nav className="worktree-runs" aria-label={text.managed.bySession}>
+      <h3>{text.managed.bySession}</h3>
+      {sessions.map(({id, agent, run}) => run && <button key={run.id} type="button" className="worktree"
+        disabled={!canReadDiff} onClick={() => openTimeline(run.id)}>
+        <strong><bdi>{agent}</bdi> · {id.slice(0,8)}</strong>
+        <span className="run-state" data-state={run.state}>{text.managed.states[run.state]}</span>
+        <span>{text.launcherNames[run.provider]} · {text.managed.timeline}
+          {run.finished_ms !== null && ` · ${run.finished_ms} ms`}</span>
+        {run.finished_ms !== null && run.attached_ms === null && <span>{text.managed.noAttachment}</span>}
+      </button>)}
+    </nav>}
     <details className="checkout-identity">
       <summary>{text.checkoutIdentity}</summary>
       {activeChanges === null ? <p>{text.checkoutNotChecked}</p>

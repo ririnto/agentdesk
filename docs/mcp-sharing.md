@@ -84,6 +84,10 @@ Open **Run timeline** to see host elapsed milliseconds from process launch to
 MCP attachment and the terminal result after cleanup. Only observed events
 appear. Attachment is not evidence of tool invocation or continuing connectivity.
 The timeline shares the latest run's lifetime and writes no additional history.
+In **Workspace**, **Latest runs by session** lists the active worktree's
+latest runs. Select one to open **Sessions** with keyboard focus on its
+timeline. The list omits requests and answers. The session label is not
+a queue assignment, and a run in this worktree is not evidence for a PR.
 Editing the next request or failing a launch check leaves the previous exchange intact. Starting a run replaces it.
 Use **Search sessions and latest runs** to find an agent, provider, state,
 server, submitted request or final answer in this worktree. The filter runs

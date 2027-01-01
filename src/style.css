@@ -421,6 +421,11 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .run-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .88rem; }
 .run-tools code, .run-state { background: var(--selected); color: var(--accent); padding: 3px 7px; border-radius: 6px; }
 .run-state { font-size: .85rem; font-weight: 600; }
+.worktree-runs { display: grid; gap: 6px; margin-block-end: 14px; }
+.worktree-runs h3 { margin: 0; font-size: .95rem; }
+.worktree-runs button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+.worktree-runs .run-state { grid-area: 1 / 2; }
+.worktree-runs span:not(.run-state) { grid-column: 1 / -1; color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .run-state[data-state=completed] { color: light-dark(#166338,#79e3ac); background: light-dark(#e1f7e9,#0e3428); }
 .run-state[data-state=failed], .run-state[data-state=timed_out] { color: var(--error); background: var(--paper); }
 .run-exchange { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }

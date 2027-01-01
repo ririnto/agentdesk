@@ -83,6 +83,7 @@ async function readPluginFile(file: File, format: PluginImportFormat): Promise<P
 function App() {
   const [view, setView] = useState<Snapshot>();
   const [workspaceView, setWorkspaceView] = useState<"workspace" | "sessions" | "skills" | "plugins" | "provider">("workspace");
+  const [linkedRun, setLinkedRun] = useState<string>();
   const [selectionRevision, setSelectionRevision] = useState(0);
   const worktreeStatusId = useId();
   const [folder, setFolder] = useState("");
@@ -208,6 +209,7 @@ function App() {
       }
       const next = await send(request);
       setView(next);
+      if (next.active !== view?.active) setLinkedRun(undefined);
       if (next.active !== view?.active || changingDraft || deletingDraft || request.kind === "save_draft") {
         setDraft(savedDraft(next.workspaces.find(item => item.root === next.active)));
       }
@@ -267,7 +269,7 @@ function App() {
         <button type="button" aria-pressed={workspaceView === "workspace"} disabled={busy || composing}
           onClick={() => setWorkspaceView("workspace")}>{text.workspaceView}</button>
         <button type="button" aria-pressed={workspaceView === "sessions"} disabled={!active || busy || composing}
-          onClick={() => setWorkspaceView("sessions")}>{text.managed.sessions}</button>
+          onClick={() => { setLinkedRun(undefined); setWorkspaceView("sessions"); }}>{text.managed.sessions}</button>
         <button type="button" aria-pressed={workspaceView === "skills"} disabled={!active || busy || composing}
           onClick={() => setWorkspaceView("skills")}>{text.skillsView}</button>
         <button type="button" aria-pressed={workspaceView === "plugins"} disabled={!view || busy || composing}
@@ -454,7 +456,7 @@ function App() {
             clear={() => void update({ kind: "clear_plugin_inventory" })} />
         </Suspense> : active && view ? <>
           {workspaceView === "sessions" ? <Suspense fallback={null}>
-            <ManagedConnections key={active.root} view={view.managed_mcp} text={text} busy={busy || composing} launchers={view.launchers}
+            <ManagedConnections key={active.root} view={view.managed_mcp} initialRun={linkedRun} text={text} busy={busy || composing} launchers={view.launchers}
               check={() => void update({kind:"check_launchers"})} draft={draft}
               send={action => void update({ kind: "manage_mcp", input: { root: active.root, action } })} />
           </Suspense> : workspaceView === "skills" ? <Suspense fallback={null}>
@@ -546,6 +548,7 @@ function App() {
               </dialog>
             </section>
             <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
+              sessions={view.managed_mcp?.sessions ?? []} openTimeline={id => { setLinkedRun(id); setWorkspaceView("sessions"); }}
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
               clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
