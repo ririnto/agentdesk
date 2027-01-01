@@ -12,6 +12,15 @@ The coordinator keeps the mapping between tickets and builds in the audit record
 The writer uses the coordinator identity. Author, builder, coordinator and
 checks observer cannot grade the candidate.
 
+### Local journal audits
+
+In **GitHub pull request identity**, open **Journal history** to replay both
+local journals against the last observed PR head and base. Choose a manual
+check or a recurring interval while the inspector is open. Closing the
+inspector or selecting another candidate stops the timer. These checks
+do not contact GitHub, revalidate signatures, write the queue or grant
+permission to merge. Read GitHub identity again for current remote evidence.
+
 ### Independent review
 
 Use `integration::review::Assignment::issue` on a detached, clean, registered

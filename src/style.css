@@ -155,8 +155,15 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
   overflow-wrap: anywhere;
 }
 .queue-evidence h3 { margin: 0; color: var(--warning); }
+.evidence-path { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 2px; margin-block: 12px; }
+.evidence-path button { text-align: start; border-radius: 2px; font-weight: 500; }
+.evidence-path strong { display: block; font-size: 0.88rem; margin-top: 3px; overflow-wrap: anywhere; }
 .queue-evidence li, .queue-evidence summary { font-weight: 600; }
 .queue-evidence details { margin-block-start: 10px; }
+.journal-audit { display: grid; gap: 8px; padding-block-start: 10px; }
+.journal-audit p { margin: 0; }
+.journal-audit label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.journal-audit time { font-variant-numeric: tabular-nums; }
 .queue-evidence p { color: var(--muted); font-size: 0.9rem; }
 .pull-identity-form { display: grid; gap: 8px; margin-block: 8px; }
 .pull-identity-form label { display: grid; gap: 4px; }

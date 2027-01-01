@@ -119,6 +119,7 @@ pub enum Request {
     ReadCommitDiff { root: String, id: String },
     ObservePullIdentity { input: PullIdentityRequest },
     ClearPullIdentity { root: String },
+    AuditPullHistory { root: String },
     SaveDraft { root: String, text: String },
     CreateSessionDraft { root: String, name: String },
     DuplicateSessionDraft { root: String, draft: SessionDraft },
@@ -539,18 +540,23 @@ impl Desk {
             });
             return Ok(self.snapshot());
         }
-        if let Request::ObservePullIdentity { input } = &request {
-            if self.state.active.as_ref() != Some(&input.root) {
+        if let Request::ObservePullIdentity {
+            input: PullIdentityRequest { root, .. },
+        }
+        | Request::AuditPullHistory { root } = &request
+        {
+            if self.state.active.as_ref() != Some(root) {
                 return Err(Error::UnknownWorkspace);
             }
-            let observation = github_evidence::observe_pull_identity(input);
-            self.queue_history = match (&observation, self.path.parent()) {
-                (PullIdentityObservation::Ready(pull), Some(profile)) => {
+            if let Request::ObservePullIdentity { input } = &request {
+                self.pull_identity = Some(github_evidence::observe_pull_identity(input));
+            }
+            self.queue_history = match (&self.pull_identity, self.path.parent()) {
+                (Some(PullIdentityObservation::Ready(pull)), Some(profile)) => {
                     Some(integration::writer::HistoryView::read(profile, pull))
                 }
                 _ => None,
             };
-            self.pull_identity = Some(observation);
             return Ok(self.snapshot());
         }
         if let Request::ClearPullIdentity { root } = &request {
@@ -592,6 +598,7 @@ impl Desk {
             | Request::ReadStagedPathDiff { .. }
             | Request::ReadCommitDiff { .. }
             | Request::ObservePullIdentity { .. }
+            | Request::AuditPullHistory { .. }
             | Request::ClearPullIdentity { .. } => {
                 unreachable!()
             }

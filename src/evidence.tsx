@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
-  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
+  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
@@ -13,6 +13,7 @@ export function WorktreeEvidence({
   queueHistory: Snapshot["queue_history"];
   readPullIdentity: (repository: string, number: string) => void;
   clearPullIdentity: () => void;
+  auditHistory: () => void;
   activity: WorktreeActivity[];
   locale: string;
   recentCommits: Snapshot["recent_commits"];
@@ -43,7 +44,7 @@ export function WorktreeEvidence({
         </>}
     </details>
     <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
-      read={readPullIdentity} clear={clearPullIdentity} text={text} />
+      read={readPullIdentity} clear={clearPullIdentity} text={text} audit={auditHistory} locale={locale} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -67,11 +68,44 @@ export function WorktreeEvidence({
   </section>;
 }
 
-function IntegrationStatus({ pull, history, text }: {
+type AuditControls = { enabled: boolean; audit: () => void; locale: string; text: Copy };
+
+function JournalAudit({ enabled, audit, locale, text, history }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
+  const [minutes, setMinutes] = useState(0);
+  const run = useEffectEvent(() => { if (enabled) audit(); });
+  useEffect(() => {
+    if (!minutes) return;
+    const timer = window.setInterval(run, minutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [minutes]);
+  const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
+  return <div className="journal-audit">
+    <p>{text.queueObserved}: {text.queueStates[history.observed]}</p>
+    <p>{text.queueSimulation}: {text.queueStates[history.simulation]}</p>
+    <p>{text.historyNote}</p>
+    <label>{text.auditInterval}
+      <select value={minutes} onChange={event => setMinutes(Number(event.currentTarget.value))}>
+        {Object.entries(text.auditIntervals).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    </label>
+    <div className="actions">
+      <button type="button" aria-disabled={!enabled} onClick={() => { if (enabled) audit(); }}>{text.auditNow}</button>
+      {checked && <span>{text.auditLast} <time dateTime={checked.toISOString()}>{checked.toLocaleTimeString(locale)}</time></span>}
+    </div>
+    <p>{text.auditScope}</p>
+  </div>;
+}
+
+function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: AuditControls & {
   pull: Extract<NonNullable<Snapshot["pull_identity"]>, { state: "ready" }>;
   history: Snapshot["queue_history"];
-  text: Copy;
+  open: boolean;
+  policy: () => void;
+  jobs: () => void;
 }) {
+  const {text} = controls;
+  const [expanded, setExpanded] = useState(false);
+  const journal = useRef<HTMLDetailsElement>(null);
   const checks = pull.checks.state === "reported" && !pull.checks.partial ? pull.checks.checks : null;
   const gaps: string[] = [];
   if (!pull.open) gaps.push(text.pullClosed);
@@ -89,30 +123,42 @@ function IntegrationStatus({ pull, history, text }: {
   const skipped = checks?.filter(check => check.conclusion === "skipped").map(check => check.name) ?? [];
   return <section className="queue-evidence" aria-label={text.integrationBlocked}>
     <h3>{text.integrationBlocked}</h3>
+    <nav className="evidence-path" aria-label={text.evidencePath}>
+      <button type="button" onClick={policy}>{text.policyStage}
+        <strong>{pull.rules.state === "reported" ? text.requiredApprovals + ": " + pull.rules.approvals : text.blockPolicy}</strong>
+      </button>
+      <button type="button" onClick={jobs}>{text.jobsStage}
+        <strong>{checks ? text.reportedSuccess(checks.filter(check => check.conclusion === "success").length,checks.length) : text.blockChecks}</strong>
+      </button>
+      {history && <button type="button" onClick={() => {
+        if (!journal.current) return;
+        journal.current.open = true;
+        journal.current.querySelector("summary")?.focus();
+      }}>{text.reviewStage}<strong>{text.queueStates[history.observed]}</strong></button>}
+    </nav>
     {gaps.length > 0 && <ul>{gaps.map(gap => <li key={gap}><bdi>{gap}</bdi></li>)}</ul>}
     {skipped.length > 0 && <p>{text.headCheckConclusion.skipped}: <bdi>{skipped.join(", ")}</bdi></p>}
     <p>{text.noAtomicMerge}</p>
-    {history && <details>
+    {history && <details ref={journal} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>{text.queueHistory}</summary>
-      <p>{text.queueObserved}: {text.queueStates[history.observed]}</p>
-      <p>{text.queueSimulation}: {text.queueStates[history.simulation]}</p>
-      <p>{text.historyNote}</p>
+      {open && expanded && <JournalAudit {...controls} history={history} />}
     </details>}
   </section>;
 }
 
-function PullIdentity({ observation, history, checkout, enabled, read, clear, text }: {
+function PullIdentity({ observation, history, checkout, enabled, read, clear, text, audit, locale }: AuditControls & {
   observation: Snapshot["pull_identity"];
   history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
-  enabled: boolean;
   read: (repository: string, number: string) => void;
   clear: () => void;
-  text: Copy;
 }) {
+  const [open,setOpen] = useState(false);
+  const policy = useRef<HTMLElement>(null);
+  const jobs = useRef<HTMLElement>(null);
   const [repository, setRepository] = useState("");
   const [number, setNumber] = useState("");
-  return <details className="pull-identity">
+  return <details className="pull-identity" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{text.pullIdentity}</summary>
     <p>{text.pullScope}</p>
     <form className="pull-identity-form" onSubmit={event => {
@@ -131,7 +177,9 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
     {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
     {observation?.state === "ready" && <div role="status">
       <p><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
-      <IntegrationStatus pull={observation} history={history} text={text} />
+      <IntegrationStatus key={`${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
+        pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} locale={locale}
+        policy={() => policy.current?.focus()} jobs={() => jobs.current?.focus()} />
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>
@@ -139,7 +187,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
         <dt>{text.pullTree}</dt><dd><code>{observation.head_tree}</code></dd>
       </dl>
       <p>{!checkout ? text.pullNoCheckout : checkout.commit === observation.head && checkout.tree === observation.head_tree ? text.pullMatch : text.pullMismatch}</p>
-      <section aria-label={text.rulesHeading}>
+      <section ref={policy} tabIndex={-1} aria-label={text.rulesHeading}>
         <h3>{text.rulesHeading} · <bdi>{observation.base_branch}</bdi></h3>
         {observation.rules.state !== "reported" ? <p>{observation.rules.state === "incomplete" ? text.rulesIncomplete : text.rulesUnavailable}</p>
           : <>
@@ -164,7 +212,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
           {!observation.rules.workflows.length && !observation.rules.checks.length && <p>{text.rulesEmpty}</p>}
           </>}
       </section>
-      <section aria-label={text.headChecks}>
+      <section ref={jobs} tabIndex={-1} aria-label={text.headChecks}>
         <h3>{text.headChecks}</h3>
         {observation.checks.state === "unavailable" ? <p>{text.headChecksUnavailable}</p>
           : <>

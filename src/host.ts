@@ -212,7 +212,7 @@ export type Snapshot = {
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_checkout: { commit: string; tree: string } | null;
   pull_identity: PullIdentityObservation | null;
-  queue_history: { observed: QueueHistory; simulation: QueueHistory } | null;
+  queue_history: { observed: QueueHistory; simulation: QueueHistory; checked_at: number | null } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
@@ -235,6 +235,7 @@ export type Request =
   | { kind: "read_commit_diff"; root: string; id: string }
   | { kind: "observe_pull_identity"; input: { root: string; repository: string; number: string; consent: boolean } }
   | { kind: "clear_pull_identity"; root: string }
+  | { kind: "audit_pull_history"; root: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "duplicate_session_draft"; root: string; draft: Workspace["session_drafts"][number] }
   | { kind: "create_session_draft" | "rename_session_draft" | "delete_session_draft"; root: string; name: string }

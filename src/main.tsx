@@ -549,6 +549,7 @@ function App() {
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
               clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
+              auditHistory={() => void update({ kind: "audit_pull_history", root: active.root })}
               activity={active.activity} locale={language === "korean" ? "ko" : "en"}
               stagedDiff={view.staged_diff} stagedPathDiff={view.staged_path_diff} commitDiff={view.commit_diff} canReadDiff={!busy && !composing}
               readStagedDiff={() => void update({ kind: "read_staged_diff", root: active.root })}
