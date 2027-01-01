@@ -17,6 +17,10 @@
   rationale.
 - Capture evidence with synthetic workspaces.
   Keep private data out of public changes and artifacts.
+- Use one root `plugin.json` and the standard Agent Plugins component paths
+  for compatible CLIs. Add native configuration only for a documented gap
+  reproduced with the actual host in a disposable profile. Do not duplicate
+  manifests or catalogs for convenience.
 - For draft identity, persistence, or checked merge queue changes, follow the
   [formal verification skill](.claude/skills/formal-verification/SKILL.md).
   Keep the model and implementation replay aligned.

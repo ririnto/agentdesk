@@ -100,6 +100,41 @@ fallback never bypasses a malformed or unsupported portable root.
 replace the legacy overlay as a whole. Neither changes portable discovery.
 Counts do not prove that a component can run. No plugin is activated.
 
+### One local marketplace for Codex and Claude Code
+
+Enter the marketplace folder, not a JSON file, and choose **Inspect shared
+marketplace**. AgentDesk reads up to 20 local entries and checks each root
+`plugin.json` against the listing. The [shared example](tests/fixtures/shared-market)
+has one catalog, one portable package and one `skills/inspect/SKILL.md`.
+There is no host-specific plugin manifest. Agent Plugins defines the package,
+not the host's marketplace registry.
+
+Use `.claude-plugin/marketplace.json` for this shared catalog.
+[Claude Code](https://code.claude.com/docs/en/plugins/marketplace-reference)
+requires that location for directory registration, and
+[Codex](https://developers.openai.com/plugins/build/plugins) also reads it.
+Claude Code 2.1.358 rejected a directory containing only the Codex-specific
+index. Codex 0.180.0 installed the root 1.0.0 package but rejected the same
+package with a 1.1.0 schema. AgentDesk can inspect both schemas. It does not
+rewrite a package or add a second manifest to work around a host limitation.
+
+For a versioned, skills-only 1.0.0 package, open **Install with a CLI**.
+Review the entire folder and the target marketplace name before running
+the commands for your chosen CLI in that directory. Installation can enable
+code. AgentDesk never runs these commands. Use the CLI's installation export
+to check the result. A listing alone is not installation or update evidence.
+Conflicting indexes, native manifests, nonlocal sources and path redirects
+are not accepted by this shared workflow. Use the native imports below for
+other layouts.
+
+To repeat the install and discovery check on a Unix host with both CLIs,
+run `cargo build --locked --example fixture_host` followed by
+`node tests/native-plugins.mjs`. It uses disposable homes and a copy of
+the local fixture. It checks Codex app-server skill discovery, Claude plugin
+details and both installation exports through AgentDesk without a model run.
+
+### Native imports and provider catalog
+
 For single-file inspection choose a [Codex plugin list JSON export], a [Codex marketplace](https://developers.openai.com/plugins/build/plugins), a Claude plugin manifest, an installed Claude inventory, or a [Claude marketplace](https://code.claude.com/docs/en/plugins/marketplace-reference).
 AgentDesk reads only the selected file and does not start a provider.
 For Claude installations, choose the JSON output of `claude plugin list --json`.
@@ -140,7 +175,7 @@ selected AgentDesk worktree.
 Only skill names, scopes, reported enablement and owning plugin IDs are shown.
 The workspace MCP configuration and selected-thread connection evidence are separate reads.
 Selecting a configured server does not initiate an MCP connection or grant tool access.
-Marketplace installation and updates remain separate work.
+Automatic marketplace installation and updates are not supported.
 
 ### Sharing MCP servers
 

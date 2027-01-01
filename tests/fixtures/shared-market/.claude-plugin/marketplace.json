@@ -1,0 +1,5 @@
+{
+  "name": "desk-local",
+  "owner": { "name": "Example" },
+  "plugins": [{ "name": "notes", "source": "./plugins/notes", "description": "Fixture notes" }]
+}

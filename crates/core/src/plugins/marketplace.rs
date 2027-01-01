@@ -24,8 +24,14 @@ enum SourceKind {
 }
 
 #[derive(Deserialize)]
-struct Owner {
+pub(super) struct Owner {
     name: String,
+}
+
+impl Owner {
+    pub(super) fn valid(&self) -> bool {
+        valid_text(&self.name)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -198,7 +204,7 @@ impl Marketplace {
         if !safe_identifier(&self.name)
             || !self.name.starts_with(|c: char| c.is_ascii_alphanumeric())
             || self.name.contains("..")
-            || !valid_text(&self.owner.name)
+            || !self.owner.valid()
             || self
                 .schema
                 .is_some_and(|schema| schema.contains("agent-plugins.org"))

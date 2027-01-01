@@ -449,7 +449,7 @@ function App() {
         </Suspense> : view && workspaceView === "plugins" ? <Suspense fallback={null}>
           <PluginCatalog inventory={view.plugins} text={text} language={language}
             unavailable={busy || composing} reading={pending === "plugin_import"}
-            inspect={(root, native) => void update({ kind: "import_plugin_inventory", input: { state: "directory", root, native } })}
+            inspect={input => void update({ kind: "import_plugin_inventory", input })}
             importFile={(file, format) => void update({ kind: "read_plugin_file", file, format })}
             clear={() => void update({ kind: "clear_plugin_inventory" })} />
         </Suspense> : active && view ? <>

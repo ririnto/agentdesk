@@ -373,6 +373,9 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .plugin-results dl { display: grid; gap: 4px; margin: 0; }
 .plugin-results dl div { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 .plugin-results dd { margin: 0; }
+.install-guide summary { cursor: pointer; font-weight: 600; }
+.install-guide code { display: block; overflow-wrap: anywhere; white-space: pre-wrap; padding: 6px; background: var(--paper); }
+.install-guide strong { display: block; margin-block: 10px 4px; }
 .subagent-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 12px; margin: 0; border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
 .plugin-provenance .subagent-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 10px; background: var(--paper); font-size: .875rem; }
 .plugin-provenance .subagent-summary dd { font-size: 1.08rem; }
