@@ -210,6 +210,24 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .schema-stage .topology-toolbar button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .topology-note { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .topology-view { display: grid; gap: 8px; }
+.branch-lanes { display: grid; gap: 12px; min-width: 0; container-type: inline-size; }
+.branch-lanes h3 { margin: 0 0 6px; color: var(--muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.branch-lanes ul { position: relative; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.branch-lanes ul::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 14px; width: 2px; background: var(--border); }
+.schema-stage .branch-lanes button {
+  display: grid; grid-template-columns: 28px minmax(0,1fr) minmax(0,1fr); gap: 4px 10px;
+  align-items: center; width: 100%; padding: 8px 10px 8px 0; border: 1px solid var(--border);
+  text-align: start; font-size: 0.85rem; overflow-wrap: anywhere; background: var(--panel);
+}
+.schema-stage .branch-lanes button[aria-pressed="true"] { background: linear-gradient(100deg,var(--selected),var(--panel)); border-color: var(--accent); }
+.branch-lanes .lane-pin { z-index: 1; justify-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--panel); }
+.branch-lanes .lane-pin[data-changed="true"] { background: light-dark(#ad5c00,#ffc24f); border-radius: 2px; transform: rotate(45deg); }
+.branch-lanes strong { display: block; color: var(--accent); font: 600 0.94rem ui-monospace, monospace; }
+.branch-lanes small { display: block; color: var(--muted); font-size: 0.8rem; }
+@container (max-width: 24rem) {
+  .schema-stage .branch-lanes button { grid-template-columns: 28px minmax(0,1fr); }
+  .branch-lanes button span:last-child { grid-column: 2; }
+}
 .topology-content { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; }
 .topology-graph { flex: 1 1 24rem; min-width: 0; display: grid; gap: 8px; }
 .topology-inspector {
