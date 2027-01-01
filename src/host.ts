@@ -144,7 +144,10 @@ export type BasePolicy =
       approvals: number; code_owners: boolean; last_push: boolean; dismiss_stale: boolean; resolve_threads: boolean }
   | { state: "unavailable" | "incomplete" };
 
-export type QueueHistory = "none" | "unreadable" | "stale_head" | "stale_base" | "awaiting_review" | "reviewed" | "denied" | "withdrawn" | "merged";
+export type QueueHistory =
+  | { state: "none" | "unreadable" | "stale_head" | "stale_base" | "stale_observation" | "awaiting_review" | "reviewed" | "denied" | "merged" }
+  | { state: "checked"; tree: string; platforms: ("Linux" | "MacOs" | "Windows")[] }
+  | { state: "withdrawn"; cause: "review" | "hosted_checks" | "approval" | "observation_changed" | null };
 export type PullIdentityObservation =
   | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };

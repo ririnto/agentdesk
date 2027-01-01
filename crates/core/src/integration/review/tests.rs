@@ -160,7 +160,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     };
     use crate::integration::{
         Platform,
-        writer::{Assessment, Block, CandidateEvidence, Writer},
+        writer::{Assessment, Block, CandidateEvidence, HistoryView, Writer},
     };
     let repo_id = NonZeroU64::new(9).unwrap();
     let open = |profile: &Path| {
@@ -276,6 +276,30 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     let actual = writer().snapshot().unwrap();
     assert!(actual.merge_permit().is_some());
+    let history = |profile: &Path, pull: &PullIdentity| {
+        serde_json::to_value(HistoryView::read(profile, pull)).unwrap()["observed"].clone()
+    };
+    assert_eq!(
+        history(&root, &pull),
+        json!({"state":"checked", "tree":tree, "platforms":["Linux"]})
+    );
+    let mut changed = pull.clone();
+    changed.head_tree = base.clone();
+    assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    let mut changed = pull.clone();
+    changed.account_id = agent(10).0;
+    assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    let mut changed = pull.clone();
+    changed.rules = gh::BasePolicy::Unavailable;
+    assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    let mut changed = pull.clone();
+    changed.checks = gh::HeadCheckObservation::Unavailable;
+    assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    changed.base = head.clone();
+    assert_eq!(history(&root, &changed)["state"], "stale_base");
+    changed.head = base.clone();
+    assert_eq!(history(&root, &changed)["state"], "stale_head");
+    assert_eq!(writer().snapshot().unwrap(), actual);
     let copy_profile = || {
         let profile = tempfile::tempdir().unwrap();
         let journal = "queue-9-observed.json";
@@ -283,6 +307,10 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         profile
     };
     let withdrawn = |profile: &Path, expected| {
+        assert_eq!(
+            history(profile, &pull),
+            json!({"state":"withdrawn", "cause":expected})
+        );
         let restarted = open(profile).snapshot().unwrap();
         assert!(restarted.active().is_none() && restarted.merge_permit().is_none());
         assert_eq!(

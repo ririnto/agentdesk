@@ -21,6 +21,16 @@ inspector or selecting another candidate stops the timer. These checks
 do not contact GitHub, revalidate signatures, write the queue or grant
 permission to merge. Read GitHub identity again for current remote evidence.
 
+The observed column distinguishes a recorded review from a checked candidate.
+**Checks recorded** shows the tested tree and required platforms, not a live
+authorization. The tree may be a synthetic merge rather than the head tree.
+The writer stores separate fingerprints for the pull observation and job
+bindings. This lets the inspector compare the authenticated account, PR,
+refs, head tree, branch rules and reported checks without exposing signed
+receipts or job plans. A previous combined fingerprint cannot establish this
+match. Reassess with fresh evidence rather than interpreting it as current.
+After withdrawal, the panel points to the evidence that needs attention.
+
 ### Independent review
 
 Use `integration::review::Assignment::issue` on a detached, clean, registered

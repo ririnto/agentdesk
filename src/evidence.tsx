@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
+import type { DiffPreview, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
@@ -70,6 +70,19 @@ export function WorktreeEvidence({
 
 type AuditControls = { enabled: boolean; audit: () => void; locale: string; text: Copy };
 
+function CandidateHistory({ label, candidate, text }: { label: string; candidate: QueueHistory; text: Copy }) {
+  const next = text.queueNext[candidate.state];
+  return <div className="candidate-history">
+    <strong>{label}: {text.queueStates[candidate.state]}</strong>
+    {candidate.state === "checked" && <>
+      <p>{candidate.platforms.map(platform => platform === "MacOs" ? "macOS" : platform).join(" · ")}</p>
+      <p>{text.checkedTree}: <code>{candidate.tree}</code></p>
+    </>}
+    {candidate.state === "withdrawn" && candidate.cause && <p>{text.evidenceLoss[candidate.cause]}</p>}
+    {next && <p>{next}</p>}
+  </div>;
+}
+
 function JournalAudit({ enabled, audit, locale, text, history }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
   const [minutes, setMinutes] = useState(0);
   const run = useEffectEvent(() => { if (enabled) audit(); });
@@ -80,8 +93,10 @@ function JournalAudit({ enabled, audit, locale, text, history }: AuditControls &
   }, [minutes]);
   const checked = history.checked_at === null ? null : new Date(history.checked_at * 1000);
   return <div className="journal-audit">
-    <p>{text.queueObserved}: {text.queueStates[history.observed]}</p>
-    <p>{text.queueSimulation}: {text.queueStates[history.simulation]}</p>
+    <div className="candidate-pair">
+      <CandidateHistory label={text.queueObserved} candidate={history.observed} text={text} />
+      <CandidateHistory label={text.queueSimulation} candidate={history.simulation} text={text} />
+    </div>
     <p>{text.historyNote}</p>
     <label>{text.auditInterval}
       <select value={minutes} onChange={event => setMinutes(Number(event.currentTarget.value))}>
@@ -134,7 +149,7 @@ function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: A
         if (!journal.current) return;
         journal.current.open = true;
         journal.current.querySelector("summary")?.focus();
-      }}>{text.reviewStage}<strong>{text.queueStates[history.observed]}</strong></button>}
+      }}>{text.reviewStage}<strong>{text.queueStates[history.observed.state]}</strong></button>}
     </nav>
     {gaps.length > 0 && <ul>{gaps.map(gap => <li key={gap}><bdi>{gap}</bdi></li>)}</ul>}
     {skipped.length > 0 && <p>{text.headCheckConclusion.skipped}: <bdi>{skipped.join(", ")}</bdi></p>}
