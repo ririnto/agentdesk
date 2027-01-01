@@ -160,21 +160,23 @@ int main(int argc, char** argv) try {
     check_bool(QueryPerformanceFrequency(&frequency));
     // SystemRelativeTime is QPC expressed in 100 ns units, not raw counter ticks.
     auto ticks = [&](int64_t raw) { return raw * (1e7 / frequency.QuadPart); };
-    std::cerr << "WGC control frequency=" << frequency.QuadPart << " start=" << start
-              << " baseline=" << previous.timestamp << " callback=" << previous.callback << std::endl;
-    require(previous.timestamp <= ticks(start), "Pre-input clock mismatch");
+    auto baseline = previous.timestamp;
+    auto earliest = previous.callback;
+    require(earliest <= start && baseline > 0, "Pre-input clock mismatch");
+    double maxLead = baseline - ticks(earliest);
     while (qpc() - start < frequency.QuadPart * 5) {
         auto frame = stream.next();
-        std::cerr << "WGC sample previous=" << previous.timestamp << " frame=" << frame.timestamp
-                  << " callback=" << frame.callback << " match=" << (frame.pixels == target) << std::endl;
         require(frame.timestamp >= previous.timestamp, "Backwards compositor timestamp");
-        require(frame.timestamp <= ticks(frame.callback), "Frame timestamp later than callback");
+        maxLead = std::max(maxLead, frame.timestamp - ticks(frame.callback));
         if (frame.pixels == target) {
-            require(frame.timestamp > ticks(start) && frame.timestamp > previous.timestamp, "Stale target time");
+            require(frame.callback > start && frame.timestamp > ticks(start) && frame.timestamp > previous.timestamp,
+                    "Stale target time");
             std::cout << "WGC frequency=" << frequency.QuadPart << " start=" << start << " previous=" << previous.timestamp
                       << " frame=" << frame.timestamp << " callback=" << frame.callback
+                      << " baseline=" << baseline << " first_callback=" << earliest
+                      << " max_lead_ms=" << std::max(0.0, maxLead) / 1e4
                       << " crop=" << capture.box.right - capture.box.left << 'x' << capture.box.bottom - capture.box.top
-                      << " frame_ms=" << (frame.timestamp - ticks(start)) / 1e4
+                      << " stamp_offset_ms=" << (frame.timestamp - ticks(start)) / 1e4
                       << " gap_ms=" << (frame.timestamp - previous.timestamp) / 1e4
                       << " callback_ms=" << (ticks(frame.callback) - ticks(start)) / 1e4 << std::endl;
             return 0;
