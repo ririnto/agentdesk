@@ -50,6 +50,7 @@ pub struct PluginEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportProblem {
+    InvalidMarketplace,
     InvalidPackage,
     Invalid,
     TooLarge,
@@ -61,6 +62,9 @@ pub enum ImportProblem {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginImportInput {
+    MarketplaceDirectory {
+        root: String,
+    },
     Directory {
         root: String,
         native: Option<NativeProvider>,
@@ -85,6 +89,10 @@ pub enum NativeProvider {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum PluginInventory {
+    SharedMarketplace {
+        name: String,
+        entries: Vec<package::SharedEntry>,
+    },
     ClaudeInstalled {
         entries: Vec<Installation>,
     },
@@ -605,6 +613,11 @@ impl ClaudeManifestInput {
 
 pub(crate) fn import_input(input: &PluginImportInput) -> PluginInventory {
     match input {
+        PluginImportInput::MarketplaceDirectory { root } => {
+            package::marketplace(root).unwrap_or(PluginInventory::Invalid {
+                problem: ImportProblem::InvalidMarketplace,
+            })
+        }
         PluginImportInput::Directory { root, native } => {
             package::inspect(root, *native).unwrap_or(PluginInventory::Invalid {
                 problem: ImportProblem::InvalidPackage,

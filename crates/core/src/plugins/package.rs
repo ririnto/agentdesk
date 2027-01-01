@@ -8,6 +8,7 @@ use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::HashSet,
     io::{ErrorKind, Read},
     path::Path,
 };
@@ -274,24 +275,133 @@ fn declarations(root: &Dir, schema: Schema, component: &str) -> Option<Counts> {
     Some(counts)
 }
 
+fn portable(root: &Dir, manifest: Manifest) -> Result<Package, ImportProblem> {
+    let ignored_fields = metadata(&manifest)?;
+    Ok(Package {
+        ignored_fields,
+        overlay: overlay(root, &manifest),
+        name: manifest.name,
+        version: manifest.version.filter(|v| safe_version(v)),
+        schema: manifest.schema,
+        skills: skill_counts(root),
+        mcp: declarations(root, manifest.schema, "mcp"),
+        hooks: declarations(root, manifest.schema, "hooks"),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SharedEntry {
+    #[serde(flatten)]
+    package: Package,
+    install_guide: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalCatalog {
+    name: String,
+    owner: super::marketplace::Owner,
+    plugins: Vec<LocalEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalEntry {
+    name: String,
+    source: String,
+    version: Option<String>,
+    #[serde(rename = "description")]
+    _description: Option<String>,
+}
+
+fn index(root: &Dir, parents: &[&str]) -> Result<Option<String>, ImportProblem> {
+    let mut dir = root.try_clone().map_err(|_| ImportProblem::ReadFailed)?;
+    for parent in parents {
+        dir = match dir.open_dir_nofollow(parent) {
+            Ok(child) => child,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(ImportProblem::ReadFailed),
+        };
+    }
+    document(&dir, "marketplace.json")
+}
+
+pub(super) fn marketplace(path: &str) -> Result<PluginInventory, ImportProblem> {
+    let root = skills::open_root(Path::new(path)).map_err(|_| ImportProblem::ReadFailed)?;
+    if index(&root, &[".agents", "plugins"])?.is_some() {
+        return Err(ImportProblem::Invalid);
+    }
+    let text = index(&root, &[".claude-plugin"])?.ok_or(ImportProblem::Invalid)?;
+    let catalog: LocalCatalog = serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
+    if !safe_identifier(&catalog.name)
+        || !catalog
+            .name
+            .starts_with(|c: char| c.is_ascii_alphanumeric())
+        || catalog.name.contains("..")
+        || !catalog.owner.valid()
+        || !(1..=20).contains(&catalog.plugins.len())
+    {
+        return Err(ImportProblem::Invalid);
+    }
+    let mut names = HashSet::new();
+    let mut entries = Vec::new();
+    for entry in catalog.plugins {
+        if !names.insert(entry.name.clone()) || !super::safe_path_declaration(&entry.source) {
+            return Err(ImportProblem::Invalid);
+        }
+        let mut dir = root.try_clone().map_err(|_| ImportProblem::ReadFailed)?;
+        for part in entry.source[2..].split('/') {
+            if !safe_identifier(part) || part == "." {
+                return Err(ImportProblem::Invalid);
+            }
+            dir = dir
+                .open_dir_nofollow(part)
+                .map_err(|_| ImportProblem::ReadFailed)?;
+        }
+        if native(&dir, ".codex-plugin")?.is_some() || native(&dir, ".claude-plugin")?.is_some() {
+            return Err(ImportProblem::Invalid);
+        }
+        let text = document(&dir, "plugin.json")?.ok_or(ImportProblem::Invalid)?;
+        let manifest: Manifest = serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
+        if manifest.name != entry.name
+            || entry.version.is_some() && entry.version != manifest.version
+        {
+            return Err(ImportProblem::Invalid);
+        }
+        let standard_only = manifest.extensions.0.is_empty()
+            && dir.entries().is_ok_and(|mut files| {
+                files.all(|file| {
+                    file.is_ok_and(|f| f.file_name() == "plugin.json" || f.file_name() == "skills")
+                })
+            });
+        let package = portable(&dir, manifest)?;
+        let install_guide = standard_only
+            && package.schema == Schema::Compatible
+            && package.version.is_some()
+            && package.ignored_fields == 0
+            && package
+                .skills
+                .as_ref()
+                .is_some_and(|counts| counts.declared > 0 && counts.skipped == 0);
+        entries.push(SharedEntry {
+            package,
+            install_guide,
+        });
+    }
+    Ok(PluginInventory::SharedMarketplace {
+        name: catalog.name,
+        entries,
+    })
+}
+
 pub(super) fn inspect(
     path: &str,
     provider: Option<super::NativeProvider>,
 ) -> Result<PluginInventory, ImportProblem> {
     let root = skills::open_root(Path::new(path)).map_err(|_| ImportProblem::ReadFailed)?;
     if let Some(text) = document(&root, "plugin.json")? {
-        let manifest: Manifest = serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
-        let ignored_fields = metadata(&manifest)?;
-        return Ok(PluginInventory::Portable(Package {
-            ignored_fields,
-            overlay: overlay(&root, &manifest),
-            name: manifest.name,
-            version: manifest.version.filter(|v| safe_version(v)),
-            schema: manifest.schema,
-            skills: skill_counts(&root),
-            mcp: declarations(&root, manifest.schema, "mcp"),
-            hooks: declarations(&root, manifest.schema, "hooks"),
-        }));
+        let manifest = serde_json::from_str(&text).map_err(|_| ImportProblem::Invalid)?;
+        return portable(&root, manifest).map(PluginInventory::Portable);
     }
     let manifests = match provider {
         Some(super::NativeProvider::Codex) => (native(&root, ".codex-plugin")?, None),

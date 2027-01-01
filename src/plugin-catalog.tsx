@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
 import type { Copy } from "./copy";
-import type { PluginImportFormat, PluginInventory, PluginPackage } from "./host";
+import type { PluginFolderInput, PluginImportFormat, PluginInventory, PluginPackage } from "./host";
 
 const PAGE_SIZE = 20;
 
@@ -10,7 +10,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   language: "english" | "korean";
   unavailable: boolean;
   reading: boolean;
-  inspect: (root: string, native: PluginImportFormat | null) => void;
+  inspect: (input: PluginFolderInput) => void;
   importFile: (file: File, format: PluginImportFormat) => void;
   clear: () => void;
 }) {
@@ -32,7 +32,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
   const search = query.trim().toLocaleLowerCase();
   const visible = entries.filter(entry => "manifest" in entry
     ? entry.manifest.name.toLocaleLowerCase().includes(search)
-    : "policy" in entry ? entry.name.toLocaleLowerCase().includes(search)
+    : "policy" in entry || "install_guide" in entry ? entry.name.toLocaleLowerCase().includes(search)
     : (filter === "all" || !("installed" in entry) || entry.installed === (filter === "installed")) && entry.id.toLocaleLowerCase().includes(search));
   const last = Math.min((page + 1) * PAGE_SIZE, visible.length);
   const disabled = reading || unavailable;
@@ -73,7 +73,9 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
       event.preventDefault();
       if (!folder.current || disabled) return;
       beginInspection(folder.current);
-      inspect(folder.current.value, native === "auto" ? null : native);
+      const root = folder.current.value;
+      const shared = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "shared";
+      inspect(shared ? {state:"marketplace_directory", root} : {state:"directory", root, native: native === "auto" ? null : native});
       folder.current.value = "";
     }}>
       <input ref={folder} required autoComplete="off" spellCheck={false} aria-label={text.pluginFolder} placeholder={text.pluginFolder} disabled={disabled} />
@@ -85,6 +87,7 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
         </select>
       </label>
       <button type="submit" className="primary" disabled={disabled}>{text.pluginInspect}</button>
+      <button type="submit" value="shared" disabled={disabled}>{text.sharedInspect}</button>
     </form>
     <div className="plugin-import">
       <input ref={fileInput} type="file" hidden aria-label={text.pluginImport} accept=".json,application/json" disabled={disabled} onChange={chooseFile} />
@@ -113,7 +116,10 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
               </button>;
             })}
           </div>
-        </> : inventory.state === "claude_installed" ? <div className="plugin-provenance">
+        </> : inventory.state === "shared_marketplace" ? <div className="plugin-provenance">
+          <strong>{text.sharedMarket} · <bdi>{inventory.name}</bdi></strong>
+          <span>{text.sharedHelp}</span>
+        </div> : inventory.state === "claude_installed" ? <div className="plugin-provenance">
           <strong>{text.claudeInstalled} · {inventory.entries.length}</strong>
           <span>{text.claudeScopeNote}</span>
         </div> : <div className="plugin-provenance">
@@ -128,7 +134,19 @@ export default function PluginCatalog({ inventory, text, language, unavailable, 
         </>}
         {visible.length === 0 ? <p role="status">{entries.length === 0 ? text.pluginEmpty : text.pluginNoMatches}</p> : <>
           <ul className="plugin-results">
-            {visible.slice(page * PAGE_SIZE, last).map(entry => "manifest" in entry ? <li key={entry.manifest.name}>
+            {visible.slice(page * PAGE_SIZE, last).map(entry => "install_guide" in entry ? <li key={entry.name}>
+              <PackageDetails item={{state:"portable", ...entry}} text={text} />
+              {entry.install_guide && inventory.state === "shared_marketplace" ? <details className="install-guide">
+                <summary>{text.sharedInstall}</summary>
+                <p>{text.sharedTrust}</p>
+                <strong>Codex</strong>
+                <code>codex plugin marketplace add ./</code>
+                <code>codex plugin add {entry.name}@{inventory.name}</code>
+                <strong>Claude Code</strong>
+                <code>claude plugin marketplace add ./</code>
+                <code>claude plugin install {entry.name}@{inventory.name}</code>
+              </details> : <p>{text.sharedUnverified}</p>}
+            </li> : "manifest" in entry ? <li key={entry.manifest.name}>
               <div className="plugin-row-heading"><strong><bdi>{entry.manifest.name}</bdi></strong><span>{text.pluginInstallationUnknown}</span></div>
               <dl>
                 {"source" in entry && <div><dt>{text.pluginSource}</dt><dd>{text.pluginSourceNames[entry.source]}</dd></div>}

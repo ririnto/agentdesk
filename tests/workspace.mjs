@@ -198,6 +198,21 @@ try {
   await writeFile(join(packageRoot, "plugin.json"), JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "reports", extensions: { "com.openai": { apps: "./private-app.json" } } }));
   await writeFile(join(packageRoot, "mcp.json"), JSON.stringify({$schema: "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json", mcpServers: { example: { type: "stdio", command: launcherFiles[0].path } }}));
   const packageInput = plugins.getByRole("textbox", { name: "Plugin folder (absolute path)" });
+  const sharedMarket = await realpath("tests/fixtures/shared-market");
+  const inspectMarket = plugins.getByRole("button", {name:"Inspect shared marketplace"});
+  await packageInput.fill(sharedMarket);
+  await inspectMarket.press("Enter", {timeout:4000});
+  await plugins.getByText("notes · Agent Plugins 1.0.0").waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Plugin folder (absolute path)");
+  await plugins.getByText("Install with a CLI", {exact:true}).press("Enter");
+  await plugins.getByText("codex plugin add notes@desk-local", {exact:true}).waitFor();
+  await plugins.getByText("claude plugin install notes@desk-local", {exact:true}).waitFor();
+  assert.ok(!(await plugins.innerText()).includes(sharedMarket));
+  await plugins.screenshot({path:join(evidence,"shared-market-en.png")});
+  await packageInput.fill(packageRoot);
+  await inspectMarket.press("Enter");
+  await plugins.getByRole("alert").filter({hasText:"one shared catalog"}).waitFor();
+  assert.equal(await plugins.getByText("Install with a CLI").count(),0);
   const dual = join(await realpath(fixture), "two-native-manifests");
   for (const provider of ["codex", "claude"]) {
     const dir = join(dual, `.${provider}-plugin`);
@@ -1998,6 +2013,12 @@ try {
   assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
   await compactPlugins.screenshot({path:join(evidence,"claude-marketplace-ko.png")});
   const compactPackage = compactPlugins.getByRole("textbox", {name:"플러그인 폴더(절대 경로)"});
+  await compactPackage.fill(sharedMarket);
+  await compactPlugins.getByRole("button", {name:"공유 마켓플레이스 검사"}).press("Enter");
+  await compactPlugins.getByText("CLI로 설치", {exact:true}).press("Enter");
+  await compactPlugins.getByText("claude plugin install notes@desk-local", {exact:true}).waitFor();
+  assert.ok(await compactPlugins.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await compactPlugins.screenshot({path:join(evidence,"shared-market-ko.png")});
   await compactPlugins.getByLabel("기본 매니페스트가 없을 때").selectOption("claude");
   await compactPackage.fill(dual);
   await compactPackage.press("Enter");

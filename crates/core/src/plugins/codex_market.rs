@@ -9,6 +9,8 @@ use std::collections::HashSet;
 #[serde(deny_unknown_fields)]
 pub(super) struct Marketplace {
     name: String,
+    #[serde(default, deserialize_with = "optional_field")]
+    owner: Option<super::marketplace::Owner>,
     #[serde(rename = "interface")]
     _interface: Option<serde_json::Map<String, serde_json::Value>>,
     plugins: Vec<Entry>,
@@ -86,7 +88,7 @@ impl Source {
 
 impl Marketplace {
     pub(super) fn inspect(self) -> Result<PluginInventory, ImportProblem> {
-        if !safe_identifier(&self.name) {
+        if !safe_identifier(&self.name) || self.owner.is_some_and(|owner| !owner.valid()) {
             return Err(ImportProblem::Invalid);
         }
         if self.plugins.len() > MAX_ENTRIES {

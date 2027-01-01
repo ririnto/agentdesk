@@ -12,6 +12,92 @@ fn inspect(root: &Path) -> Value {
     inspect_native(root, None)
 }
 
+fn market(root: &Path) -> Value {
+    let profile = tempfile::tempdir().unwrap();
+    let mut desk = Desk::load(profile.path(), "en").unwrap();
+    let request: Request = serde_json::from_value(json!({"kind":"import_plugin_inventory", "input":{"state":"marketplace_directory","root":root.canonicalize().unwrap()}})).unwrap();
+    serde_json::to_value(desk.dispatch(request).unwrap().plugins).unwrap()
+}
+
+#[test]
+fn shared_marketplace_reads_the_single_portable_package_without_claiming_installation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/shared-market");
+    let result = market(&root);
+    assert_eq!(result["state"], "shared_marketplace");
+    let entry = &result["entries"][0];
+    assert_eq!(entry["skills"], json!({"declared":1,"skipped":0}));
+    assert_eq!(entry["version"], "1.2.0");
+    assert_eq!(entry["overlay"], Value::Null);
+    assert_eq!(entry["install_guide"], true);
+    for hidden in [
+        "installed",
+        "enabled",
+        "./plugins",
+        "Example",
+        "missing headings",
+    ] {
+        assert!(!result.to_string().contains(hidden));
+    }
+}
+
+#[test]
+fn shared_marketplace_refuses_redirects_conflicts_and_native_substitution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = ".claude-plugin/marketplace.json";
+    let entry = json!({"name":"notes","source":"./plugins/notes"});
+    let list = |entries| {
+        put(
+            root,
+            index,
+            &json!({"name":"fixture","owner":{"name":"Example"},"plugins":entries}).to_string(),
+        )
+    };
+    let package = root.join("plugins/notes");
+    let manifest = include_str!("../../../tests/fixtures/shared-market/plugins/notes/plugin.json");
+    put(&package, "plugin.json", manifest);
+    put(
+        &package,
+        "skills/inspect/SKILL.md",
+        include_str!("../../../tests/fixtures/shared-market/plugins/notes/skills/inspect/SKILL.md"),
+    );
+    for entries in [
+        json!([entry, entry]),
+        json!([{"name":"other","source":"./plugins/notes"}]),
+        json!([{"name":"notes","source":"./plugins/notes","version":"9.9.9"}]),
+        json!([{"name":"notes","source":"./plugins/notes","policy":{"installation":"NOT_AVAILABLE"}}]),
+        json!([{"name":"notes","source":"./plugins/../plugins/notes"}]),
+        json!([{"name":"notes","source":{"source":"command","command":"false"}}]),
+    ] {
+        list(entries);
+        assert_eq!(market(root)["state"], "invalid");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&package, root.join("alias")).unwrap();
+        list(json!([{"name":"notes","source":"./alias"}]));
+        assert_eq!(market(root)["state"], "invalid");
+    }
+    list(json!([entry]));
+    assert_eq!(market(root)["entries"][0]["install_guide"], true);
+    put(
+        &package,
+        "plugin.json",
+        &manifest.replace("1.0.0/", "1.1.0/"),
+    );
+    assert_eq!(market(root)["entries"][0]["install_guide"], false);
+    put(&package, "plugin.json", manifest);
+    put(&package, ".mcp.json", "{}");
+    assert_eq!(market(root)["entries"][0]["install_guide"], false);
+    put(root, ".agents/plugins/marketplace.json", "{}");
+    assert_eq!(market(root)["state"], "invalid");
+    fs::remove_file(root.join(".agents/plugins/marketplace.json")).unwrap();
+    put(&package, ".codex-plugin/plugin.json", r#"{"name":"notes"}"#);
+    assert_eq!(market(root)["state"], "invalid");
+    fs::remove_file(package.join("plugin.json")).unwrap();
+    assert_eq!(market(root)["state"], "invalid");
+}
+
 fn inspect_native(root: &Path, native: Option<&str>) -> Value {
     let profile = tempfile::tempdir().unwrap();
     let mut desk = Desk::load(profile.path(), "en").unwrap();
