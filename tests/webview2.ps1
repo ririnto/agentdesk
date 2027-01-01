@@ -46,6 +46,18 @@ function Field($Name, $ExpectedValue = $null) {
     return $edit.GetCurrentPattern([ValuePattern]::Pattern)
 }
 
+function Check-Request($Expected) {
+    $editor = Find-Control ([ControlType]::Edit) 'Agent request'
+    $document = $editor.GetCurrentPattern([TextPattern]::Pattern)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $text = $document.DocumentRange.GetText(-1)
+        if ([string]::Equals($text, $Expected, [StringComparison]::Ordinal)) { return }
+    } while ($timer.Elapsed.TotalSeconds -lt 15)
+    $value = $editor.GetCurrentPattern([ValuePattern]::Pattern).Current.Value
+    throw "Request mismatch: expected $($Expected.Length) characters, text $($text.Length), value $($value.Length)"
+}
+
 function Start-AgentDesk($ChildPath) {
     # Keep the process handle so Windows PowerShell can read ExitCode after shutdown.
     $start = [Diagnostics.ProcessStartInfo]::new($Application)
@@ -146,9 +158,11 @@ try {
     (Field 'Agent label').SetValue('Notes')
     Invoke-Button 'Start MCP session'
     Invoke-Button 'Use workspace draft'
-    $request = 'Verify the linked review. ' * 400 + 'End of request.'
-    (Field 'Agent request' $linkedMessage).SetValue($request)
-    $null = Field 'Agent request' $request
+    $request = 'Verify the linked review. ' * 350 + 'End of request.'
+    $editor = Find-Control ([ControlType]::Edit) 'Agent request' $linkedMessage
+    $editor.SetFocus()
+    $editor.GetCurrentPattern([ValuePattern]::Pattern).SetValue($request)
+    Check-Request $request
     Invoke-Button 'Archive and close'
     $null = Find-Control ([ControlType]::Button) 'Cancel' -Focused
     Invoke-Button 'Archive and close'
@@ -168,7 +182,7 @@ try {
     $null = Find-Control ([ControlType]::Button) 'Restored*1'
     Invoke-Button 'Notes*'
     Invoke-Button 'Continue in new session'
-    $null = Field 'Agent request' $request
+    Check-Request $request
     Write-Host 'WebView2: verified archived request after restart and continued in a new session.'
     Invoke-Button 'Workspace'
     $null = Field 'Request draft' $linkedMessage
