@@ -629,9 +629,36 @@ try {
   await blockers.getByText("Missing check: Packaging").waitFor({ timeout: 5000 });
   await blockers.getByText("Multiple reports: Build").waitFor();
   await blockers.getByText("Skipped: Browser").waitFor();
-  await blockers.getByText("Journal history").press("Enter");
+  const evidencePath = blockers.getByRole("navigation",{name:"Evidence path"});
+  await evidencePath.getByRole("button",{name:/Branch policy/}).press("Enter");
+  assert.ok(await pullIdentity.getByRole("region",{name:"Base branch requirements"}).evaluate(el => el === document.activeElement));
+  await evidencePath.getByRole("button",{name:/Reported jobs/}).press("Enter");
+  assert.ok(await pullIdentity.getByRole("region",{name:"Reported checks on PR head"}).evaluate(el => el === document.activeElement));
+  await evidencePath.getByRole("button",{name:/Independent review.*No candidate/}).press("Enter");
+  assert.ok(await blockers.getByText("Journal history").evaluate(el => el === document.activeElement));
   await blockers.getByText("Simulation: Changes requested").waitFor();
   await blockers.getByText("Observed: No candidate").waitFor();
+  const cadence = blockers.getByRole("combobox", {name:"Local audit interval"});
+  assert.equal(await cadence.inputValue({timeout:3000}),"0");
+  const journal = join(state,"queue-9-simulation.json");
+  const savedJournal = await readFile(journal);
+  await page.clock.install();
+  try {
+    await writeFile(journal,"{");
+    await cadence.selectOption({label:"Every minute"});
+    await page.clock.fastForward(61000);
+    await blockers.getByText("Simulation: Cannot replay journal").waitFor({timeout:5000});
+    await blockers.getByText("Observed: No candidate").waitFor();
+    assert.equal(await readFile(journal,"utf8"),"{");
+  } finally {
+    await writeFile(journal,savedJournal);
+  }
+  await blockers.getByRole("button", {name:"Audit local journals"}).press("Enter");
+  await blockers.getByText("Simulation: Changes requested").waitFor();
+  await blockers.getByText("Journal history").press("Enter");
+  await blockers.getByRole("combobox", {includeHidden:true}).waitFor({state:"detached",timeout:5000});
+  await blockers.getByText("Journal history").press("Enter");
+  assert.equal(await cadence.inputValue(),"0");
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
@@ -1010,8 +1037,14 @@ try {
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
   const blocked = compactPull.getByRole("region", { name: "통합 차단됨" });
   await blocked.getByText("누락된 검사: Packaging").waitFor();
-  await blocked.getByText("기록 내역").press("Enter");
+  await blocked.getByRole("navigation",{name:"근거 경로"}).getByRole("button",{name:/독립 검토.*후보 없음/}).press("Enter");
   await blocked.getByText("시뮬레이션: 변경 요청됨").waitFor();
+  const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
+  await koreanCadence.selectOption("5");
+  await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
+  await blocked.getByText(/최근 점검/).waitFor();
+  assert.equal(await koreanCadence.inputValue(),"5");
+  assert.ok(await blocked.evaluate(region => region.scrollWidth <= region.clientWidth));
   const compactRules = compactPull.getByRole("region", { name: "대상 브랜치 요구 사항" });
   await compactRules.getByText("GitHub 앱 ID: 42").waitFor();
   await compactRules.getByText("필수 승인 수: 2").waitFor();

@@ -89,6 +89,7 @@ pub enum History {
 pub struct HistoryView {
     pub observed: History,
     pub simulation: History,
+    pub checked_at: Option<u64>,
 }
 
 impl HistoryView {
@@ -145,6 +146,10 @@ impl HistoryView {
         Self {
             observed: state(QueueMode::Live),
             simulation: state(QueueMode::Simulation),
+            checked_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|elapsed| elapsed.as_secs()),
         }
     }
 }
