@@ -133,7 +133,12 @@ async function selectInventory(page, button, file) {
 
 let host = startHost("fr-FR");
 try {
-  const page = await newPage(host, { width: 1280, height: 800 });
+  let audits = 0;
+  const page = await newPage({send: async request => {
+    const result = await host.send(request);
+    if (request.kind === "audit_pull_history") audits++;
+    return result;
+  }}, { width: 1280, height: 800 });
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   const initialHeader = await documentBounds(page.locator(".bar"));
   await settings.press("Enter");
@@ -693,8 +698,19 @@ try {
     await writeFile(journal,"{");
     await cadence.selectOption({label:"Every minute"});
     await page.waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '1');
-    await page.clock.fastForward(61000);
+    const editing = page.getByLabel("Request draft");
+    const preserved = await editing.inputValue();
+    await editing.focus();
+    await editing.dispatchEvent("compositionstart");
+    await page.clock.runFor(121000);
+    await blockers.getByText(/Audit pending/).waitFor({timeout:3000});
+    assert.equal(audits,0);
+    assert.equal(await roles.count(),1);
+    await editing.dispatchEvent("compositionend");
     await blockers.getByText("Simulation: Cannot replay journal").waitFor({timeout:5000});
+    assert.equal(await editing.inputValue(),preserved);
+    assert.ok(await editing.evaluate(el=>el===document.activeElement));
+    assert.equal(audits,1);
     assert.equal(await roles.count(),0);
     await blockers.getByText("Changed since last audit: Simulation", {exact:true}).waitFor();
     await blockers.getByText("Observed: No candidate").waitFor();
@@ -708,10 +724,18 @@ try {
   await blockers.getByRole("button", {name:"Audit local journals"}).press("Enter");
   await blockers.getByText("No change in either journal’s candidate evidence.").waitFor();
   await roles.getByText("Reviewer · Agent 2").waitFor();
+  const composingDraft = page.getByLabel("Request draft");
+  await composingDraft.dispatchEvent("compositionstart");
+  await page.clock.fastForward(61000);
+  await blockers.getByText(/Audit pending/).waitFor({timeout:3000});
   await blockers.getByText("Journal history").press("Enter");
   await blockers.getByRole("combobox", {includeHidden:true}).waitFor({state:"detached",timeout:5000});
+  await composingDraft.dispatchEvent("compositionend");
   await blockers.getByText("Journal history").press("Enter");
   assert.equal(await cadence.inputValue(),"1");
+  await page.clock.fastForward(30000);
+  assert.equal(audits,3);
+  assert.equal(await blockers.getByText(/Audit pending/).count(),0);
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
