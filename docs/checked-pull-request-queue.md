@@ -112,6 +112,10 @@ The integration tests cover competing starts, stale checks, review replacement, 
    policy, reports and platform mapping. Both signed-review checks compare
    their own GitHub observations with the expected pull request. A conflicting
    observation cannot be erased by a later matching read.
+   The PR reads around each hosted job list must also match the base branch,
+   repository name and ID, author, open state, PR number and both commit IDs.
+   Retargeting to another branch at the same commit invalidates the attempt.
+   The Actions run's associated PR must name that branch and repository ID too.
    Losing evidence withdraws the candidate and cancels its active attempt.
    The journal distinguishes lost review evidence, hosted checks, GitHub
    approval or merge state, and changed observations from a deliberate

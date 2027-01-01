@@ -178,18 +178,10 @@ struct Revision {
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
-struct Pull {
-    number: NonZeroU64,
-    head: Revision,
-    base: Revision,
-    state: String,
-}
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
 struct RunPull {
     number: NonZeroU64,
     head: Revision,
-    base: Revision,
+    base: PullBase<DatabaseId>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -233,7 +225,7 @@ pub fn inspect(
     target: &EvidenceTarget,
     claims: &[CheckoutClaim],
 ) -> Result<RunEvidence, EvidenceError> {
-    inspect_with(repository, target, claims, github_get)
+    inspect_with(repository, target, claims, None, github_get)
 }
 
 pub(crate) fn github_get(endpoint: &str) -> Result<Vec<u8>, EvidenceError> {
@@ -432,11 +424,11 @@ struct PullRepository {
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
-struct PullBase {
+struct PullBase<Repository = PullRepository> {
     #[serde(rename = "ref")]
     branch: String,
     sha: GitId,
-    repo: PullRepository,
+    repo: Repository,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -557,6 +549,7 @@ fn inspect_with(
     repository: &Path,
     target: &EvidenceTarget,
     claims: &[CheckoutClaim],
+    expected: Option<&PullIdentity>,
     mut get: impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
 ) -> Result<RunEvidence, EvidenceError> {
     if !valid_segment(&target.owner)
@@ -576,11 +569,17 @@ fn inspect_with(
     let prefix = format!("repos/{}/{}", target.owner, target.repository);
     let pull_endpoint = format!("{prefix}/pulls/{}", target.pull_request.0);
     let run_endpoint = format!("{prefix}/actions/runs/{}", target.run);
-    let pull: Pull = read(&mut get, &pull_endpoint)?;
+    let pull: ObservedPull = read(&mut get, &pull_endpoint)?;
     if pull.number != target.pull_request.0
         || pull.state != "open"
         || pull.base.sha != target.base
         || pull.head.sha != target.head
+        || expected.is_some_and(|identity| {
+            pull.base.branch != identity.base_branch
+                || pull.base.repo.id != identity.repository_id
+                || pull.base.repo.full_name != identity.repository
+                || pull.user.id != identity.author_id
+        })
     {
         return Err(EvidenceError::StalePullRequest);
     }
@@ -592,7 +591,9 @@ fn inspect_with(
         || run.head_sha != target.head
         || run.pull_requests.len() != 1
         || run.pull_requests[0].number != target.pull_request.0
-        || run.pull_requests[0].base != pull.base
+        || run.pull_requests[0].base.sha != pull.base.sha
+        || run.pull_requests[0].base.branch != pull.base.branch
+        || run.pull_requests[0].base.repo.id != pull.base.repo.id
         || run.pull_requests[0].head != pull.head
     {
         return Err(EvidenceError::IncompatibleRun);
@@ -671,7 +672,7 @@ fn inspect_with(
         })
         .collect();
     // Do not present a snapshot as current if the PR or run changed while reading.
-    if read::<Pull>(&mut get, &pull_endpoint)? != pull
+    if read::<ObservedPull>(&mut get, &pull_endpoint)? != pull
         || read::<Run>(&mut get, &run_endpoint)? != run
     {
         return Err(EvidenceError::ChangedDuringRead);
@@ -952,11 +953,12 @@ mod tests {
     }
 
     fn responses(target: &EvidenceTarget) -> (Value, Value, Value) {
-        let pull = json!({"number":97, "state":"open", "head":{"sha":target.head}, "base":{"sha":target.base}});
+        let pull = json!({"number":97, "state":"open", "user":{"id":4}, "head":{"sha":target.head},
+            "base":{"ref":"main","repo":{"id":9,"full_name":"example/sample"},"sha":target.base}});
         let run = json!({
             "id":100, "repository":{"id":9}, "run_attempt":2, "workflow_id":42, "path":".github/workflows/checks.yaml",
             "event":"pull_request", "head_sha":target.head, "status":"completed", "conclusion":"success",
-            "pull_requests":[{"number":97,"head":{"sha":target.head},"base":{"sha":target.base}}]
+            "pull_requests":[{"number":97,"head":{"sha":target.head},"base":{"sha":target.base,"ref":"main","repo":{"id":9}}}]
         });
         let job = |name, id| {
             json!({
@@ -990,6 +992,7 @@ mod tests {
             fixture.directory.path(),
             &fixture.target,
             claims,
+            None,
             |endpoint| {
                 let value = match endpoint {
                     "repos/example/sample/pulls/97" => &pull,
@@ -1124,11 +1127,23 @@ mod tests {
                 Err(EvidenceError::IncompatibleRun)
             );
         }
+        for (field, value) in [("/ref", json!("release")), ("/repo/id", json!(12))] {
+            let mut other = run.clone();
+            *other["pull_requests"][0]["base"]
+                .pointer_mut(field)
+                .unwrap() = value;
+            assert_eq!(
+                inspect_fixture(&fixture, &observations, pull.clone(), other, jobs.clone()),
+                Err(EvidenceError::IncompatibleRun),
+                "{field}"
+            );
+        }
         let mut second_run = false;
         let result = inspect_with(
             fixture.directory.path(),
             &fixture.target,
             &observations,
+            None,
             |endpoint| {
                 let value = match endpoint {
                     "repos/example/sample/pulls/97" => pull.clone(),
@@ -1236,10 +1251,7 @@ mod tests {
             number: "97".into(),
             consent: true,
         };
-        let (mut pull, run, jobs) = responses(target);
-        pull["base"]["ref"] = json!("main");
-        pull["base"]["repo"] = json!({"id":9,"full_name":input.repository});
-        pull["user"] = json!({"id":4});
+        let (pull, run, jobs) = responses(target);
         let tree = id(path, "feature^{tree}");
         let test = |scenario: &str| {
             let mut plan = HostedRun {
@@ -1258,9 +1270,20 @@ mod tests {
             if scenario == "missing" {
                 plan.target.required_jobs.remove("Linux");
             }
+            let mut identity_read = false;
             let mut get = |endpoint: &str| {
                 let value = match endpoint {
-                    "user" => json!({"id":1,"login":"reader"}),
+                    "user" => {
+                        identity_read = !identity_read;
+                        json!({"id":1,"login":"reader"})
+                    }
+                    "repos/example/sample/pulls/97"
+                        if scenario == "retargeted" && !identity_read =>
+                    {
+                        let mut other = pull.clone();
+                        other["base"]["ref"] = json!("release");
+                        other
+                    }
                     "repos/example/sample/pulls/97" => pull.clone(),
                     "repos/example/sample/actions/runs/100" => run.clone(),
                     "repos/example/sample/actions/runs/100/attempts/2/jobs?per_page=100" => {
@@ -1310,6 +1333,7 @@ mod tests {
         assert_eq!(test("valid").unwrap().len(), 2);
         for (case, problem) in [
             ("replay", Blocker::UnverifiedCheckout),
+            ("retargeted", Blocker::Changed),
             ("unsigned", Blocker::UnverifiedCheckout),
             ("wrong checkout", Blocker::UnverifiedCheckout),
             ("app", Blocker::WrongReporter),

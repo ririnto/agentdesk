@@ -28,6 +28,11 @@ together. Intermediate states are private until atomic replacement.
   The detached review replay injects a transient policy discrepancy, failed
   attestation, reviewer permission loss and approval loss in separate profiles.
   Each reopens without an active permit and with its own cause.
+  The job inspection replay also changes the base branch, repository ID,
+  repository name or author after the jobs response without changing either
+  commit. Each mismatch drives the same exact withdrawal. A separate control
+  returns a different branch on both job-inspection reads. Omitting the
+  expected-identity comparison accepts that pair despite the retargeting.
   The two observation fingerprints are published with the same attempt.
   History compares only the pull fingerprint and projects the queue's tree
   and required platforms. This local comparison is not a `Report` or a
