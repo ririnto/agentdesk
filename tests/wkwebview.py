@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import statistics
 import subprocess
 import sys
@@ -61,16 +62,27 @@ def launch(executable, root, env, phase, preference=''):
                 if phase == 'renderer':
                     print('continue', file=probe.stdin, flush=True)
                     checkpoint('loaded')
-                rss = int(subprocess.check_output(['ps', '-p', str(app.pid), '-o', 'rss=']))
+                if phase != 'frames':
+                    rss = int(subprocess.check_output(['ps', '-p', str(app.pid), '-o', 'rss=']))
                 print('continue', file=probe.stdin, flush=True)
                 if phase == 'blank':
                     checkpoint('found')
                     launcher.unlink()
                     print('continue', file=probe.stdin, flush=True)
                 result = probe.stdout.read().strip()
-                print(phase, preference, elapsed, 'ms', rss, 'KiB', result)
                 if probe.wait() or (root / 'home/unexpected').exists():
-                    raise RuntimeError('Accessibility check failed or launcher executed')
+                    raise RuntimeError(f'Probe failed or launcher executed: {result}')
+                if phase == 'frames':
+                    topology, timeline, selection_gap, filter_gap, report = result.split(maxsplit=4)
+                    canvas = json.loads(report)
+                    if preference == 'off':
+                        if canvas['requests'] != 0:
+                            raise RuntimeError(f'Off requested WebGL: {canvas}')
+                    elif not (canvas['requests'] > 0 and canvas['lineVertices'] > 0):
+                        raise RuntimeError(f'No accelerated graph draw: {canvas}')
+                    print(phase, preference, result)
+                    return tuple(map(float, (topology, timeline, selection_gap, filter_gap)))
+                print(phase, preference, elapsed, 'ms', rss, 'KiB', result)
                 if phase == 'restart':
                     return elapsed, rss, float(result.split()[0])
                 if phase == 'renderer':
@@ -81,7 +93,7 @@ def launch(executable, root, env, phase, preference=''):
             app.wait(timeout=5)
 
 
-def compare_renderers(executable, root, env, profile):
+def compare_renderers(executable, root, env, profile, phase):
     coast, review = worktrees(root, env)
     lanes = [root / f'lane{i}' for i in range(6)]
     for i in range(1, 8):
@@ -90,15 +102,20 @@ def compare_renderers(executable, root, env, profile):
     for lane in lanes:
         subprocess.run(['git', '-C', coast, 'worktree', 'add', '-qb', lane.name, lane], check=True, env=env)
     configure(profile, env, 'auto', [coast, *lanes, review])
-    trials = {mode: [] for mode in ('auto', 'off', 'on')}
-    modes = list(trials)
+    if phase == 'frames':
+        modes = ['auto', 'off']
+        labels = ('topology ms', 'timeline ms', 'topology sample gap ms', 'timeline sample gap ms')
+    else:
+        modes = ['auto', 'off', 'on']
+        labels = ('startup ms', 'app RSS KiB', 'topology ms', 'timeline ms')
+    trials = {mode: [] for mode in modes}
     for _ in range(5):
         for mode in modes:
             configure(profile, env, mode)
-            trials[mode].append(launch(executable, root, env, 'renderer', mode))
+            trials[mode].append(launch(executable, root, env, phase, mode))
         modes = modes[1:] + modes[:1]
     for mode, rows in trials.items():
-        for label, values in zip(('startup ms', 'app RSS KiB', 'topology ms', 'timeline ms'), zip(*rows)):
+        for label, values in zip(labels, zip(*rows)):
             print(mode, label, 'median', statistics.median(values), 'range', min(values), max(values))
 
 
@@ -106,11 +123,18 @@ def verify(bundle, root):
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
     if info['CFBundleIdentifier'] != IDENTIFIER:
         raise ValueError('Build the test-only bundle described in README')
-    if sys.argv[2:] == ['--renderer'] and not info.get('LSUIElement'):
+    if sys.argv[2:] not in ([], ['--renderer'], ['--frames']):
+        raise ValueError('Expected a test bundle followed by --renderer, --frames or no option')
+    if sys.argv[2:] and not info.get('LSUIElement'):
         raise ValueError('Build the background measurement bundle described in README')
     executable = bundle / 'Contents/MacOS/agentdesk'
     source = Path(__file__).with_suffix('.swift')
-    subprocess.run(['/usr/bin/swiftc', source, '-o', root / 'probe'], check=True)
+    if sys.argv[2:] == ['--frames']:
+        main = shutil.copyfile(source, root / 'main.swift')
+        inputs = ['-O', '-D', 'WINDOW_FRAMES', main, source.with_name('window-frames.swift')]
+    else:
+        inputs = [source]
+    subprocess.run(['/usr/bin/swiftc', *inputs, '-o', root / 'probe'], check=True)
     for name in ('home', 'temp', 'bin'):
         (root / name).mkdir()
     home = root / 'home'
@@ -120,8 +144,8 @@ def verify(bundle, root):
     env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(root / 'temp'),
                PATH=f'{root}/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG='en_US.UTF-8', GIT_CONFIG_NOSYSTEM='1')
     profile = home / 'Library/Application Support' / IDENTIFIER
-    if sys.argv[2:] == ['--renderer']:
-        return compare_renderers(executable, root, env, profile)
+    if sys.argv[2:]:
+        return compare_renderers(executable, root, env, profile, sys.argv[2][2:])
     launch(executable, root, env, 'blank')
     configure(profile, env, 'off', worktrees(root, env))
     launch(executable, root, env, 'confirm')
