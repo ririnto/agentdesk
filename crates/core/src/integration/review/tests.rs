@@ -135,7 +135,14 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
                 json!({"data":{"repository":{"nameWithOwner":"fictional/coast","viewerPermission":"ADMIN","ref":{"name":"main","target":{"oid":base},"branchProtectionRule":null}}}})
             }
             q if q.starts_with("query Approvals") => {
-                json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"baseRefOid":base,"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN"}}}})
+                json!({"data":{
+                    "viewer":{"databaseId":1,"login":"coordinator"},
+                    "repository":{"fullDatabaseId":9,"nameWithOwner":"fictional/coast","pullRequest":{
+                        "number":17,"author":{"databaseId":4},"state":"OPEN","isDraft":false,
+                        "headRefOid":head,"baseRefOid":base,"baseRefName":"main",
+                        "reviewDecision":"APPROVED","mergeStateStatus":"CLEAN"
+                    }}
+                }})
             }
             "repos/fictional/coast/rules/branches/main?per_page=100" => {
                 json!([{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Linux","integration_id":51}],"strict_required_status_checks_policy":true}}])
@@ -444,6 +451,35 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         ),
         Err(Block::Untrusted)
     );
+    for (pointer, value) in [
+        ("/repository/pullRequest/baseRefName", json!("next")),
+        ("/repository/pullRequest/number", json!(18)),
+        ("/repository/pullRequest/author/databaseId", json!(11)),
+        ("/repository/pullRequest/state", json!("CLOSED")),
+        ("/repository/pullRequest/isDraft", json!(true)),
+        ("/repository/pullRequest/author", Value::Null),
+        ("/repository/fullDatabaseId", json!(12)),
+        ("/repository/nameWithOwner", json!("fictional/other")),
+        ("/viewer/databaseId", json!(5)),
+        ("/viewer/login", json!("other")),
+    ] {
+        let profile = copy_profile();
+        let approval = |path: &str| {
+            let bytes = provider(path)?;
+            if !path.starts_with("query Approvals") {
+                return Ok(bytes);
+            }
+            let mut response: Value = serde_json::from_slice(&bytes).unwrap();
+            *response["data"].pointer_mut(pointer).unwrap() = value.clone();
+            Ok(serde_json::to_vec(&response).unwrap())
+        };
+        assert_eq!(
+            open(profile.path()).assess_with(actual.revision(), &evidence, approval, attest),
+            Err(Block::Approval),
+            "{pointer}"
+        );
+        withdrawn(profile.path(), EvidenceLoss::Approval);
+    }
     let revoked = |path: &str| {
         if path.starts_with("query Approvals") {
             Ok(b"{}".to_vec())

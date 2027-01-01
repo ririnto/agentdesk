@@ -131,6 +131,10 @@ The integration tests cover competing starts, stale checks, review replacement, 
    repository name and ID, author, open state, PR number and both commit IDs.
    Retargeting to another branch at the same commit invalidates the attempt.
    The Actions run's associated PR must name that branch and repository ID too.
+   The approval read must itself identify the same account, repository,
+   open non-draft PR, author, branch and commits. Matching reads before and
+   after it cannot establish which target an intervening approval covered.
+   Missing identity fields or conflicting values count as lost approval.
    Losing evidence withdraws the candidate and cancels its active attempt.
    The journal distinguishes lost review evidence, hosted checks, GitHub
    approval or merge state, and changed observations from a deliberate

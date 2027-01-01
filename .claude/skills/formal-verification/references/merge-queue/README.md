@@ -26,6 +26,10 @@ entries together. Intermediate states are private until atomic replacement.
   The detached review replay injects a transient policy discrepancy, failed
   attestation, reviewer permission loss and approval loss in separate profiles.
   Each reopens without an active permit and with its own cause.
+  In the approval response alone, the replay changes the viewer, repository,
+  branch, author, PR number, open state or draft flag. Removing the branch
+  comparison in `approved` must incorrectly retain the checked attempt even
+  though the earlier and later reads match. No live merge is exercised.
   The job inspection replay also changes the base branch, repository ID,
   repository name or author after the jobs response without changing either
   commit. Each mismatch drives the same exact withdrawal. A separate control
