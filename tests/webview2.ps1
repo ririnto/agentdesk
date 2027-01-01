@@ -74,6 +74,73 @@ function Start-AgentDesk($ChildPath) {
     Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
 }
 
+function Stop-AgentDesk {
+    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
+    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
+    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
+    $app.Dispose()
+    $script:app = $null
+}
+
+function Check-Topology {
+    $supported = [Windows.Graphics.Capture.GraphicsCaptureSession, Windows.Graphics.Capture, ContentType=WindowsRuntime]::IsSupported()
+    Write-Host 'Windows Graphics Capture supported:' $supported
+    $paths = @($repo)
+    foreach ($index in 0..5) {
+        $lane = Join-Path $root "lane$index"
+        git -C $repo worktree add -qb "lane$index" $lane
+        if ($LASTEXITCODE) { throw 'Cannot create topology checkout' }
+        $paths += $lane
+    }
+    $paths += $study
+    $profile = Join-Path $env:APPDATA 'com.ririnto.agentdesk'
+    foreach ($mode in 'Auto', 'Off') {
+        $requests = foreach ($path in $paths) { @{kind='open'; path=$path} | ConvertTo-Json -Compress }
+        $requests += @{kind='set_preferences'; preferences=@{
+            language='english'; appearance='dark'; hardware_acceleration=$mode.ToLowerInvariant(); audit_interval='1'
+        }} | ConvertTo-Json -Compress
+        $responses = $requests | & target/debug/examples/fixture_host.exe $profile en
+        if ($LASTEXITCODE -or $responses.Count -ne $requests.Count + 1) { throw 'Topology fixture failed' }
+        foreach ($response in $responses[1..$requests.Count]) {
+            if (!($response | ConvertFrom-Json).Ok) { throw 'Topology request failed' }
+        }
+        Start-AgentDesk $basePath
+        $null = Field 'Request draft' $linkedMessage
+        $settings = Find-Control ([ControlType]::Button) 'Settings'
+        $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+        $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration*' $mode
+        Invoke-Button 'Done'
+        $graph = Find-Control ([ControlType]::Group) 'Topology worktrees'
+        $buttons = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button)
+        $nodes = @{}
+        foreach ($node in $graph.FindAll([TreeScope]::Descendants, $buttons)) {
+            $nodes[$node.Current.Name] = $node
+        }
+        if ($nodes.Count -ne 8) { throw "Unexpected topology: $($nodes.Keys)" }
+        $renderer = [OrCondition]::new(
+            [PropertyCondition]::new([AutomationElement]::NameProperty, 'WebGL 2'),
+            [PropertyCondition]::new([AutomationElement]::NameProperty, 'SVG'))
+        if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $null -ne $window.FindFirst([TreeScope]::Descendants, $renderer) }, 15000)) {
+            throw 'Missing topology renderer label'
+        }
+        $backend = $window.FindFirst([TreeScope]::Descendants, $renderer)
+        if ($mode -eq 'Off' -and $backend.Current.Name -ne 'SVG') { throw 'Off did not use SVG' }
+        Write-Host 'WebView2 topology:' $mode $backend.Current.Name $nodes.Count
+        $main = $nodes['coast main']
+        $review = $nodes['study review']
+        $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
+        $null = Field 'Request draft' $message
+        $review.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
+        $null = Field 'Request draft' $linkedMessage
+        $main.SetFocus()
+        Write-Host 'Topology target:' $main.Current.BoundingRectangle 'window:' $window.Current.BoundingRectangle
+        $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
+        $null = Field 'Request draft' $message
+        Write-Host 'WebView2: verified topology switch for' $mode
+        Stop-AgentDesk
+    }
+}
+
 function Check-Confirmation($DefaultMessage) {
     $summary = Find-Control ([ControlType]::Button) 'Session drafts'
     $summary.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
@@ -199,6 +266,10 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot initialize checkout' }
     git -C $repo -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm Fixture --allow-empty
     if ($LASTEXITCODE) { throw 'Cannot commit fixture' }
+    foreach ($index in 1..7) {
+        git -C $repo -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm "Sample $index" --allow-empty
+        if ($LASTEXITCODE) { throw 'Cannot create topology history' }
+    }
     git -C $repo worktree add -qb review $study
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
@@ -251,10 +322,7 @@ try {
     Invoke-Button 'Archive and close'
     $null = Find-Control ([ControlType]::Text) 'Compression verified.'
     Write-Host 'WebView2: verified compression before restart.'
-    if (!$app.CloseMainWindow()) { throw 'Window refused close request' }
-    if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
-    if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
-    $app.Dispose()
+    Stop-AgentDesk
     Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
@@ -275,6 +343,8 @@ try {
     Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
     Check-Launchers $null
     Write-Host 'WebView2: all four launchers missing with the fixture directory off the app PATH.'
+    Stop-AgentDesk
+    Check-Topology
 } finally {
     if ($app -and !$app.HasExited) {
         $null = $app.CloseMainWindow()
