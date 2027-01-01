@@ -24,6 +24,20 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await builder.getByLabel("Arguments").fill(`${await realpath("tests/fixtures/mcp-server.mjs")}\n${trace}`);
   await builder.getByRole("button", { name: "Save definition" }).press("Enter");
   const reviewer = await start("Reviewer");
+  const search = panel.getByRole("searchbox", {name:"Search sessions and latest runs"});
+  await search.fill("buiLD", {timeout:4000});
+  const results = panel.getByRole("navigation", {name:"Sessions"}).getByRole("button");
+  assert.equal(await results.count(), 1);
+  assert.ok(await reviewer.isVisible());
+  await search.press("Tab");
+  assert.ok(await results.first().evaluate(button => button === document.activeElement));
+  await results.first().press("Enter");
+  await builder.waitFor();
+  await search.fill("missing session");
+  assert.equal(await results.count(), 0);
+  assert.ok(await builder.isVisible());
+  await search.press("Escape");
+  assert.equal(await results.count(), 2);
   for (const session of [builder, reviewer]) {
     await select(session === builder ? "Builder" : "Reviewer");
     const connect = session.getByRole("button", { name: "Connect", exact: true });
