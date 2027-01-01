@@ -230,6 +230,24 @@ Include repository totals in the result.
     assert.ok(await exchange.getByText('Measured.',{exact:true}).isVisible());
     const timeline = exchange.getByText('Run timeline',{exact:true});
     await timeline.press('Enter',{timeout:4000});
+    const counters=exchange.getByRole('group',{name:'Run usage'});
+    assert.ok(await counters.isVisible());
+    const receipt=await counters.innerText();
+    assert.match(receipt,/Relay requests\s+1\b/);
+    assert.match(receipt,/Input\s+312\b/);
+    assert.match(receipt,/Output\s+64\b/);
+    if(provider==='codex') {
+      assert.match(receipt,/Total tokens\s+376\b/);
+      assert.match(receipt,/Cached in input\s+48\b/);
+      assert.match(receipt,/Reasoning in output\s+20\b/);
+      assert.doesNotMatch(receipt,/USD|Cache writes/);
+    } else {
+      assert.match(receipt,/Total tokens\s+464\b/);
+      assert.match(receipt,/Cache reads\s+48\b/);
+      assert.match(receipt,/Cache writes\s+40\b/);
+      assert.ok(receipt.includes(`${event.estimate} USD`));
+      assert.match(receipt,/Client estimate, not billed cost/);
+    }
     const events = exchange.getByRole('listitem');
     assert.equal(await events.count(),4);
     assert.match(await events.nth(1).innerText(),/MCP attached/);
@@ -295,6 +313,9 @@ Include repository totals in the result.
   await compact.getByText('실행 타임라인',{exact:true}).press('Enter');
   await compact.getByRole('listitem').filter({hasText:/measure.*성공/s}).waitFor();
   await compact.getByRole('listitem').filter({hasText:'MCP 연결'}).waitFor();
+  const localized=compact.getByRole('group',{name:'실행 사용량'});
+  assert.match(await localized.innerText(),/총 토큰\s+464\b/);
+  assert.match(await localized.innerText(),/클라이언트 추정액/);
   assert.ok(await compact.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth));
   if(process.env.EVIDENCE_DIR) await compact.screenshot({path:join(process.env.EVIDENCE_DIR,'native-compact.png')});
   await page.getByRole('button',{name:'워크스페이스',exact:true}).press('Enter');
@@ -415,6 +436,11 @@ Include repository totals in the result.
   await archived.last().waitFor({timeout:5000});
   assert.equal(await archived.count(),3);
   await archived.first().getByText('Measured.',{exact:true}).waitFor();
+  await archived.first().getByText('Run timeline',{exact:true}).press('Enter');
+  assert.match(await archived.first().innerText(),/Total tokens\s+464\b/);
+  await archived.nth(1).getByText('Run timeline',{exact:true}).press('Enter');
+  assert.match(await archived.nth(1).innerText(),/Token usage unavailable/);
+  assert.doesNotMatch(await archived.nth(1).innerText(),/USD|Total tokens/);
   await archived.nth(1).getByText('Wait for cancellation',{exact:true}).waitFor();
   await archived.last().getByRole('status').filter({hasText:'Run failed'}).waitFor();
   await archived.last().getByText('Run timeline',{exact:true}).press('Enter');
@@ -462,6 +488,9 @@ Include repository totals in the result.
   assert.equal(await opened.getByRole('listitem').filter({hasText:/measure.*Succeeded/s}).count(),2);
   if(process.env.EVIDENCE_DIR) await opened.screenshot({path:join(process.env.EVIDENCE_DIR,'codex-composed.png')});
   await page.setViewportSize({width:360,height:700});
+  const english=opened.getByRole('group',{name:'Run usage'});
+  assert.match(await english.innerText(),/Reasoning in output\s+20\b/);
+  assert.ok(await english.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
   await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
   await page.getByLabel('Language').selectOption('korean');
   await page.getByRole('dialog',{name:'설정'}).waitFor();
@@ -484,12 +513,16 @@ Include repository totals in the result.
   await panel.getByText('Code Mode requested. No completed exec call observed.',{exact:true}).waitFor();
   await summary.press('Enter');
   assert.equal(await opened.getByRole('listitem').count(),3);
+  assert.match(await opened.innerText(),/Relay requests\s+0\b/);
+  assert.match(await opened.innerText(),/Token usage unavailable/);
   await compose('Recover after error');
   await opened.getByText('Measured.',{exact:true}).waitFor();
   await summary.press('Enter');
   await opened.getByRole('listitem').filter({hasText:/measure.*Failed/s}).waitFor();
   assert.match(await opened.getByRole('listitem').last().innerText(),/Completed/);
   const failedEvidence = await observe('codex','partial');
+  assert.match(await opened.innerText(),/Partial token usage/);
+  assert.match(await opened.innerText(),/Cached in input\s+Unknown/);
   assert.deepEqual(failedEvidence.usage,{quality:'partial',input_tokens:312,output_tokens:64,total_tokens:376,
     cache_read_tokens:null,reasoning_tokens:null,cache_write_tokens:null,estimated_usd:null});
   assert.doesNotMatch(JSON.stringify(failedEvidence),/private argument|private failure detail/);
@@ -532,11 +565,13 @@ Include repository totals in the result.
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1536,height:1024});
   await compose('Batch measurements');
+  await opened.getByText('Batch measurements',{exact:true}).waitFor();
   await opened.getByText('Measured.',{exact:true}).waitFor();
   await summary.press('Enter');
   await opened.getByText('Additional MCP calls not shown: 1',{exact:true}).waitFor();
   const batch = await observe('codex','aggregate');
   assert.equal(batch.relay_requests,33);
+  assert.match(await opened.innerText(),/Relay requests\s+33\b/);
   assert.deepEqual(batch.usage,preflight.find(row=>row.provider==='codex').usage);
   assert.equal(await opened.getByRole('listitem').filter({hasText:/measure.*Succeeded/s}).count(),32);
   const held=waitForCalls(40);
