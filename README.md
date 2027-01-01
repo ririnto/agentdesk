@@ -46,7 +46,10 @@ Changed paths shows up to 100 entries, while the overview keeps the full count.
 Staged patches compare the index against HEAD.
 Merge commit previews use the first parent.
 The activity timeline combines recent Git commits and local worktree and draft events.
-Filter by source and select a commit to preview its patch.
+Filter by source, then search the loaded events by name, commit title or
+commit ID. Times show local hours, minutes and seconds. Press Escape to
+clear the search. Select a commit to preview its patch. Searches do not
+read patch bodies or draft text.
 Local history keeps the latest 40 events without storing draft text.
 Git patch previews are bounded to 32 KiB of raw output and stay in memory.
 

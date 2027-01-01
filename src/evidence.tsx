@@ -300,10 +300,10 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
 }
 
 type ActivitySource = keyof Copy["activitySources"];
-type Commit = NonNullable<Snapshot["recent_commits"]>[number];
-type TimelineEntry =
-  | { source: "workspace"; timestamp: number; key: string; event: WorktreeActivity }
-  | { source: "git"; timestamp: number; key: string; commit: Commit };
+type TimelineEntry = {timestamp: number; title: string} & (
+  | { source: "workspace"; index: number }
+  | { source: "git"; id: string }
+);
 
 function ActivityTimeline({ activity, commits, gitLoaded, locale, text, commitDiff, canReadDiff, readCommitDiff }: {
   activity: WorktreeActivity[];
@@ -316,27 +316,31 @@ function ActivityTimeline({ activity, commits, gitLoaded, locale, text, commitDi
   readCommitDiff: (id: string) => void;
 }) {
   const [filter, setFilter] = useState<ActivitySource>("all");
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
   const showGit = filter !== "workspace";
   const showWorkspace = filter !== "git";
   const entries: TimelineEntry[] = [];
   if (showWorkspace) {
     for (let index = activity.length - 1; index >= 0; index--) {
       const event = activity[index];
-      entries.push({ source: "workspace", key: `workspace-${index}`, timestamp: event.at * 1000, event });
+      entries.push({ source: "workspace", index, timestamp: event.at * 1000, title: text.activityKinds[event.kind] });
     }
   }
   if (showGit) {
     for (const commit of commits ?? []) {
-      entries.push({ source: "git", key: `git-${commit.id}`, timestamp: Date.parse(commit.committed_at), commit });
+      entries.push({ source: "git", id: commit.id, timestamp: Date.parse(commit.committed_at), title: commit.subject || text.emptySubject });
     }
   }
   const day = new Intl.DateTimeFormat(locale, { dateStyle: "long" });
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
+  const time = new Intl.DateTimeFormat(locale, { timeStyle: "medium", hourCycle: "h23" });
   const groups = new Map<string, TimelineEntry[]>();
   entries.sort((left, right) =>
     (Number.isFinite(right.timestamp) ? right.timestamp : -Infinity) -
     (Number.isFinite(left.timestamp) ? left.timestamp : -Infinity));
   for (const entry of entries) {
+    if (query && !entry.title.toLowerCase().includes(query)
+        && (entry.source !== "git" || !entry.id.includes(query))) continue;
     const date = new Date(entry.timestamp);
     const label = Number.isFinite(date.getTime()) ? day.format(date) : text.unknownActivityDate;
     const group = groups.get(label);
@@ -350,6 +354,12 @@ function ActivityTimeline({ activity, commits, gitLoaded, locale, text, commitDi
         <button type="button" key={source} aria-pressed={filter === source}
           onClick={() => setFilter(source)}>{text.activitySources[source]}</button>)}
     </div>
+    <label className="change-filter">{text.activitySearch}
+      <input type="search" autoComplete="off" spellCheck={false} value={search}
+        onChange={event => setSearch(event.currentTarget.value)}
+        onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) setSearch(""); }} />
+    </label>
+    {query && entries.length > 0 && !groups.size && <p role="status">{text.noActivityMatches}</p>}
     {showGit && (gitLoaded
       ? commits === null ? <p>{text.commitsUnavailable}</p> : commits.length === 0 && <p>{text.noCommits}</p>
       : <p>{text.readCommits}</p>)}
@@ -362,19 +372,20 @@ function ActivityTimeline({ activity, commits, gitLoaded, locale, text, commitDi
           const timestamp = Number.isFinite(date.getTime())
             ? <time dateTime={date.toISOString()}>{time.format(date)}</time>
             : null;
-          return <li key={entry.key} data-activity={entry.source}>
+          return <li key={entry.source === "git" ? entry.id : entry.index} data-activity={entry.source}>
+            {timestamp}
             <div className="commit-details">
-              <bdi>{entry.source === "git" ? entry.commit.subject || text.emptySubject : text.activityKinds[entry.event.kind]}</bdi>
-              <span>{text.activitySources[entry.source]}{timestamp && <> · {timestamp}</>}
-                {entry.source === "git" && <> · <code>{entry.commit.id}</code></>}</span>
+              <bdi>{entry.title}</bdi>
+              <span>{text.activitySources[entry.source]}
+                {entry.source === "git" && <> · <code>{entry.id}</code></>}</span>
             </div>
             {entry.source === "git" && <>
-              <button type="button" aria-disabled={!canReadDiff} aria-pressed={commitDiff?.id === entry.commit.id}
-                aria-label={`${text.readCommitDiff} ${entry.commit.id}`} onClick={() => {
-                  if (canReadDiff) readCommitDiff(entry.commit.id);
+              <button type="button" aria-disabled={!canReadDiff} aria-pressed={commitDiff?.id === entry.id}
+                aria-label={`${text.readCommitDiff} ${entry.id}`} onClick={() => {
+                  if (canReadDiff) readCommitDiff(entry.id);
                 }}>{text.readCommitDiff}</button>
-              {commitDiff?.id === entry.commit.id && <div className="row-patch">
-                <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${entry.commit.id}`}
+              {commitDiff?.id === entry.id && <div className="row-patch">
+                <DiffOutput preview={commitDiff.patch} label={`${text.commitDiff} ${entry.id}`}
                   unavailable={text.commitDiffUnavailable} empty={text.commitDiffEmpty} truncated={text.diffTruncated} />
               </div>}
             </>}
