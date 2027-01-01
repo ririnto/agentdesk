@@ -19,8 +19,11 @@ pnpm --filter @agentdesk/formal-verification check
 
 The [draft model](assets/draft-persistence/DraftPersistence.tla) checks
 reachable states and failure ordering.
-Use Pstack's `statechart` skill to interpret counterexamples and regenerate
-the chart from the passing model using the [draft view].
+For a counterexample, trace the first violated invariant back through the
+reported actions and compare each step with the Rust replay. When the model
+passes, update the [draft statechart](references/session-drafts/statechart.mmd)
+using the [draft view]: map each reachable phase with `state` and label each
+distinct transition with `step(action, from)`.
 The [draft proof](assets/session-drafts/SessionDrafts.lean) checks structural
 properties for arbitrary finite draft lists and text under its named assumptions.
 The [draft replay](../../../crates/core/tests/draft_verification.rs) drives
@@ -49,7 +52,18 @@ fresh grants, rejoining and final EOF. It also checks the bounded discovery
 retry and a replaced working directory. The [HTTP replay](../../../crates/core/tests/mcp_sharing.rs)
 checks separate clients and authorization on a shared pool.
 
-Compare changes to the mapped source with the recorded comparison commit.
+## Check implementation correspondence
+
+Review the mapped source in the current checkout. For a pull request targeting
+`main`, compare tracked changes since the branch point and check for new files:
+
+```sh
+git fetch origin main
+git diff --merge-base origin/main
+git status --short
+```
+
+For another target, substitute its remote and branch in both commands.
 Check new writers and atomic boundaries as well as changed functions.
 Use a disposable copy to remove a relevant guard and require the real
 implementation test to fail.
@@ -57,7 +71,7 @@ Restore the original before rerunning.
 If a counterexample cannot happen in the code, correct the model.
 If the code violates the property, report the sequence and do not weaken
 the property.
-Advance the comparison commit only after checking correspondence and
+Update the correspondence notes only after checking the implementation and
 passing the proof, model, replay, and negative controls.
 
 [draft view]: references/session-drafts/view.mjs
