@@ -39,9 +39,9 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   const graph = useRef<HTMLDivElement>(null);
   const descriptionId = useId();
   const surface = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState<Acceleration>();
+  const [failed, setFailed] = useState(false);
   const drawConnections = mode === "graph";
-  const accelerated = mode !== "list" && hardwareAcceleration !== "off" && failed !== hardwareAcceleration;
+  const accelerated = mode !== "list" && hardwareAcceleration !== "off" && !failed;
   const spatial = mode === "districts" && accelerated;
   const [availableColumns, setAvailableColumns] = useState(4);
   const columns = Math.max(1, Math.min(availableColumns, nodes.length));
@@ -76,7 +76,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         powerPreference: hardwareAcceleration === "on" ? "high-performance" : "default",
       });
     } catch {
-      setFailed(hardwareAcceleration);
+      setFailed(true);
       return;
     }
 
@@ -98,7 +98,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
     const observer = new ResizeObserver(draw);
     observer.observe(host);
     slots.forEach(slot => observer.observe(slot));
-    const lost = () => setFailed(hardwareAcceleration);
+    const lost = () => setFailed(true);
     canvas.addEventListener("webglcontextlost", lost);
     draw();
     return () => {
@@ -136,6 +136,6 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         </button>;
       })}
     </div>
-    {mode !== "list" && failed === hardwareAcceleration && <p className="topology-note" role="status">{fallback}</p>}
+    {mode !== "list" && failed && <p className="topology-note" role="status">{fallback}</p>}
   </>;
 }
