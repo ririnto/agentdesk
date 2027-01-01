@@ -947,8 +947,12 @@ try {
   execFileSync("git", ["-C", orbit, "--literal-pathspecs", "add", "--", "guide notes.txt", "[guide].txt", "g.txt"]);
   // The rail exposes the last successful observation, not a fabricated live count.
   await orbitRailButton.getByText("Last checked: 1 changed entry", { exact: true }).waitFor();
+  const beforeRefresh = await scopedGraph.locator("canvas").elementHandle();
   await page.getByRole("button", { name: "Refresh" }).click();
   await orbitRailButton.getByText("Last checked: 4 changed entries", { exact: true }).waitFor();
+  await scopedGraph.getByRole("button", { name:"orbit docs" }).getByText("4",{exact:true}).waitFor();
+  assert.ok(await beforeRefresh.evaluate(canvas => canvas.isConnected && !canvas.getContext("webgl2").isContextLost()),
+    "A Git status refresh must not discard the graph's live WebGL context");
   await atlasRailButton.getByText("Last checked: clean", { exact: true }).waitFor();
   await page.getByText("guide notes.txt", { exact: true }).waitFor();
   await page.getByText("Staged · Added", { exact: true }).first().waitFor();
@@ -997,6 +1001,7 @@ try {
     position: [button.offsetLeft, button.offsetTop, button.offsetWidth, button.offsetHeight],
   })));
   const acceleratedEvidence = await graphEvidence();
+  await page.getByText("WebGL 2", {exact:true}).waitFor();
   assert.deepEqual(await buttonDescriptions(page, "atlas main"), ["Last checked: clean", "Last checked: clean"]);
   const changedDescriptions = await buttonDescriptions(page, "orbit docs");
   assert.deepEqual(changedDescriptions, ["Last checked: 4 changed entries", "Last checked: 4 changed entries"]);
@@ -1011,6 +1016,8 @@ try {
   await settingsDialog.getByRole("button", { name: "Done" }).click();
   const software = graph.locator("svg.topology-lines-software");
   await software.waitFor();
+  await page.getByText("SVG", {exact:true}).waitFor();
+  assert.equal(await page.getByText("WebGL 2", {exact:true}).count(),0);
   assert.deepEqual(await graphEvidence(), acceleratedEvidence);
   assert.deepEqual(await buttonDescriptions(page, "orbit docs"), changedDescriptions);
   assert.equal(await graph.getByRole("button", { name: "orbit docs" }).getAttribute("aria-pressed"), "true");

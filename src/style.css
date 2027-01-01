@@ -221,6 +221,8 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 }
 .schema-stage .topology-toolbar button[aria-disabled="true"] { cursor: default; opacity: 0.65; }
 .topology-note { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.topology-legend { display: flex; align-items: baseline; gap: 10px; }
+.topology-legend span:last-child { margin-inline-start: auto; white-space: nowrap; font: 0.8rem ui-monospace, monospace; }
 .topology-view { display: grid; gap: 8px; }
 .branch-lanes { display: grid; gap: 12px; min-width: 0; container-type: inline-size; }
 .branch-lanes h3 { margin: 0 0 6px; color: var(--muted); font-size: 0.88rem; overflow-wrap: anywhere; }

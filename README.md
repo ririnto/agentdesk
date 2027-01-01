@@ -366,6 +366,41 @@ polling. RSS excludes separate WebKit processes. This two-worktree test
 does not measure frame presentation, prove GPU use, or compare renderers
 on the larger benchmark fixture.
 
+### Compare topology and timeline interactions on macOS
+
+For a background measurement, follow the disposable build above. Before
+`pnpm build:desktop`, run these steps inside the copy to keep the test
+window behind other windows. Use `--config src-tauri/background.json` in
+place of the inline configuration, not in addition to it.
+
+```sh
+python3 - <<'PY'
+import json, plistlib
+from pathlib import Path
+src = Path('src-tauri')
+window = json.loads((src / 'tauri.conf.json').read_text())['app']['windows'][0]
+window.update(focus=False, alwaysOnBottom=True, width=1280, height=800)
+(src / 'Info.plist').write_bytes(plistlib.dumps({'LSUIElement': True}))
+(src / 'background.json').write_text(json.dumps({
+    'identifier': 'com.ririnto.agentdesk.wkcheck', 'app': {'windows': [window]}}))
+PY
+```
+
+Run `python3 tests/wkwebview.py target/release/bundle/macos/AgentDesk.app --renderer`
+instead of the two-worktree course. Five interleaved starts per preference
+use one full page of eight linked worktrees and eight commits. The probe
+verifies the stored preference and the active legend, not just the presence
+of selectable nodes. Auto and On must create WebGL 2 for this qualification;
+an accessible fallback is not a successful accelerated run. Off uses SVG.
+Changing Git evidence rebuilds the scene without replacing its WebGL context.
+
+The runner times process launch to an accessible draft, topology activation
+to the selected draft, and switching from workspace-only activity to the
+oldest displayed Git commit. RSS is sampled with the timeline loaded.
+These are accessibility action and observation times, not physical key or
+display presentation times. WebKit may use GPU compositing even in Off mode.
+Neither the backend label nor a GPU process proves hardware presentation.
+
 ## Architecture
 
 `crates/core` owns local Git inspection, workspace state, and persistence.

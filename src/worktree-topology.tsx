@@ -179,7 +179,6 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
           changeScope({ kind: "all" });
         }}>{text.graphClearScope}</button>
       </div>}
-      {!lanes && connections.length > 0 && <span className="topology-note">{text.graphConnections}</span>}
     </div>
     {districts && <p className="topology-note">{text.districtHelp}</p>}
     {overview && <p className="topology-note">{text.graphObservationHelp}</p>}
@@ -211,6 +210,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
           })}
         </div> : <Suspense fallback={null}>
           <Topology key={hardwareAcceleration} nodes={nodes} connections={connections} active={target}
+            legend={text.graphConnections}
             choose={select}
             unavailable={unavailable} label={overview ? text.graphRepositoryGroups : text.graphWorktrees}
             fallback={districts ? text.districtFallback : text.graphAccelerationUnavailable}

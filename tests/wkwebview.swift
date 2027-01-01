@@ -66,7 +66,68 @@ func checkpoint(_ label: String) {
   fflush(stdout)
   guard readLine() == "continue" else { fail("coordinator stopped") }
 }
-if phase == "blank" {
+if phase == "renderer" {
+  requireDraft("Saved outline")
+  checkpoint("ready")
+  let preference = CommandLine.arguments[4]
+  let backend = preference == "Off" ? "SVG" : "WebGL 2"
+  _ = control("AXStaticText", backend)
+  let graph = control("AXGroup", "Topology worktrees")
+  var nodes = [String: AXUIElement]()
+  _ = traverse(graph) { node, _ in
+    if text(node, "AXRole") == "AXCheckBox" {
+      nodes[text(node, "AXDescription")] = node
+    }
+    return false
+  }
+  guard nodes.count == 8, let main = nodes["coast main"] else {
+    fail("incomplete topology: \(nodes.keys)")
+  }
+  let clock = ProcessInfo.processInfo
+  let start = clock.systemUptime
+  press(main)
+  requireDraft("coast default")
+  let selection = (clock.systemUptime - start) * 1000
+  press(control("AXButton", "Refresh"))
+  press(control("AXDisclosureTriangle", "Activity timeline"))
+  _ = control("AXStaticText", "Worktree opened")
+  _ = control("AXStaticText", "Sample 7")
+  let filters = control("AXGroup", "Activity source")
+  func filter(_ name: String) -> AXUIElement {
+    guard
+      let item = traverse(
+        filters, 0,
+        { e, _ in
+          text(e, "AXDescription") == name || text(e, "AXTitle") == name
+        })
+    else { fail("missing filter \(name)") }
+    return item
+  }
+  let workspace = filter("Workspace")
+  press(workspace)
+  guard
+    find({ node in
+      CFEqual(node, workspace) && attr(node, "AXValue") as? Int == 1
+    }) != nil
+  else { fail("workspace filter not selected") }
+  guard traverse(app, 0, { node, _ in text(node, "AXValue") == "Seed" }) == nil else {
+    fail("Git rows still visible in workspace filter")
+  }
+  let git = filter("Git")
+  let before = clock.systemUptime
+  press(git)
+  _ = control("AXStaticText", "Seed")
+  let timeline = (clock.systemUptime - before) * 1000
+  for i in 1...7 { _ = control("AXStaticText", "Sample \(i)") }
+  checkpoint("loaded")
+  press(control("AXCheckBox", "review verify"))
+  requireDraft("Saved outline")
+  press(control("AXPopUpButton", "Settings"))
+  guard text(control("AXPopUpButton", "Hardware acceleration"), "AXValue") == preference else {
+    fail("unexpected preference")
+  }
+  print(selection, timeline, backend.replacingOccurrences(of: " ", with: ""))
+} else if phase == "blank" {
   let settings = control("AXPopUpButton", "Settings")
   checkpoint("ready")
   press(settings)
