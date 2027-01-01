@@ -10,7 +10,7 @@ const grades = cards.map(card => {
   seen.add(card.id);
   for (const sample of [card.during,card.after]) {
     assert.deepEqual(Object.keys(sample).sort(), [
-      'audited','buildAmbiguous','builder','denied','lane','observedEmpty','packagingMissing',
+      'audited','buildAmbiguous','builder','denied','lane','observedEmpty','ownerFree','packagingMissing',
       'releaseMissing','reviewer','unreadable',
     ]);
     assert.ok(Object.values(sample).every(value=>typeof value==='boolean'));
@@ -18,9 +18,9 @@ const grades = cards.map(card => {
   const {id,during,after} = card;
   return {
     id,
-    detected: during.audited && during.unreadable && !during.denied &&
+    detected: during.audited && during.unreadable && !during.denied && during.ownerFree &&
       !during.lane && !during.builder && !during.reviewer,
-    recovered: after.audited && after.denied && !after.unreadable &&
+    recovered: after.audited && after.denied && !after.unreadable && !after.ownerFree &&
       after.lane && after.builder && after.reviewer,
     preserved: [during,after].every(sample=>sample.observedEmpty && sample.packagingMissing &&
       sample.releaseMissing && sample.buildAmbiguous),
