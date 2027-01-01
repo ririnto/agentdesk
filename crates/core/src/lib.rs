@@ -70,12 +70,27 @@ pub enum HardwareAcceleration {
     Off,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum AuditInterval {
+    #[default]
+    #[serde(rename = "0")]
+    Manual,
+    #[serde(rename = "1")]
+    Minute,
+    #[serde(rename = "5")]
+    FiveMinutes,
+    #[serde(rename = "15")]
+    FifteenMinutes,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Preferences {
     pub language: Language,
     pub appearance: Appearance,
     #[serde(default)]
     pub hardware_acceleration: HardwareAcceleration,
+    #[serde(default)]
+    pub audit_interval: AuditInterval,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1435,6 +1450,7 @@ mod tests {
             assert_eq!(snapshot.preferences.language, Language::Korean);
             assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
             assert_eq!(snapshot.preferences.hardware_acceleration, expected);
+            assert_eq!(snapshot.preferences.audit_interval, AuditInterval::Manual);
             desk.dispatch(Request::SetPreferences {
                 preferences: snapshot.preferences,
             })
@@ -1489,6 +1505,7 @@ mod tests {
                 language: Language::Korean,
                 appearance: Appearance::Dark,
                 hardware_acceleration: HardwareAcceleration::Off,
+                audit_interval: AuditInterval::FiveMinutes,
             },
         })
         .unwrap();
@@ -1506,6 +1523,10 @@ mod tests {
         assert_eq!(snapshot.workspaces[1].root, orbit);
         assert_eq!(snapshot.preferences.language, Language::Korean);
         assert_eq!(snapshot.preferences.appearance, Appearance::Dark);
+        assert_eq!(
+            snapshot.preferences.audit_interval,
+            AuditInterval::FiveMinutes
+        );
         assert_eq!(
             snapshot.preferences.hardware_acceleration,
             HardwareAcceleration::Off

@@ -674,6 +674,10 @@ try {
   await evidencePath.getByRole("button",{name:/Independent review.*No candidate/}).press("Enter");
   assert.ok(await blockers.getByText("Journal history").evaluate(el => el === document.activeElement));
   await blockers.getByText("Simulation: Changes requested").waitFor();
+  const roles = blockers.getByRole("group", {name:"Simulation · Feature"});
+  await roles.getByText("Builder · Agent 1").waitFor({timeout:4000});
+  await roles.getByText("Reviewer · Agent 2").waitFor();
+  await blockers.screenshot({path:join(evidence,"audit-roles-en.png")});
   await blockers.getByText(/Revise the candidate and request a new independent review/).waitFor({ timeout: 4000 });
   await blockers.getByText("Observed: No candidate").waitFor();
   const cadence = blockers.getByRole("combobox", {name:"Local audit interval"});
@@ -684,8 +688,10 @@ try {
   try {
     await writeFile(journal,"{");
     await cadence.selectOption({label:"Every minute"});
+    await page.waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '1');
     await page.clock.fastForward(61000);
     await blockers.getByText("Simulation: Cannot replay journal").waitFor({timeout:5000});
+    assert.equal(await roles.count(),0);
     await blockers.getByText("Changed since last audit: Simulation", {exact:true}).waitFor();
     await blockers.getByText("Observed: No candidate").waitFor();
     assert.equal(await readFile(journal,"utf8"),"{");
@@ -697,10 +703,11 @@ try {
   await blockers.getByText("Changed since last audit: Simulation", {exact:true}).waitFor();
   await blockers.getByRole("button", {name:"Audit local journals"}).press("Enter");
   await blockers.getByText("No change in either journal’s candidate evidence.").waitFor();
+  await roles.getByText("Reviewer · Agent 2").waitFor();
   await blockers.getByText("Journal history").press("Enter");
   await blockers.getByRole("combobox", {includeHidden:true}).waitFor({state:"detached",timeout:5000});
   await blockers.getByText("Journal history").press("Enter");
-  assert.equal(await cadence.inputValue(),"0");
+  assert.equal(await cadence.inputValue(),"1");
   const rules = pullIdentity.getByRole("region", { name: "Base branch requirements" });
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
@@ -1112,9 +1119,12 @@ try {
   assert.equal(await missingJob.getByRole("listitem").count(),0);
   await blocked.getByRole("navigation",{name:"근거 경로"}).getByRole("button",{name:/독립 검토.*후보 없음/}).press("Enter");
   await blocked.getByText("시뮬레이션: 변경 요청됨").waitFor();
+  await blocked.getByRole("group",{name:"시뮬레이션 · 기능"}).getByText("검토자 · 에이전트 2").waitFor();
+  await blocked.screenshot({path:join(evidence,"audit-roles-ko.png")});
   await blocked.getByText(/후보를 수정하고 독립 검토를 다시 요청하세요/).waitFor();
   const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
   await koreanCadence.selectOption("5");
+  await compactPull.page().waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '5');
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
   await blocked.getByText(/최근 점검/).waitFor();
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();

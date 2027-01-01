@@ -182,7 +182,16 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     };
     let writer = || open(&root);
     writer().append(0, queue.audit()[0].clone()).unwrap();
+    let history = |profile: &Path, pull: &PullIdentity| {
+        serde_json::to_value(HistoryView::read(profile, pull, None)).unwrap()["observed"].clone()
+    };
+    assert_eq!(
+        history(&root, &pull)["roles"],
+        json!({"lane":"Feature","builder":1,"reviewer":null})
+    );
     let packet = writer().assign(1, &scope, &pull, pr, agent(3)).unwrap();
+    let assigned = history(&root, &pull)["roles"].clone();
+    assert_eq!(assigned, json!({"lane":"Feature","builder":1,"reviewer":2}));
     let artifact = String::from_utf8(packet.patch.clone()).unwrap();
     assert!(
         artifact.contains("+approved change")
@@ -276,16 +285,14 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     let actual = writer().snapshot().unwrap();
     assert!(actual.merge_permit().is_some());
-    let history = |profile: &Path, pull: &PullIdentity| {
-        serde_json::to_value(HistoryView::read(profile, pull, None)).unwrap()["observed"].clone()
-    };
     assert_eq!(
         history(&root, &pull),
-        json!({"state":"checked", "tree":tree, "platforms":["Linux"]})
+        json!({"state":"checked", "tree":tree, "platforms":["Linux"],"roles":assigned})
     );
     let mut changed = pull.clone();
     changed.head_tree = base.clone();
     assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    assert!(history(&root, &changed).get("roles").is_none());
     let mut changed = pull.clone();
     changed.account_id = agent(10).0;
     assert_eq!(history(&root, &changed)["state"], "stale_observation");

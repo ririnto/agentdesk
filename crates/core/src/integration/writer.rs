@@ -107,9 +107,52 @@ pub enum History {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CandidateView {
+    #[serde(flatten)]
+    pub history: History,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roles: Option<Roles>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct Roles {
+    lane: Lane,
+    builder: usize,
+    reviewer: Option<usize>,
+}
+
+impl Roles {
+    fn recorded(queue: &Queue, candidate: &Candidate) -> Option<Self> {
+        // First assignment order is stable across replay and appends, without publishing account IDs.
+        let alias = |actor| {
+            queue
+                .audit()
+                .iter()
+                .filter_map(|entry| match &entry.event {
+                    Event::Submit(build) => Some(build.builder),
+                    Event::AssignReview { reviewer, .. } => Some(*reviewer),
+                    _ => None,
+                })
+                .position(|assigned| assigned == actor)
+                .map(|index| index + 1)
+        };
+        Some(Self {
+            lane: candidate.build.lane,
+            builder: alias(candidate.build.builder)?,
+            reviewer: match candidate.review {
+                ReviewState::Unassigned => None,
+                ReviewState::Assigned { reviewer, .. } | ReviewState::Complete { reviewer, .. } => {
+                    Some(alias(reviewer)?)
+                }
+            },
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HistoryView {
-    pub observed: History,
-    pub simulation: History,
+    pub observed: CandidateView,
+    pub simulation: CandidateView,
     pub checked_at: Option<u64>,
     pub change: Option<AuditChange>,
 }
@@ -125,7 +168,7 @@ pub enum AuditChange {
 
 impl HistoryView {
     pub(crate) fn read(profile: &Path, pull: &PullIdentity, previous: Option<&Self>) -> Self {
-        let state = |mode| {
+        let state = |mode, roles: &mut Option<Roles>| {
             let file = path(profile, pull.repository_id, mode);
             let record: Record = match fs::read(file) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return History::None,
@@ -168,6 +211,7 @@ impl HistoryView {
                     },
                 };
             }
+            *roles = Roles::recorded(&queue, candidate);
             if mode == QueueMode::Live {
                 if !pull.open
                     || candidate.build.author.0 != pull.author_id
@@ -214,8 +258,22 @@ impl HistoryView {
                 _ => History::Unreadable,
             }
         };
-        let observed = state(QueueMode::Live);
-        let simulation = state(QueueMode::Simulation);
+        let project = |mode| {
+            let mut roles = None;
+            let history = state(mode, &mut roles);
+            if !matches!(
+                history,
+                History::AwaitingReview
+                    | History::Reviewed
+                    | History::Checked { .. }
+                    | History::Denied
+            ) {
+                roles = None;
+            }
+            CandidateView { history, roles }
+        };
+        let observed = project(QueueMode::Live);
+        let simulation = project(QueueMode::Simulation);
         let change =
             previous.map(
                 |old| match (old.observed != observed, old.simulation != simulation) {

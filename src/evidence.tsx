@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
+import type { AuditInterval, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
-  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory,
+  canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
@@ -14,6 +14,7 @@ export function WorktreeEvidence({
   readPullIdentity: (repository: string, number: string) => void;
   clearPullIdentity: () => void;
   auditHistory: () => void;
+  cadence: AuditControls["cadence"];
   activity: WorktreeActivity[];
   locale: string;
   recentCommits: Snapshot["recent_commits"];
@@ -44,7 +45,7 @@ export function WorktreeEvidence({
         </>}
     </details>
     <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
-      read={readPullIdentity} clear={clearPullIdentity} text={text} audit={auditHistory} locale={locale} />
+      read={readPullIdentity} clear={clearPullIdentity} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -68,12 +69,19 @@ export function WorktreeEvidence({
   </section>;
 }
 
-type AuditControls = { enabled: boolean; audit: () => void; locale: string; text: Copy };
+type AuditControls = { enabled: boolean; audit: () => void; locale: string; text: Copy;
+  cadence: {interval: AuditInterval; save: (interval: AuditInterval) => void} };
 
 function CandidateHistory({ label, candidate, text }: { label: string; candidate: QueueHistory; text: Copy }) {
   const next = text.queueNext[candidate.state];
+  const roles = candidate.roles;
   return <div className="candidate-history">
     <strong>{label}: {text.queueStates[candidate.state]}</strong>
+    {roles && <div className="candidate-roles" role="group" aria-label={`${label} · ${text.lanes[roles.lane]}`}>
+      <b>{text.lanes[roles.lane]}</b>
+      <span>{text.builder} · {text.localAgent(roles.builder)}</span>
+      <span>{text.reviewer} · {roles.reviewer === null ? text.unassigned : text.localAgent(roles.reviewer)}</span>
+    </div>}
     {candidate.state === "checked" && <>
       <p>{candidate.platforms.map(platform => platform === "MacOs" ? "macOS" : platform).join(" · ")}</p>
       <p>{text.checkedTree}: <code>{candidate.tree}</code></p>
@@ -83,8 +91,8 @@ function CandidateHistory({ label, candidate, text }: { label: string; candidate
   </div>;
 }
 
-function JournalAudit({ enabled, audit, locale, text, history }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
-  const [minutes, setMinutes] = useState(0);
+function JournalAudit({ enabled, audit, locale, text, history, cadence }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
+  const minutes = Number(cadence.interval);
   const run = useEffectEvent(() => { if (enabled) audit(); });
   useEffect(() => {
     if (!minutes) return;
@@ -100,7 +108,7 @@ function JournalAudit({ enabled, audit, locale, text, history }: AuditControls &
     </div>
     <p>{text.historyNote}</p>
     <label>{text.auditInterval}
-      <select value={minutes} onChange={event => setMinutes(Number(event.currentTarget.value))}>
+      <select value={cadence.interval} aria-disabled={!enabled} onChange={event => { if (enabled) cadence.save(event.currentTarget.value as AuditInterval); }}>
         {Object.entries(text.auditIntervals).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </label>
@@ -188,7 +196,7 @@ function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: A
   </section>;
 }
 
-function PullIdentity({ observation, history, checkout, enabled, read, clear, text, audit, locale }: AuditControls & {
+function PullIdentity({ observation, history, checkout, enabled, read, clear, text, audit, cadence, locale }: AuditControls & {
   observation: Snapshot["pull_identity"];
   history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
@@ -220,7 +228,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
     {observation?.state === "ready" && <div role="status">
       <p><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
       <IntegrationStatus key={`${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
-        pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} locale={locale}
+        pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} cadence={cadence} locale={locale}
         policy={() => policy.current?.focus()} jobs={() => jobs.current?.focus()} />
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>

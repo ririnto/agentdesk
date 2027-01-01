@@ -3,7 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 export type Language = "system" | "english" | "korean";
 export type Appearance = "system" | "light" | "dark";
 export type Acceleration = "auto" | "on" | "off";
-export type Preferences = { language: Language; appearance: Appearance; hardware_acceleration: Acceleration };
+export type AuditInterval = "0" | "1" | "5" | "15";
+export type Preferences = { language: Language; appearance: Appearance; hardware_acceleration: Acceleration; audit_interval: AuditInterval };
 export type ActivityKind =
   | "worktree_opened" | "worktree_reopened" | "worktree_closed"
   | "draft_saved" | "draft_created" | "draft_duplicated" | "draft_renamed" | "draft_deleted";
@@ -146,10 +147,10 @@ export type BasePolicy =
       approvals: number; code_owners: boolean; last_push: boolean; dismiss_stale: boolean; resolve_threads: boolean }
   | { state: "unavailable" | "incomplete" };
 
-export type QueueHistory =
+export type QueueHistory = { roles?: {lane: "Feature" | "Performance"; builder: number; reviewer: number | null} } & (
   | { state: "none" | "unreadable" | "stale_head" | "stale_base" | "stale_observation" | "awaiting_review" | "reviewed" | "denied" | "merged" }
   | { state: "checked"; tree: string; platforms: ("Linux" | "MacOs" | "Windows")[] }
-  | { state: "withdrawn"; cause: "review" | "hosted_checks" | "approval" | "observation_changed" | null };
+  | { state: "withdrawn"; cause: "review" | "hosted_checks" | "approval" | "observation_changed" | null });
 export type PullIdentityObservation =
   | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
