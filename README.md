@@ -213,10 +213,13 @@ Native interaction evidence remains separate from browser or compile results:
   Verified pointer and keyboard worktree selection, named draft isolation
   and restoration after restart, Korean/system dark and English/light layouts.
 - Windows WebView2: the hosted Windows package job silently installs the NSIS
-  build and opens it through Windows UI Automation. It saves a draft on `main`,
+  build and opens it through Windows UI Automation. It checks a synthetic
+  `codex.cmd` before opening a worktree, without executing the launcher.
+  It saves a draft on `main`,
   checks that the linked checkout starts empty, and returns to the original
   draft without restarting the app. It then saves a separate linked draft,
-  closes the process, reopens the installed app and checks both drafts again.
+  closes the process, reopens the installed app without the synthetic PATH
+  entry and checks both drafts and the missing launchers.
 
 Physical IME composition, screen reader use, hardware rendering, and interactive
 installer dialogs remain unverified.

@@ -45,11 +45,12 @@ function Field($Name, $ExpectedValue = $null) {
     return $edit.GetCurrentPattern([ValuePattern]::Pattern)
 }
 
-function Start-AgentDesk {
+function Start-AgentDesk($ChildPath) {
     # Keep the process handle so Windows PowerShell can read ExitCode after shutdown.
     $start = [Diagnostics.ProcessStartInfo]::new($Application)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
+    $start.EnvironmentVariables['PATH'] = $ChildPath
     $script:app = [Diagnostics.Process]::Start($start)
     # The debug build starts as a console process before Tauri creates its window.
     if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $app.Refresh(); $app.HasExited -or $app.MainWindowTitle -eq 'AgentDesk' }, 15000)) {
@@ -58,6 +59,22 @@ function Start-AgentDesk {
     if ($app.HasExited) { throw "AgentDesk exited during startup: $($app.ExitCode)" }
     $script:window = [AutomationElement]::FromHandle($app.MainWindowHandle)
     Write-Host 'Native window:' $window.Current.Name $window.Current.ClassName
+}
+
+function Check-Launchers($ExpectedMissing) {
+    Invoke-Button 'Settings'
+    Invoke-Button 'Check agent launchers'
+    $missing = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Not found on PATH')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($window.FindAll([TreeScope]::Descendants, $missing).Count -ne $ExpectedMissing) {
+        if ($timer.Elapsed.TotalSeconds -gt 15) { throw "Expected $ExpectedMissing missing launchers" }
+    }
+    if ($ExpectedMissing -eq 3) {
+        $path = Find-Control ([ControlType]::Text) '*codex.cmd'
+        if (!$path.Current.Name.EndsWith($launcher, [StringComparison]::OrdinalIgnoreCase)) { throw 'Wrong launcher path' }
+    }
+    if (Test-Path -LiteralPath "$launcher.executed") { throw 'Launcher discovery ran the fixture' }
+    Invoke-Button 'Done'
 }
 
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
@@ -71,7 +88,15 @@ try {
     git -C $repo worktree add -qb review $study
     if ($LASTEXITCODE) { throw 'Cannot create linked checkout' }
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
-    Start-AgentDesk
+    $tools = Join-Path $root 'synthetic tools'
+    $null = New-Item -ItemType Directory -Path $tools
+    $launcher = Join-Path $tools 'codex.cmd'
+    Set-Content -LiteralPath $launcher -Encoding Ascii -Value '@echo unexpected>"%~f0.executed"'
+    $gitBin = Split-Path (Get-Command git.exe).Source
+    $basePath = "$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
+    Start-AgentDesk "$tools;$basePath"
+    Check-Launchers 3
+    Write-Host 'WebView2: discovered synthetic codex.cmd before opening a worktree without executing it.'
     (Field 'Git worktree folder').SetValue($repo)
     Invoke-Button 'Open worktree'
     $null = Find-Control ([ControlType]::Button) 'coast main'
@@ -96,12 +121,14 @@ try {
     if (!$app.WaitForExit(15000)) { throw 'Window did not exit before restart deadline' }
     if ($app.ExitCode -ne 0) { throw "AgentDesk exited with code $($app.ExitCode)" }
     $app.Dispose()
-    Start-AgentDesk
+    Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
     Invoke-Button 'coast main'
     $null = Field 'Request draft' $message
     Write-Host 'WebView2: restored distinct linked and main drafts after a clean installed-app restart.'
+    Check-Launchers 4
+    Write-Host 'WebView2: all four launchers missing with the fixture directory off the app PATH.'
 } finally {
     if ($app -and !$app.HasExited) {
         $null = $app.CloseMainWindow()
