@@ -168,9 +168,15 @@ export type NativeRun = {
   attached_ms: number | null; finished_ms: number | null; code_mode?: "requested" | "exec_reported";
   calls?: { ms: number; tool: string; succeeded: boolean | null }[];
   omitted_calls: number;
+  relay_requests?: number;
 } & (
   | { state: "running" | "timed_out" | "failed" | "stopped" }
-  | { state: "completed"; answer: string }
+  | { state: "completed"; answer: string; usage?: {
+      quality: "aggregate" | "partial";
+      input_tokens: number | null; output_tokens: number | null; total_tokens: number | null;
+      cache_read_tokens: number | null; cache_write_tokens: number | null;
+      reasoning_tokens: number | null; estimated_usd: number | null;
+    } }
 );
 export type McpOperation =
   | { kind: "archive"; consent: true; draft: string; provider: NativeProvider }

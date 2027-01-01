@@ -22,6 +22,9 @@ const skillExposure = new Set();
 let allowedSkill = false;
 let directTools;
 let combined;
+const directResponses={codex:0,claude:0};
+const clients={};
+const preflight=[];
 function script(request,args) {
   if (request.includes('Recover after error')) return `
     await tools.mcp__agentdesk__measure({action:'rejected',detail:'private argument'});
@@ -55,6 +58,7 @@ const api = createServer(async (req,res) => {
   const request=JSON.stringify(history.filter(item=>item.role==='user').map(item=>item.content));
   const result=codex ? history.find(item => item.type===(composed?'custom_tool_call_output':'function_call_output'))?.output : history.flatMap(item=>item.content).find(item=>item.type==='tool_result')?.content;
   const done=Boolean(result);
+  if(request.includes(`Measure ${provider} with`)) directResponses[provider]++;
   if (done) {
     if(composed && request.includes('Combine two measurements.')) combined = JSON.parse(result.at(-1).text);
     const [start]=await events();
@@ -72,13 +76,20 @@ const api = createServer(async (req,res) => {
       : {type:'function_call',namespace:tool,name:'measure',arguments:args,call_id:'call_1',id:'fc_1'};
     send('response.output_item.added',{item,output_index:0});
     send('response.output_item.done',{item,output_index:0});
-    send('response.completed',{response:{id:'resp_'+done,output:[item],status:'completed'}});
+    const partial = request.includes('Recover after error');
+    const usage = skip ? undefined : {
+      input_tokens:done?211:101, output_tokens:done?41:23, total_tokens:done?252:124,
+      input_tokens_details:partial?undefined:{cached_tokens:done?31:17},
+      output_tokens_details:partial?undefined:{reasoning_tokens:done?13:7},
+    };
+    send('response.completed',{response:{id:'resp_'+done,output:[item],status:'completed',usage}});
   }else{
-    send('message_start',{message:{type:'message',id:'msg_'+done,role:'assistant',model:body.model,content:[],usage:{input_tokens:10,output_tokens:0}}});
+    send('message_start',{message:{type:'message',id:'msg_'+done,role:'assistant',model:body.model,content:[],usage:{
+      input_tokens:done?211:101,cache_creation_input_tokens:done?29:11,cache_read_input_tokens:done?31:17,output_tokens:0}}});
     send('content_block_start',{index:0,content_block:done?{type:'text',text:''}:{type:'tool_use',id:'tool_1',name:tool,input:{}}});
     send('content_block_delta',{index:0,delta:done?{type:'text_delta',text:'Measured.'}:{type:'input_json_delta',partial_json:args}});
     send('content_block_stop',{index:0});
-    send('message_delta',{delta:{stop_reason:done?'end_turn':'tool_use'},usage:{output_tokens:10}});
+    send('message_delta',{delta:{stop_reason:done?'end_turn':'tool_use'},usage:{output_tokens:done?41:23}});
     send('message_stop');
   }
   res.end();
@@ -91,9 +102,23 @@ try {
   for(const name of ['codex','claude']){
     const program = execFileSync('which',[name],{encoding:'utf8'}).trim();
     assert.match(program,/^\/[a-zA-Z0-9_.+@ /-]+$/);
-    const wrapper=name==='claude'?`export ANTHROPIC_BASE_URL=${url}\nexec "${program}" "$@"`:
-      `shift\nexec "${program}" exec -m gpt-5.4 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="${url}/v1",wire_api="responses"}' "$@"`;
-    await writeFile(join(root,name),`#!/bin/sh\nif [ -e .fixture-exit ]; then exit 17; fi\n${wrapper}\n`,{mode:0o700});
+    const home=join(root,`${name}-version`);
+    await mkdir(home);
+    const version=execFileSync(program,['--version'],{encoding:'utf8',cwd:home,
+      env:{PATH:process.env.PATH,HOME:home,CODEX_HOME:home,CLAUDE_CONFIG_DIR:home,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'}});
+    clients[name]=version.match(/\b\d+\.\d+\.\d+\b/)[0];
+    const setup=name==='claude'?`export ANTHROPIC_BASE_URL=${url}`:
+      `shift\nset -- exec -m gpt-5.4 -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="${url}/v1",wire_api="responses"}' "$@"`;
+    const replay=await realpath('tests/fixtures/duplicate-terminal.mjs');
+    await writeFile(join(root,name),`#!/bin/bash
+set -o pipefail
+if [ -e .fixture-exit ]; then exit 17; fi
+${setup}
+if [ -e .fixture-replay ]; then
+  "${program}" "$@" | "${process.execPath}" "${replay}" "${root}/${name}.json"
+else
+  exec "${program}" "$@"
+fi\n`,{mode:0o700});
   }
   const work=join(root,'work');
   execFileSync('git',['init','-q','-b','main',work]);
@@ -171,10 +196,34 @@ Include repository totals in the result.
     await panel.getByRole('button',{name:'Stop run'}).waitFor();
   }
   const request = provider => `Measure ${provider} with $totals. Do not run $manual-report or $manual-audit.`;
+  async function observe(provider,expected) {
+    const {run}=(await dispatch({kind:'snapshot'})).managed_mcp.sessions.find(s=>s.agent===provider);
+    const {state,usage,relay_requests}=run;
+    if(expected==='unavailable') assert.equal(usage,undefined);
+    else assert.equal(usage.quality,expected);
+    preflight.push({provider,state,code_mode:run.code_mode??null,relay_requests,usage:usage??null,
+      loopback_responses:run.prompt===request(provider)?directResponses[provider]:null,
+      cost_micros:null,tool_calls:null,peak_memory_bytes:null});
+    return run;
+  }
+  await writeFile(join(work,'.fixture-replay'),'');
   for (const provider of providers) await launch(provider,request(provider));
   for (const provider of providers) {
     await select(provider);
     await panel.getByText('Measured.',{exact:true}).waitFor();
+    const {usage,relay_requests} = await observe(provider,'aggregate');
+    const event=JSON.parse(await readFile(join(root,provider+'.json'),'utf8'));
+    assert.equal(directResponses[provider],2);
+    assert.equal(event.input,312);
+    assert.equal(event.output,64);
+    assert.equal(event.reads,48);
+    assert.equal(event.writes,provider==='codex'?null:40);
+    assert.equal(event.reasoning,provider==='codex'?20:null);
+    if(provider==='claude') assert.ok(event.estimate>0);
+    assert.equal(relay_requests,1);
+    assert.deepEqual(usage,{quality:'aggregate',input_tokens:event.input,output_tokens:event.output,cache_read_tokens:event.reads,
+      cache_write_tokens:event.writes,reasoning_tokens:event.reasoning,estimated_usd:event.estimate,
+      total_tokens:provider==='codex'?376:464});
     await panel.getByLabel('Agent request',{exact:true}).fill('Prepare a different request.');
     const exchange = panel.getByRole('article',{name:'Latest run'});
     await exchange.getByText(request(provider),{exact:true}).waitFor({timeout:4000});
@@ -191,6 +240,7 @@ Include repository totals in the result.
     assert.ok(await timeline.evaluate(node=>node===document.activeElement));
     await timeline.press('Enter');
   }
+  await rm(join(work,'.fixture-replay'));
   assert.deepEqual(results,new Set(['codex','claude']));
   assert.deepEqual([...skillExposure],[]);
   assert.ok(allowedSkill);
@@ -331,6 +381,7 @@ Include repository totals in the result.
   assert.equal(await matches.count(),2);
   assert.equal(await running.count(),0);
   const stopped = panel.getByRole('article',{name:'Latest run'});
+  assert.equal((await observe('claude','unavailable')).relay_requests,1);
   await stopped.getByText('Run timeline',{exact:true}).press('Enter');
   assert.match(await stopped.getByRole('listitem').last().innerText(),/Stopped/);
   assert.match(await stopped.getByRole('listitem').nth(2).innerText(),/measure.*No result observed/s);
@@ -429,6 +480,7 @@ Include repository totals in the result.
   await page.setViewportSize({width:1536,height:1024});
   await compose('No script needed');
   await panel.getByText('No script.',{exact:true}).waitFor({timeout:12000});
+  assert.equal((await observe('codex','unavailable')).relay_requests,0);
   await panel.getByText('Code Mode requested. No completed exec call observed.',{exact:true}).waitFor();
   await summary.press('Enter');
   assert.equal(await opened.getByRole('listitem').count(),3);
@@ -437,7 +489,9 @@ Include repository totals in the result.
   await summary.press('Enter');
   await opened.getByRole('listitem').filter({hasText:/measure.*Failed/s}).waitFor();
   assert.match(await opened.getByRole('listitem').last().innerText(),/Completed/);
-  const failedEvidence = (await dispatch({kind:'snapshot'})).managed_mcp.sessions[0].run;
+  const failedEvidence = await observe('codex','partial');
+  assert.deepEqual(failedEvidence.usage,{quality:'partial',input_tokens:312,output_tokens:64,total_tokens:376,
+    cache_read_tokens:null,reasoning_tokens:null,cache_write_tokens:null,estimated_usd:null});
   assert.doesNotMatch(JSON.stringify(failedEvidence),/private argument|private failure detail/);
   if(process.env.EVIDENCE_DIR) await opened.screenshot({path:join(process.env.EVIDENCE_DIR,'tool-error.png')});
   await workspace.press('Enter');
@@ -481,12 +535,16 @@ Include repository totals in the result.
   await opened.getByText('Measured.',{exact:true}).waitFor();
   await summary.press('Enter');
   await opened.getByText('Additional MCP calls not shown: 1',{exact:true}).waitFor();
+  const batch = await observe('codex','aggregate');
+  assert.equal(batch.relay_requests,33);
+  assert.deepEqual(batch.usage,preflight.find(row=>row.provider==='codex').usage);
   assert.equal(await opened.getByRole('listitem').filter({hasText:/measure.*Succeeded/s}).count(),32);
   const held=waitForCalls(40);
   await compose('Wait for cancellation');
   await held;
   await panel.getByRole('button',{name:'Stop run'}).press('Enter');
   await panel.getByRole('status').filter({hasText:/Stopped/}).waitFor();
+  assert.equal((await observe('codex','unavailable')).relay_requests,1);
   assert.ok(!await mode.isChecked());
   assert.equal(skillExposure.size,0);
   await mode.press('Space');
@@ -515,7 +573,9 @@ Include repository totals in the result.
   assert.equal(new Set(calls.map(e=>e.id)).size,calls.length);
   assert.equal(records.filter(e=>e.event==='notifications/cancelled').length,2);
   assert.equal(records.at(-1).event,'eof');
-  console.log('Passed direct and nested calls, matching tool visibility, cancellation, historical receipts and final release.');
+  if(process.env.AGENTDESK_USAGE_REPORT) await writeFile(process.env.AGENTDESK_USAGE_REPORT,
+    JSON.stringify({source:'synthetic-loopback',clients,preflight},null,2),{flag:'wx',mode:0o600});
+  console.log('Passed native usage, direct and nested calls, matching tool visibility, cancellation, historical receipts and final release.');
 } finally {
   await browser.close();
   host?.stdin.end();api.close();

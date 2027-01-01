@@ -39,6 +39,52 @@ sum time, token counts, cost and calls across each arm's two trials, but
 retain the maximum peak memory rather than summing sequential peaks.
 Broader comparisons should report uncertainty and retain the raw paired results.
 
+## Native accounting preflight
+
+Use the [native consumer setup](mcp-sharing.md#consumer-check) with the
+installed clients, the fixture host and the local development server. To
+write a new, private numeric report instead of collecting screenshots:
+
+```sh
+unset EVIDENCE_DIR
+report_dir="$(mktemp -d)"
+AGENTDESK_USAGE_REPORT="$report_dir/usage.json" node tests/native-agents.mjs
+cat "$report_dir/usage.json"
+```
+
+This exercises native clients against loopback streams, not live models.
+The report records client versions, run outcomes, Code Mode evidence and
+numeric observations. It excludes messages, tool payloads, environment
+values and credentials. The two Direct cases each receive a tool request
+and a final response. The fixture replays the actual terminal event twice
+to check that one process contributes one aggregate. A conflicting terminal
+event or missing completion cannot supply a successful receipt.
+
+| Native event | Synthetic counters | Total |
+| --- | --- | ---: |
+| Codex 0.180.0 `turn.completed` | 312 input including 48 cached, 64 output including 20 reasoning | 376 |
+| Claude Code 2.1.358 `result` | 312 input plus 48 cache reads and 40 cache writes, 64 output | 464 |
+
+`aggregate` covers the supported token fields in that client's terminal
+event. It cannot prove every provider response supplied usage. Both clients
+can emit zero for missing counters. Treat these as unknown, not measured
+zero. `partial` retains available fields. A missing subset need not prevent
+an inclusive Codex total, but missing separate Claude input categories do
+prevent a total. No usable counters or an interrupted run leaves usage absent.
+Claude's `total_cost_usd` is a client estimate, even on loopback. It never
+fills the billed `cost_micros` field.
+
+`relay_requests` counts accepted AgentDesk requests before timeline
+truncation, including calls without results. A measured zero here is valid.
+It is neither a model-response count nor a count of all built-in and external
+tools. Total tool calls, billing and peak memory remain unknown. These rows
+cannot become qualifying trial receipts.
+
+Keep Direct as the default. A future Code Mode comparison needs the same
+supported Codex provider, pinned model, effort, budgets, grants, isolation,
+approvals and cache treatment in both arms. A request marker alone does not
+establish use. Claude print mode is not an equivalent arm.
+
 ## Local synthetic runner
 
 The core's `synthetic_trials` module runs the three fixed source fixtures

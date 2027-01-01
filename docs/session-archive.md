@@ -9,7 +9,9 @@ existing storage, independent of this history.
 
 The record includes the agent label, ordered native exchanges with their
 observed timing, separate call summaries, selected provider and request editor
-text. Each native exchange can include a Code Mode receipt and the first 32
+text. Each native exchange can include a Code Mode receipt, available
+[native usage counters](execution-evaluation.md#native-accounting-preflight),
+an independent relay request count and the first 32
 relay calls (tool name, elapsed time and observed outcome), plus an overflow
 count. These are not new permissions or replayable requests.
 A cancellation request isn't proof of a tool rollback. The live view
