@@ -119,6 +119,10 @@ type SessionEditor = Editor & Launchers & {
   edit: (change: Partial<RequestBuffer>) => void;
 };
 
+function RunEvent({ms, label}: {ms: number; label: string}) {
+  return <li><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>{label}</li>;
+}
+
 function Composer({ session, text, send, launchers, check, draft, buffer, edit }: SessionEditor) {
   const labels = text.managed;
   const { provider, prompt, lease } = buffer;
@@ -147,10 +151,19 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit }
         <strong>{text.launcherNames[run.provider]} <span>· {run.server}</span></strong>
         {run.state === "completed" && <pre dir="auto">{run.answer}</pre>}
         {run.state === "running" && <div className="actions">
-          <span>{run.attached ? labels.connected : labels.running}</span>
+          <span>{run.attached_ms !== null ? labels.attached : labels.running}</span>
           <button className="danger" onClick={() => send({kind:"stop",run:run.id})}>{labels.stop}</button>
         </div>}
       </div>
+      <details className="run-timeline" key={run.id}>
+        <summary>{labels.timeline}</summary>
+        <ol>
+          <RunEvent ms={0} label={labels.spawned} />
+          {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}
+          {run.finished_ms !== null && <RunEvent ms={run.finished_ms} label={labels.states[run.state]} />}
+        </ol>
+        {run.finished_ms !== null && run.attached_ms === null && <p>{labels.noAttachment}</p>}
+      </details>
     </article>}
     {run?.state !== "running" && <form className="run-form" onSubmit={event => {
       event.preventDefault();

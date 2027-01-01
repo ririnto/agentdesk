@@ -9,7 +9,7 @@ use std::{
     net::{Ipv4Addr, Shutdown, TcpStream},
     path::Path,
     process::Stdio,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -69,7 +69,8 @@ pub struct RunView {
     pub prompt: String,
     pub provider: Provider,
     pub server: String,
-    pub attached: bool,
+    pub attached_ms: Option<u128>,
+    pub finished_ms: Option<u128>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -84,6 +85,7 @@ async fn serve(
     key: String,
     agent: Agent,
     state: &watch::Sender<RunView>,
+    started: Instant,
 ) -> io::Result<()> {
     let stream = loop {
         let (mut stream, _) = listener.accept().await?;
@@ -98,7 +100,7 @@ async fn serve(
     };
     drop(listener);
     let service = agent.serve(stream).await.map_err(io::Error::other)?;
-    state.send_modify(|run| run.attached = true);
+    state.send_modify(|run| run.attached_ms = Some(started.elapsed().as_millis()));
     service.waiting().await.map_err(io::Error::other)?;
     Ok(())
 }
@@ -288,19 +290,21 @@ pub(super) async fn launch(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| Problem::Unavailable)?;
+    let started = Instant::now();
     let (state, view) = watch::channel(RunView {
         id: Uuid::new_v4().to_string(),
         prompt: prompt.clone(),
         provider,
         server: agent.server.clone(),
-        attached: false,
+        attached_ms: None,
+        finished_ms: None,
         outcome: Outcome::Running,
     });
     let stop = CancellationToken::new();
     let cancelled = stop.clone();
     tokio::spawn(async move {
         let outcome = {
-            let stream = serve(listener, key, agent, &state);
+            let stream = serve(listener, key, agent, &state, started);
             tokio::pin!(stream);
             let mut serving = true;
             let run = timeout(
@@ -319,7 +323,7 @@ pub(super) async fn launch(
                     }
                     result = &mut run => break match result {
                         Err(_) => Outcome::TimedOut,
-                        Ok(Ok(outcome)) if state.borrow().attached => outcome,
+                        Ok(Ok(outcome)) if state.borrow().attached_ms.is_some() => outcome,
                         _ => Outcome::Failed,
                     }
                 }
@@ -327,7 +331,10 @@ pub(super) async fn launch(
         };
         let _ = child.kill().await;
         drop(home);
-        state.send_modify(|run| run.outcome = outcome);
+        state.send_modify(|run| {
+            run.finished_ms = Some(started.elapsed().as_millis());
+            run.outcome = outcome;
+        });
     });
     Ok(Run { view, stop })
 }
