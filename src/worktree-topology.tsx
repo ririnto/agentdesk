@@ -139,6 +139,7 @@ export function WorktreeTopology({ active, workspaces, choose, unavailable, text
     const arranged = groups.flat();
     const nodes = arranged.map(item => ({
       id: item.root, label: item.name, detail: item.branch ?? text.detached, title: item.root,
+      changed: item.changed, description: text.observedWorktreeState(item.changed),
     }));
     const connections: Connection[] = [];
     arranged.forEach((item, from) => {
