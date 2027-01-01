@@ -36,6 +36,7 @@ pub enum CodexCatalogProblem {
     AuthenticationRequired,
     TimedOut,
     InvalidProtocol,
+    ConflictingEvidence,
     UnsupportedMethod,
     Rejected { code: i64 },
     InteractiveRequest,
@@ -99,6 +100,8 @@ impl std::fmt::Debug for ListingOrigin {
 pub struct CodexCatalogEntry {
     #[serde(skip)]
     origin: ListingOrigin,
+    #[serde(skip)]
+    summary_identity: [u8; 32],
     pub id: String,
     pub name: String,
     pub marketplace: String,
@@ -612,7 +615,7 @@ struct Marketplace {
     plugins: Vec<ProviderPlugin>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProviderPlugin {
     remote_plugin_id: Option<String>,
@@ -632,12 +635,36 @@ struct ProviderPlugin {
     auth_policy: AuthPolicy,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+impl ProviderPlugin {
+    // Compare the same typed fields on all three reads without retaining private URLs.
+    fn identity(&self) -> Result<[u8; 32], CodexCatalogProblem> {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(self).map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
+        Ok(Sha256::digest(bytes).into())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum ProviderSource {
-    Local { path: String },
-    Git { url: String, path: Option<String> },
-    Npm { package: String },
+    Local {
+        path: String,
+    },
+    Git {
+        url: String,
+        path: Option<String>,
+        ref_name: Option<String>,
+        sha: Option<String>,
+    },
+    Npm {
+        package: String,
+        registry: Option<String>,
+        version: Option<String>,
+    },
     Remote,
 }
 
@@ -648,14 +675,14 @@ impl ProviderSource {
         };
         Ok(match self {
             Self::Local { path } if valid(&path) => SourceKind::Local,
-            Self::Git { url, path } if valid(&url) && path.as_deref().is_none_or(valid) => {
+            Self::Git { url, path, .. } if valid(&url) && path.as_deref().is_none_or(valid) => {
                 if path.is_some() {
                     SourceKind::GitSubdir
                 } else {
                     SourceKind::Git
                 }
             }
-            Self::Npm { package } if valid(&package) => SourceKind::Npm,
+            Self::Npm { package, .. } if valid(&package) => SourceKind::Npm,
             Self::Remote => SourceKind::Remote,
             _ => return Err(CodexCatalogProblem::InvalidProtocol),
         })
@@ -728,6 +755,7 @@ fn decode_catalog(value: Value, scope: PluginCatalogScope) -> CatalogEntries<Cod
             if !ids.insert(plugin.id.clone()) {
                 return Err(CodexCatalogProblem::Duplicate);
             }
+            let summary_identity = plugin.identity()?;
             let origin = match &market.path {
                 Some(path) => ListingOrigin::Local(path.clone()),
                 None => {
@@ -750,6 +778,7 @@ fn decode_catalog(value: Value, scope: PluginCatalogScope) -> CatalogEntries<Cod
             };
             entries.push(CodexCatalogEntry {
                 origin,
+                summary_identity,
                 id: plugin.id,
                 name: plugin.name,
                 marketplace: market.name.clone(),
@@ -827,20 +856,16 @@ fn decode_plugin_detail(
     .map_err(|_| CodexCatalogProblem::InvalidProtocol)?;
     let same_source = match &selected.origin {
         ListingOrigin::Local(path) => detail.marketplace_path.as_ref() == Some(path),
-        ListingOrigin::Remote(id) => {
+        ListingOrigin::Remote(_) => {
             detail.marketplace_path.is_none()
-                && matches!(detail.summary.source, ProviderSource::Remote)
-                && detail.summary.remote_plugin_id.as_ref() == Some(id)
-                && detail.summary.version == selected.advertised_version
                 && (detail.summary.installed || detail.hooks.is_empty())
         }
     };
     if !same_source
-        || detail.summary.id != selected.id
-        || detail.summary.name != selected.name
+        || detail.summary.identity()? != selected.summary_identity
         || detail.marketplace_name != selected.marketplace
     {
-        return Err(CodexCatalogProblem::InvalidProtocol);
+        return Err(CodexCatalogProblem::ConflictingEvidence);
     }
     if detail.skills.len() + detail.mcp_servers.len() + detail.hooks.len() > MAX_ENTRIES {
         return Err(CodexCatalogProblem::TooLarge);
@@ -1084,9 +1109,12 @@ pub(crate) fn observe_plugin_detail(
             return Ok((Vec::new(), partial));
         };
         if current.origin != selected.origin
-            || current.advertised_version != selected.advertised_version
+            || current.summary_identity != selected.summary_identity
         {
-            return Err(invalid);
+            return Err((
+                CodexCatalogStage::Catalog,
+                CodexCatalogProblem::ConflictingEvidence,
+            ));
         }
         let params = match &current.origin {
             ListingOrigin::Local(path) => json!({"marketplacePath":path,"pluginName":current.name}),
@@ -1421,6 +1449,64 @@ mod tests {
     }
 
     #[test]
+    fn rejects_installation_and_source_changes_during_inspection() {
+        let path = std::env::temp_dir();
+        let listing = |p: Value| json!([{"name":"local","path":path,"plugins":[p]}]);
+        for (field, value) in [
+            (
+                "source",
+                json!({"type":"git","url":"https://private-marker.invalid","path":"private-marker","refName":"other"}),
+            ),
+            (
+                "source",
+                json!({"type":"git","url":"https://other.invalid","path":"private-marker"}),
+            ),
+            ("installed", json!(false)),
+            ("installedAt", json!(1767225601)),
+            ("localVersion", json!("1.0.1")),
+            ("version", json!("2.0.1")),
+        ] {
+            let mut changed = entry();
+            changed[field] = value;
+            let result = inspect(
+                PluginCatalogScope::Local,
+                "example@local",
+                vec![listing(entry()), listing(entry())],
+                Some((
+                    json!({"marketplacePath":path,"pluginName":"example"}),
+                    json!({"marketplaceName":"local","marketplacePath":path,"summary":changed,"skills":[],"hooks":[],"mcpServers":[]}),
+                )),
+            );
+            assert!(
+                matches!(
+                    result,
+                    CodexCatalogEvidence::Unavailable {
+                        problem: CodexCatalogProblem::ConflictingEvidence,
+                        ..
+                    }
+                ),
+                "{field}"
+            );
+            let result = inspect(
+                PluginCatalogScope::Local,
+                "example@local",
+                vec![listing(entry()), listing(changed)],
+                None,
+            );
+            assert!(
+                matches!(
+                    result,
+                    CodexCatalogEvidence::Unavailable {
+                        problem: CodexCatalogProblem::ConflictingEvidence,
+                        ..
+                    }
+                ),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_replaced_or_ambiguous_remote_listings_before_detail() {
         let plugin = json!({"id":"review@curated","name":"review","version":"2.0","remotePluginId":"plugins~private-marker","source":{"type":"remote"},"installed":false,"enabled":false,"installPolicy":"AVAILABLE","authPolicy":"ON_USE"});
         let market = json!({"name":"curated","path":null,"plugins":[plugin]});
@@ -1446,24 +1532,34 @@ mod tests {
             ("source", json!({"type":"local","path":"/tmp"})),
         ] {
             let mut changed = market.clone();
-            changed["plugins"][0][field] = value;
-            let bad = |result| {
+            changed["plugins"][0][field] = value.clone();
+            let bad = |result, expected| {
                 assert!(matches!(
                     result,
                     CodexCatalogEvidence::Unavailable {
-                        problem: CodexCatalogProblem::InvalidProtocol,
+                        problem,
                         ..
-                    }
+                    } if problem == expected
                 ))
             };
-            bad(check(json!([changed]), None));
-            bad(check(
-                json!([market]),
-                Some((
-                    json!({"pluginName":"plugins~private-marker","remoteMarketplaceName":"curated"}),
-                    json!({"marketplaceName":"curated","marketplacePath":null,"summary":changed["plugins"][0],"skills":[],"hooks":[],"mcpServers":[]}),
-                )),
-            ));
+            bad(
+                check(json!([changed]), None),
+                if field == "source" || value.is_null() {
+                    CodexCatalogProblem::InvalidProtocol
+                } else {
+                    CodexCatalogProblem::ConflictingEvidence
+                },
+            );
+            bad(
+                check(
+                    json!([market]),
+                    Some((
+                        json!({"pluginName":"plugins~private-marker","remoteMarketplaceName":"curated"}),
+                        json!({"marketplaceName":"curated","marketplacePath":null,"summary":changed["plugins"][0],"skills":[],"hooks":[],"mcpServers":[]}),
+                    )),
+                ),
+                CodexCatalogProblem::ConflictingEvidence,
+            );
         }
     }
 
@@ -1493,7 +1589,7 @@ mod tests {
                 read_local_detail(path),
                 CodexCatalogEvidence::Unavailable {
                     stage: CodexCatalogStage::Catalog,
-                    problem: CodexCatalogProblem::InvalidProtocol,
+                    problem: CodexCatalogProblem::ConflictingEvidence,
                 }
             ));
         }

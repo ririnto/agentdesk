@@ -382,10 +382,17 @@ impl Desk {
             return Ok(self.snapshot());
         }
         if let Request::ObserveCodexPluginDetail { input } = &request {
-            self.codex_plugin_detail = Some(codex_catalog::observe_plugin_detail(
-                input,
-                self.codex_catalog.as_ref(),
-            ));
+            let detail = codex_catalog::observe_plugin_detail(input, self.codex_catalog.as_ref());
+            if match &detail {
+                CodexCatalogEvidence::Ready { entries, .. } => entries.is_empty(),
+                CodexCatalogEvidence::Unavailable { problem, .. } => matches!(
+                    problem,
+                    CodexCatalogProblem::ConflictingEvidence | CodexCatalogProblem::Duplicate
+                ),
+            } {
+                self.codex_catalog = None;
+            }
+            self.codex_plugin_detail = Some(detail);
             return Ok(self.snapshot());
         }
         if let Request::ObserveCodexSkills { port, consent } = &request {
