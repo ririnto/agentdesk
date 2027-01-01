@@ -237,6 +237,38 @@ pnpm test:browser
 The test runs the real frontend and Rust core through a development transport.
 It does not validate the native Tauri invocation or OS WebView.
 
+### Compare local audit procedures
+
+With the browser setup above, run the [candidate audit skill](.claude/skills/audit-candidate/SKILL.md)
+against an interrupted simulation journal:
+
+```sh
+EVIDENCE_DIR="$(mktemp -d)"
+AGENTDESK_AUDIT_STUDY=1 EVIDENCE_DIR="$EVIDENCE_DIR" pnpm test:browser
+cat "$EVIDENCE_DIR/audit-study.json"
+```
+
+The test executes the skill's watch and refresh steps, not a language model.
+Each of two randomized blocks starts three fresh profiles with the same
+simulated candidate. The browser clock advances through one minute with an
+unreadable journal. The fixture restores the original bytes before the next
+tick. A separate grader receives shuffled anonymous observations, not step
+names or trial order. The output joins scores to procedures after grading.
+
+Observed in Chromium with the Rust fixture host:
+
+| Procedure | Detected interruption | Confirmed recovery | Preserved observed blocker |
+| --- | ---: | ---: | ---: |
+| Manual audit after repair | 0/2 | 2/2 | 2/2 |
+| Watch and audit after repair | 2/2 | 2/2 | 2/2 |
+| Watch without final audit | 2/2 | 0/2 | 2/2 |
+
+Detection requires a completed local audit and an unreadable result without
+current owners. Recovery requires another audit after repair and the original
+decision, lane, builder and reviewer. The observed history must remain empty
+and the missing Packaging check visible throughout. These are deterministic
+regression checks, not estimates of model or operator effectiveness.
+
 ## Desktop verification
 
 CI runs Rust core behavior tests on Linux, macOS, and Windows.
