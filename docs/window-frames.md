@@ -1,4 +1,6 @@
-# Space to a rendered window change on macOS
+# Desktop window frame observations
+
+## Space to a rendered window change on macOS
 
 Keep Auto. On the Mac tested, Auto submitted WebGL 2 lines and Off used
 SVG without requesting a WebGL context. Neither interaction established a
@@ -70,8 +72,8 @@ adapter or prove execution on a particular device. Off disables graph
 WebGL, not GPU compositing. The timeline uses ordinary web content in both
 modes. These measurements include background event delivery, application
 work, compositing and capture sampling. They are not physical keyboard or
-panel scanout timings. The accessibility course measures different endpoints
-and the hosted Linux and Windows restart checks do not measure these frames.
+panel scanout timings. The Windows check uses a UI Automation toggle rather
+than posting a key.
 
 ## Installed draft rendering
 
@@ -119,3 +121,52 @@ or device memory use. SVG describes the graph format, not CPU rasterization.
 The hosted WebView2 installed-app and WebKitGTK software-display checks
 verify interaction and restart, not hardware timing. A Finder or Explorer
 launch with its own PATH and interactive installation remain untested.
+
+## Installed WebView2 topology
+
+Keep Auto. On a hosted Windows Server 2025 runner with WebView2
+158.0.4370.61, the difference between the two median frame offsets was
+smaller than a typical sample gap. The ranges overlapped. This measured
+the installed debug app, not a release build.
+
+The [Windows package job](../.github/workflows/checks.yaml) builds the
+[observer](../tests/window-frames.cpp) separately with the Windows SDK.
+The [installed-app course](../tests/webview2.ps1) uses one synthetic
+profile, eight linked worktrees and eight commits for five pairs of fresh
+processes, reversing pair order each time. It checks the saved setting and
+the graph's WebGL 2 (Auto) or SVG (Off) label. These identify the app's
+renderer path, not hardware execution. WARP is the observer's D3D device,
+not evidence about the WebView's adapter.
+
+The observer uses [CreateForWindow](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)
+only for the installed test process's window. It compares BGRA pixels
+inside the UI Automation bounds of the focused `coast main` graph node,
+inset by 10 pixels on each edge. It saves no images. Two fresh samples
+must agree in each state. Leaving the target selected must prevent arming.
+Switching to `study review` must restore its draft and produce a distinct
+crop before timing. After the toggle, the main draft, selected state,
+unchanged bounds and exact selected crop must all return.
+
+Timing starts at the QPC reading immediately before the UI Automation
+toggle. The first matching sample has two timestamps: the compositor's
+[SystemRelativeTime](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime)
+in 100 ns units and the observer's QPC reading on entry to `FrameArrived`.
+The job logs both and the counter frequency. Subtract `start / frequency`
+from `frame / 10_000_000` or `callback / frequency` for seconds. The sample
+gap uses the preceding captured frame, not a presumed display refresh rate.
+
+One complete run, 131 x 32 pixel crops, five observations per setting,
+median (range) in ms:
+
+| Endpoint | Auto | Off |
+| --- | ---: | ---: |
+| WGC frame timestamp offset | 75.39 (57.31-85.82) | 61.05 (60.70-76.26) |
+| Callback elapsed time | 79.56 (63.53-94.55) | 64.37 (63.31-79.57) |
+| Sample gap | 15.625 (15.625-31.25) | 15.625 (15.625-15.625) |
+
+All ten matching frames had timestamps before their callbacks. In three
+trials an earlier frame's timestamp led its callback by up to 11.56 ms.
+The log retains the largest lead per trial (`max_lead_ms`). Do not treat
+these offsets as exact elapsed presentation times. Neither clock measures
+physical input or panel scanout. The course checks behavior, not a speed
+threshold.

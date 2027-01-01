@@ -342,16 +342,19 @@ replaying them or exposing call arguments in the compressed record.
   It saves a draft on `main`,
   checks that the linked checkout starts empty, and returns to the original
   draft without restarting the app. It then saves a separate linked draft,
-  closes the process, reopens the installed app without the synthetic PATH
-  entry and checks both drafts and the missing launchers.
+  closes the process, removes the synthetic launcher directory from the
+  app's PATH and checks both drafts and the missing launchers after restart.
+  The [installed Windows frame check](docs/window-frames.md#installed-webview2-topology)
+  then compares Auto and Off on eight linked worktrees. It checks the graph
+  selection against captured node pixels and the replacement draft.
 
-The [macOS window-frame comparison](docs/window-frames.md) covers the
+The [macOS window-frame comparison](docs/window-frames.md#space-to-a-rendered-window-change-on-macos) covers the
 WebGL draw path and rendered changes on one Apple silicon Mac. A separate
 [private installation](docs/window-frames.md#installed-draft-rendering)
 measures startup and the first worktree switch to visible draft text.
 Physical IME composition, screen reader use, physical display latency,
-Windows and Linux
-hardware rendering, and interactive installer dialogs remain unverified.
+Windows and Linux hardware rendering, and interactive installer dialogs
+remain unverified.
 Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
 windows, restart persistence, and worktree selection without WebGL2.

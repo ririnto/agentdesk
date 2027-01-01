@@ -126,6 +126,7 @@ function Measure-Selection($MainNode, $ReviewNode, [switch]$Stale) {
             throw 'Selected topology node moved or was not activated'
         }
         Write-Host $row
+        return $bounds
     } finally {
         if (!$observer.HasExited) { $observer.Kill() }
         $observer.Dispose()
@@ -178,7 +179,9 @@ function Check-Topology {
         $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
         $null = Field 'Request draft' $message
         if ($trial -eq 1) { Measure-Selection $main $review -Stale }
-        Measure-Selection $main $review
+        $measured = Measure-Selection $main $review
+        if ($trial -eq 1) { $reference = $measured }
+        if (!$measured.Equals($reference)) { throw 'Topology target moved between trials' }
         Write-Host 'WebView2: verified topology switch for' $mode
     }
     Stop-AgentDesk
