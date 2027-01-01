@@ -2,6 +2,7 @@
 
 use crate::integration::{GitId, PullRequest};
 mod policy;
+pub mod verified;
 pub use policy::{BasePolicy, RequiredCheck, Requirements, Workflow};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -131,6 +132,8 @@ pub struct JobEvidence {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct RunEvidence {
+    pub repository_id: NonZeroU64,
+    pub successful: bool,
     pub pull_request: PullRequest,
     pub pr_head: GitId,
     pub base: GitId,
@@ -191,6 +194,7 @@ struct RunPull {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct Run {
+    repository: DatabaseId,
     id: NonZeroU64,
     run_attempt: NonZeroU64,
     workflow_id: NonZeroU64,
@@ -204,6 +208,7 @@ struct Run {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct Job {
+    check_run_url: String,
     id: NonZeroU64,
     run_id: NonZeroU64,
     run_attempt: NonZeroU64,
@@ -305,6 +310,12 @@ pub enum PullIdentityObservation {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PullIdentity {
+    #[serde(skip)]
+    pub repository_id: NonZeroU64,
+    #[serde(skip)]
+    pub author_id: NonZeroU64,
+    #[serde(skip)]
+    pub account_id: NonZeroU64,
     pub repository: String,
     pub number: String,
     pub account: String,
@@ -416,6 +427,7 @@ struct Account {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct PullRepository {
+    id: NonZeroU64,
     full_name: String,
 }
 
@@ -428,7 +440,13 @@ struct PullBase {
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
+struct DatabaseId {
+    id: NonZeroU64,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 struct ObservedPull {
+    user: DatabaseId,
     number: NonZeroU64,
     head: Revision,
     base: PullBase,
@@ -511,6 +529,9 @@ fn observe_pull_identity_with(
             return Err(EvidenceError::ChangedDuringRead);
         }
         Ok(Ready(Box::new(PullIdentity {
+            repository_id: pull.base.repo.id,
+            author_id: pull.user.id,
+            account_id: account.id,
             repository: pull.base.repo.full_name,
             number: pull.number.to_string(),
             account: account.login,
@@ -591,6 +612,7 @@ fn inspect_with(
             || job.run_id != run.id
             || job.run_attempt != run.run_attempt
             || job.head_sha != run.head_sha
+            || job.check_run_url != format!("https://api.github.com/{prefix}/check-runs/{}", job.id)
         {
             return Err(EvidenceError::InvalidResponse);
         }
@@ -651,6 +673,8 @@ fn inspect_with(
         return Err(EvidenceError::ChangedDuringRead);
     }
     Ok(RunEvidence {
+        repository_id: run.repository.id,
+        successful: run.status == "completed" && run.conclusion.as_deref() == Some("success"),
         pull_request: target.pull_request,
         pr_head: target.head.clone(),
         base: target.base.clone(),
@@ -718,7 +742,7 @@ mod tests {
                     "user" => json!({"id":1,"login":"fixture-account"}),
                     "repos/fictional/atlas/pulls/7" => {
                         reads += 1;
-                        json!({"number":7,"head":{"sha":if reads == 1 || retarget { &head } else { &base }},"base":{"ref":if reads == 1 || !retarget { "release/v1" } else { "main" },"sha":base,"repo":{"full_name":"fictional/atlas"}},"state":"open"})
+                        json!({"number":7,"user":{"id":4},"head":{"sha":if reads == 1 || retarget { &head } else { &base }},"base":{"ref":if reads == 1 || !retarget { "release/v1" } else { "main" },"sha":base,"repo":{"id":9,"full_name":"fictional/atlas"}},"state":"open"})
                     }
                     endpoint if endpoint == format!("repos/fictional/atlas/git/commits/{head}") => {
                         json!({"sha":head,"tree":{"sha":tree}})
@@ -920,13 +944,14 @@ mod tests {
     fn responses(target: &EvidenceTarget) -> (Value, Value, Value) {
         let pull = json!({"number":97, "state":"open", "head":{"sha":target.head}, "base":{"sha":target.base}});
         let run = json!({
-            "id":100, "run_attempt":2, "workflow_id":42, "path":".github/workflows/checks.yaml",
+            "id":100, "repository":{"id":9}, "run_attempt":2, "workflow_id":42, "path":".github/workflows/checks.yaml",
             "event":"pull_request", "head_sha":target.head, "status":"completed", "conclusion":"success",
             "pull_requests":[{"number":97,"head":{"sha":target.head},"base":{"sha":target.base}}]
         });
         let job = |name, id| {
             json!({
                 "id":id,"run_id":100,"run_attempt":2,"head_sha":target.head,
+                "check_run_url":format!("https://api.github.com/repos/example/sample/check-runs/{id}"),
                 "name":name,"status":"completed","conclusion":"success"
             })
         };
@@ -1188,5 +1213,102 @@ mod tests {
                 tree: fixture.target.tree.clone()
             }
         );
+    }
+    #[test]
+    fn verified_jobs_require_attested_checkout_and_matching_policy_reporter_and_attempt() {
+        use verified::{Blocker, HostedRun, verify_with};
+        let fixture = fixture();
+        let path = fixture.directory.path();
+        let target = &fixture.target;
+        let input = PullIdentityRequest {
+            root: path.display().to_string(),
+            repository: "example/sample".into(),
+            number: "97".into(),
+            consent: true,
+        };
+        let (mut pull, run, jobs) = responses(target);
+        pull["base"]["ref"] = json!("main");
+        pull["base"]["repo"] = json!({"id":9,"full_name":input.repository});
+        pull["user"] = json!({"id":4});
+        let tree = id(path, "feature^{tree}");
+        let test = |scenario: &str| {
+            let mut plan = HostedRun {
+                target: target.clone(),
+                app: NonZeroU64::new(51).unwrap(),
+                signer_commit: target.base.clone(),
+                workflow_ref: "refs/heads/main".into(),
+                claims: vec![observe(&fixture.merge, 200), observe(&fixture.merge, 201)],
+            };
+            if scenario == "replay" {
+                plan.claims[1].attempt = NonZeroU64::new(1).unwrap();
+            }
+            if scenario == "wrong checkout" {
+                plan.claims[0].commit = fixture.wrong_tree.clone();
+            }
+            if scenario == "missing" {
+                plan.target.required_jobs.remove("Linux");
+            }
+            let mut get = |endpoint: &str| {
+                let value = match endpoint {
+                    "user" => json!({"id":1,"login":"reader"}),
+                    "repos/example/sample/pulls/97" => pull.clone(),
+                    "repos/example/sample/actions/runs/100" => run.clone(),
+                    "repos/example/sample/actions/runs/100/attempts/2/jobs?per_page=100" => {
+                        let mut j = jobs.clone();
+                        if scenario == "skipped" {
+                            j["jobs"][0]["conclusion"] = json!("skipped");
+                        }
+                        if scenario == "link" {
+                            j["jobs"][1]["check_run_url"] = j["jobs"][0]["check_run_url"].clone();
+                        }
+                        j
+                    }
+                    "repos/example/sample/rules/branches/main?per_page=100" => json!([
+                        {"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Linux","integration_id":if scenario=="app" {52} else {51}}],"strict_required_status_checks_policy":true}},
+                        {"type":"workflows","parameters":{"workflows":[{"repository_id":9,"path":target.workflow_path,"sha":if scenario=="workflow" {&target.head} else {&target.base}}]}}
+                    ]),
+                    q if q.starts_with("query ") => {
+                        json!({"data":{"repository":{"nameWithOwner":input.repository,"viewerPermission":"ADMIN","ref":{"name":"main","target":{"oid":target.base},"branchProtectionRule":null}}}})
+                    }
+                    q if q.ends_with(target.head.as_str()) => {
+                        json!({"sha":target.head,"tree":{"sha":tree}})
+                    }
+                    _ => json!({"total_count":2,"check_runs":[
+                        {"id":200,"app":{"id":51},"name":"Linux","head_sha":target.head,"status":"completed","conclusion":"success"},
+                        {"id":201,"app":{"id":51},"name":"Windows","head_sha":target.head,"status":"completed","conclusion":"success"}
+                    ]}),
+                };
+                Ok(serde_json::to_vec(&value).unwrap())
+            };
+            let PullIdentityObservation::Ready(expected) =
+                observe_pull_identity_with(&input, &mut get)
+            else {
+                panic!()
+            };
+            verify_with(path, &input, &expected, &[plan], get, |manifest| {
+                manifest.checkout == fixture.merge
+                    && manifest.tree == target.tree
+                    && manifest.job.get()
+                        == if manifest.context == "Linux" {
+                            200
+                        } else {
+                            201
+                        }
+                    && !(scenario == "unsigned" && manifest.context == "Windows")
+            })
+        };
+        assert_eq!(test("valid").unwrap().len(), 2);
+        for (case, problem) in [
+            ("replay", Blocker::UnverifiedCheckout),
+            ("unsigned", Blocker::UnverifiedCheckout),
+            ("wrong checkout", Blocker::UnverifiedCheckout),
+            ("app", Blocker::WrongReporter),
+            ("workflow", Blocker::UnboundWorkflow),
+            ("missing", Blocker::MissingOrAmbiguousJob),
+            ("skipped", Blocker::FailedRun),
+            ("link", Blocker::Read(EvidenceError::InvalidResponse)),
+        ] {
+            assert_eq!(test(case), Err(problem), "{case}");
+        }
     }
 }

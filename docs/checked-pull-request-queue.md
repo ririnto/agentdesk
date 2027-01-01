@@ -78,3 +78,24 @@ rule or null on the matching ref. It never requests additional permissions.
 For a shared context, the app restriction and stricter freshness requirement
 survive. Conflicting apps, a full rules page, and unsupported constraints block
 assessment. Workflow source requirements are not evidence that any job ran.
+
+### Trusting a tested checkout
+
+`github_evidence::verified::verify` checks a fresh PR observation against the
+operator's expected identity and pinned run plans. Each required context
+must have one successful report matching the expected app and the Actions
+job's check URL. The run must identify this repository, PR, base and head.
+Each required workflow must match a single plan, including its source ref or
+commit when specified. Cross-repository workflows are currently blocked.
+
+The operator must independently trust and pin the hosted workflow that
+measures the checkout. It must produce the compact `JobBinding` JSON for
+the job it actually tested, not sign arbitrary input supplied by a PR.
+AgentDesk regenerates this file from observed evidence and uses
+[`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
+with the repository, signer workflow, signer commit and checkout digest.
+Missing attestations, self-hosted runners, unsigned local claims and a
+changed PR observation all block verification. A synthetic merge must have
+the two expected parents in order and the expected tree. An attestation is
+not a review, approval or merge permit. The normal package workflow does
+not issue these manifests.
