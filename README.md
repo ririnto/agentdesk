@@ -291,6 +291,8 @@ linked default, which must also survive a process restart.
   its disk image.
   Verified pointer and keyboard worktree selection, named draft isolation
   and restoration after restart, Korean/system dark and English/light layouts.
+  A separate release bundle check covers launcher removal, cancellation,
+  confirmed deletion, focus, and topology selection after restart.
 - Windows WebView2: the hosted Windows package job silently installs the NSIS
   build and opens it through Windows UI Automation. It checks a synthetic
   `codex.cmd` before opening a worktree, without executing the launcher.
@@ -305,6 +307,43 @@ installer dialogs remain unverified.
 Use a synthetic profile with local Git worktrees when testing interactions.
 Include keyboard and pointer navigation, Korean text, compact and scaled
 windows, restart persistence, and worktree selection without WebGL2.
+
+### Repeat the macOS release check
+
+On a Mac with Command Line Tools, Python 3, and an already authorized
+Accessibility test terminal, use a dedicated bundle identifier. The
+[runner](tests/wkwebview.py) refuses the normal identifier. It uses temporary
+homes and synthetic worktrees. The [probe](tests/wkwebview.swift) sends
+accessibility actions only to the launched process. No provider login is
+needed. Build from a disposable copy of the current commit because Tauri
+generates permissions and updates dependency declarations in the source tree.
+
+```sh
+check_dir="$(mktemp -d)"
+git archive HEAD | tar -x -C "$check_dir"
+(
+  set -e
+  cd "$check_dir"
+  pnpm install --frozen-lockfile
+  cargo build --locked -p agentdesk-core --example fixture_host
+  pnpm build:desktop --bundles app \
+    --config '{"identifier":"com.ririnto.agentdesk.wkcheck"}' -- --locked
+  python3 tests/wkwebview.py target/release/bundle/macos/AgentDesk.app
+)
+```
+
+Before opening a worktree, check a synthetic launcher twice. The path must
+disappear after removal without executing the launcher or losing focus.
+Cancel and confirm deletion of a named draft, then restart five times per
+acceleration preference. Each restart selects the main checkout through the
+topology and returns to the linked checkout through the rail.
+
+The runner reports time from process launch to the linked draft becoming
+accessible, app-process RSS at that point, and time from topology activation
+to the main draft becoming accessible. Timing includes probe overhead and
+polling. RSS excludes separate WebKit processes. This two-worktree test
+does not measure frame presentation, prove GPU use, or compare renderers
+on the larger benchmark fixture.
 
 ## Architecture
 
