@@ -41,6 +41,7 @@ export function WorktreeEvidence({
         disabled={!canReadDiff} onClick={() => openTimeline(run.id)}>
         <strong><bdi>{agent}</bdi> · {id.slice(0,8)}</strong>
         <span className="run-state" data-state={run.state}>{text.managed.states[run.state]}</span>
+        {run.calls?.some(call=>call.succeeded === false) && <strong className="relay-failure">{text.managed.relayFailure}</strong>}
         <span>{text.launcherNames[run.provider]} · {text.managed.timeline}
           {run.finished_ms !== null && ` · ${run.finished_ms} ms`}</span>
         {run.finished_ms !== null && run.attached_ms === null && <span>{text.managed.noAttachment}</span>}
