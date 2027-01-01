@@ -1,0 +1,5 @@
+name = "AgentDeskSessionArchive"
+defaultTargets = ["SessionArchive"]
+
+[[lean_lib]]
+name = "SessionArchive"

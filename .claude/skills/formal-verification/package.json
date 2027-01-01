@@ -5,7 +5,7 @@
   "scripts": {
     "check": "pnpm run check:models && pnpm run check:implementation",
     "check:models": "node check.mjs",
-    "check:implementation": "cargo test --locked --manifest-path ../../../Cargo.toml -p agentdesk-core --test draft_verification --test integration_queue --test mcp_process --test mcp_sharing && cargo test --locked --manifest-path ../../../Cargo.toml -p agentdesk-core --lib integration::"
+    "check:implementation": "cargo test --locked --manifest-path ../../../Cargo.toml -p agentdesk-core --test managed_sessions --test draft_verification --test integration_queue --test mcp_process --test mcp_sharing && cargo test --locked --manifest-path ../../../Cargo.toml -p agentdesk-core --lib integration::"
   },
   "devDependencies": {
     "@lean-plugin/cli": "^4.38.0-2026.12.21.1",

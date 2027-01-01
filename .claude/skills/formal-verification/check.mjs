@@ -19,6 +19,10 @@ const run = (command, args, timeout) => {
 };
 
 for (const [directory, module, name, violation] of [
+  ["session-archive", "SessionArchive", "SessionArchive", null],
+  ["session-archive", "SessionArchive", "SkipVerify", "Lossless"],
+  ["session-archive", "SessionArchive", "LoseActive", "Lossless"],
+  ["session-archive", "SessionArchive", "IgnoreRevision", "Fresh"],
   ["mcp-leases", "McpLeases", "McpLeases", null],
   ["mcp-leases", "McpLeases", "CarryGrants", "FreshGrants"],
   ["draft-persistence", "DraftPersistence", "DraftPersistence", null],
@@ -55,6 +59,10 @@ for (const [directory, module, name, violation] of [
 }
 
 for (const [directory, module, mutations] of [
+  ["session-archive", "SessionArchive", [
+    ["stale-archive", "old.revision = expected ∧ !cancelled", "!cancelled"],
+    ["unchecked-archive", "reopen decode candidate = reopen decode old then", "True then"]
+  ]],
   ["mcp-leases", "McpLeases", [
     ["inherited-permission", "allowed := false", "allowed := true"]
   ]],

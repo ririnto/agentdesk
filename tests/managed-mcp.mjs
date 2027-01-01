@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, readdir, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function exerciseManagedMcp(provider, fixture, evidence) {
@@ -120,6 +120,66 @@ export async function exerciseManagedMcp(provider, fixture, evidence) {
   await reviewer.getByText("reports").waitFor({state:"detached"});
   await reviewer.getByRole("button", { name: "End session" }).press("Enter");
   await reviewer.waitFor({ state: "detached" });
+  const record = await start("Notebook");
+  const draft = "Work in progress · 임시 메모\n".repeat(600);
+  const textarea = record.getByLabel("Agent request",{exact:true});
+  await textarea.fill(draft);
+  const archive = record.getByRole("button",{name:"Archive and close"});
+  await archive.press("Enter");
+  const dialog = provider.getByRole("dialog",{name:"Save this session locally?"});
+  assert.ok(await dialog.getByRole("button",{name:"Cancel"}).evaluate(el=>el===document.activeElement));
+  await provider.keyboard.press("Control+k");
+  assert.equal(await provider.getByRole("dialog", {name:"Switch worktree"}).count(),0);
+  assert.ok(await dialog.isVisible());
+  await provider.keyboard.press("Escape");
+  assert.equal(await textarea.inputValue(),draft);
+  await archive.press("Enter");
+  await dialog.getByRole("button",{name:"Archive and close"}).press("Enter");
+  const shelf = panel.getByRole("region",{name:"Session history"});
+  await shelf.getByText("Compression verified.").waitFor({timeout:7000});
+  const filter = shelf.getByRole("searchbox");
+  await filter.fill("Work in progress");
+  await shelf.getByText("No saved sessions match.").waitFor();
+  await filter.fill("NOTEbook");
+  const row = shelf.getByRole("button",{name:/Notebook/});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),draft);
+  assert.ok(await shelf.getByRole("heading",{name:/Notebook/}).evaluate(el=>el===document.activeElement));
+  await shelf.screenshot({path:join(evidence,"archive-en.png")});
+  const profile = join(fixture,"state");
+  const archiveFiles = (await readdir(profile,{recursive:true})).filter(file=>file.endsWith(".session"));
+  assert.equal(archiveFiles.length,1);
+  const path = join(profile,archiveFiles[0]);
+  const backup = join(fixture,"offline-record");
+  await rename(path,backup);
+  try {
+    await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
+    await panel.getByRole("alert").filter({hasText:"Cannot verify the session record"}).waitFor({timeout:5000});
+    assert.ok(await row.isVisible());
+    assert.equal(await shelf.locator("pre").count(),0);
+  } finally {
+    await rename(backup,path);
+  }
+  await shelf.getByRole("button",{name:"Refresh",exact:true}).press("Enter");
+  await panel.getByRole("alert").waitFor({state:"hidden"});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),draft);
+  await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
+  await shelf.getByRole("button",{name:/Restored · 1/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  await shelf.getByRole("button",{name:"Archive again"}).press("Enter");
+  await shelf.getByRole("button",{name:/Archived · 1/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),draft);
+  await shelf.getByRole("button",{name:"Unarchive"}).press("Enter");
+  await shelf.getByRole("button",{name:/Restored · 1/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  await shelf.getByRole("button",{name:"Continue in new session"}).press("Enter");
+  await textarea.waitFor({timeout:4000});
+  assert.equal(await textarea.inputValue(),draft);
+  assert.ok(await textarea.evaluate(el=>el===document.activeElement));
+  await record.getByRole("button",{name:"End session"}).press("Enter");
+  await record.waitFor({state:"detached"});
 }
 
 export async function exerciseCompactMcp(provider, evidence) {
@@ -142,6 +202,19 @@ export async function exerciseCompactMcp(provider, evidence) {
   assert.equal(await panel.getByLabel("공통 작업 폴더").count(),0);
   assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
   await panel.screenshot({path:join(evidence,"managed-mcp-ko.png")});
+  await panel.getByRole("button",{name:"보관 후 닫기"}).press("Enter");
+  await provider.getByRole("dialog",{name:"이 세션을 로컬에 저장할까요?"}).getByRole("button",{name:"보관 후 닫기"}).press("Enter");
+  const shelf = panel.getByRole("region",{name:"세션 기록"});
+  await shelf.getByRole("searchbox").fill("Reviewer");
+  const row = shelf.getByRole("button",{name:/Reviewer/});
+  await row.press("Enter");
+  assert.equal(await shelf.locator("pre").textContent(),"Keep draft while inspecting imported catalog.");
+  assert.ok(await shelf.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  await shelf.screenshot({path:join(evidence,"archive-ko.png")});
+  await shelf.getByRole("button",{name:"보관 해제"}).press("Enter");
+  await shelf.getByRole("button",{name:/복원됨/,pressed:true}).waitFor({timeout:4000});
+  await row.press("Enter");
+  await shelf.getByRole("button",{name:"새 세션에서 계속"}).press("Enter");
   await panel.getByRole("button", { name:"세션 종료" }).press("Enter");
   await panel.getByRole("region", { name:"Reviewer" }).waitFor({state:"detached"});
 }

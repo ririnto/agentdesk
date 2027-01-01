@@ -94,6 +94,45 @@ if phase == "blank" {
   else { fail("launcher removal not observed") }
   _ = control("AXButton", "Check agent launchers", focused: true)
   print("found then missing; retained focus")
+} else if phase == "archive" {
+  requireDraft("review default")
+  checkpoint("ready")
+  press(control("AXCheckBox", "Sessions"))
+  let agent = control("AXTextField", "Agent label")
+  _ = AXUIElementSetAttributeValue(agent, "AXFocused" as CFString, kCFBooleanTrue)
+  guard AXUIElementSetAttributeValue(agent, "AXValue" as CFString, "Notes" as CFString) == .success
+  else { fail("agent label") }
+  _ = control("AXTextField", "Notes")
+  press(control("AXButton", "Start MCP session"))
+  press(control("AXButton", "Use workspace draft"))
+  requireDraft("review default")
+  press(control("AXButton", "Archive and close"))
+  _ = control("AXButton", "Cancel", focused: true)
+  press(control("AXButton", "Archive and close"))
+  _ = control("AXButton", "Close history")
+  print("archived linked request")
+} else if phase == "restore" {
+  requireDraft("review default")
+  checkpoint("ready")
+  press(control("AXCheckBox", "Sessions"))
+  press(control("AXButton", "Session history"))
+  func selectRecord() {
+    guard
+      let record = find({ node in
+        text(node, "AXRole") == "AXCheckBox"
+          && ["AXTitle", "AXDescription"].contains { text(node, $0).hasPrefix("Notes") }
+      })
+    else { fail("saved row") }
+    press(record)
+  }
+  selectRecord()
+  _ = control("AXStaticText", "review default")
+  press(control("AXButton", "Unarchive"))
+  _ = control("AXCheckBox", "Restored · 1")
+  selectRecord()
+  press(control("AXButton", "Continue in new session"))
+  requireDraft("review default")
+  print("verified archived request after restart and continued in a new session")
 } else if phase == "confirm" {
   requireDraft("Saved outline")
   checkpoint("ready")

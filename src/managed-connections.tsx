@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { Copy } from "./copy";
-import type { NativeProvider, LauncherEvidence, ManagedCall, ManagedMcp, ManagedServer, McpAction, McpDefinition, McpOperation, McpScope } from "./host";
+import type { HistoryRequest, NativeRun, NativeProvider, LauncherEvidence, ManagedCall, ManagedMcp, ManagedServer, McpAction, McpDefinition, McpOperation, McpScope } from "./host";
 
 type Editor = { text: Copy; send: (operation: McpOperation) => void };
 
@@ -68,11 +68,11 @@ function ToolCall({ text, send, id, tool }: Editor & { id: string; tool: string 
   </form>;
 }
 
-function CallStatus({ call, text, send }: Editor & { call: ManagedCall }) {
+function CallStatus({ call, text, send }: { call: ManagedCall; text: Copy; send?: Editor["send"] }) {
   const labels = text.managed;
   if (call.state === "running") return <div className="actions">
     <span role="status">{labels.running} · {call.tool}{call.completed !== null && ` · ${call.completed}${call.total === null ? "" : ` / ${call.total}`}`}</span>
-    <button onClick={() => send({ kind: "cancel", call: call.id })}>{labels.cancel}</button>
+    {send && <button onClick={() => send({ kind: "cancel", call: call.id })}>{labels.cancel}</button>}
   </div>;
   if (call.state === "failed") return <p role="alert">{call.tool} · {labels.problems[call.problem]}</p>;
   return <p role="status">{call.tool} · {call.state === "cancel_requested" ? labels.cancelled : call.succeeded ? labels.success : labels.failed}</p>;
@@ -112,7 +112,7 @@ function Server({ server, text, send, running }: Editor & { server: ManagedServe
 type Session = ManagedMcp["sessions"][number];
 type Launchers = { launchers: LauncherEvidence[]; check: () => void; draft: string };
 
-type RequestBuffer = { provider: NativeProvider; prompt: string; lease: string };
+export type RequestBuffer = { provider: NativeProvider; prompt: string; lease: string };
 type SessionEditor = Editor & Launchers & {
   session: Session;
   timeline: Ref<HTMLDetailsElement>;
@@ -122,6 +122,39 @@ type SessionEditor = Editor & Launchers & {
 
 function RunEvent({ms, label}: {ms: number; label: string}) {
   return <li><time dateTime={`PT${ms / 1000}S`}>{ms} ms</time>{label}</li>;
+}
+
+function RunExchange({run,text,timeline,title,stop}: {
+  run: NativeRun; text: Copy; timeline?: Ref<HTMLDetailsElement>; title: string; stop?: () => void;
+}) {
+  const labels = text.managed;
+  return <article className="run-exchange" aria-label={title}>
+      <header className="plugin-identity">
+        <h3>{title}</h3>
+        <span className="run-state" data-state={run.state} role="status">{labels.states[run.state]}</span>
+      </header>
+      <div className="run-message">
+        <strong>{labels.author}</strong>
+        <pre dir="auto">{run.prompt}</pre>
+      </div>
+      <div className="run-message">
+        <strong>{text.launcherNames[run.provider]} <span>· {run.server}</span></strong>
+        {run.state === "completed" && <pre dir="auto">{run.answer}</pre>}
+        {run.state === "running" && stop && <div className="actions">
+          <span>{run.attached_ms !== null ? labels.attached : labels.running}</span>
+          <button className="danger" onClick={stop}>{labels.stop}</button>
+        </div>}
+      </div>
+      <details className="run-timeline" key={run.id} ref={timeline}>
+        <summary>{labels.timeline}</summary>
+        <ol>
+          <RunEvent ms={0} label={labels.spawned} />
+          {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}
+          {run.finished_ms !== null && <RunEvent ms={run.finished_ms} label={labels.states[run.state]} />}
+        </ol>
+        {run.finished_ms !== null && run.attached_ms === null && <p>{labels.noAttachment}</p>}
+      </details>
+    </article>;
 }
 
 function Composer({ session, text, send, launchers, check, draft, buffer, edit, timeline }: SessionEditor) {
@@ -139,33 +172,8 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit, 
   }
   const run = session.run;
   return <div className="run-desk">
-    {run && <article className="run-exchange" aria-label={labels.latest}>
-      <header className="plugin-identity">
-        <h3>{labels.latest}</h3>
-        <span className="run-state" data-state={run.state} role="status">{labels.states[run.state]}</span>
-      </header>
-      <div className="run-message">
-        <strong>{labels.author}</strong>
-        <pre dir="auto">{run.prompt}</pre>
-      </div>
-      <div className="run-message">
-        <strong>{text.launcherNames[run.provider]} <span>· {run.server}</span></strong>
-        {run.state === "completed" && <pre dir="auto">{run.answer}</pre>}
-        {run.state === "running" && <div className="actions">
-          <span>{run.attached_ms !== null ? labels.attached : labels.running}</span>
-          <button className="danger" onClick={() => send({kind:"stop",run:run.id})}>{labels.stop}</button>
-        </div>}
-      </div>
-      <details className="run-timeline" key={run.id} ref={timeline}>
-        <summary>{labels.timeline}</summary>
-        <ol>
-          <RunEvent ms={0} label={labels.spawned} />
-          {run.attached_ms !== null && <RunEvent ms={run.attached_ms} label={labels.attached} />}
-          {run.finished_ms !== null && <RunEvent ms={run.finished_ms} label={labels.states[run.state]} />}
-        </ol>
-        {run.finished_ms !== null && run.attached_ms === null && <p>{labels.noAttachment}</p>}
-      </details>
-    </article>}
+    {run && <RunExchange run={run} text={text} timeline={timeline} title={labels.latest}
+      stop={() => send({kind:"stop", run:run.id})} />}
     {run?.state !== "running" && <form className="run-form" onSubmit={event => {
       event.preventDefault();
       if (!selected || !consent) return;
@@ -197,12 +205,45 @@ function Composer({ session, text, send, launchers, check, draft, buffer, edit, 
   </div>;
 }
 
-export default function ManagedConnections({ view, text, busy, send, initialRun, ...launchers }: Launchers & { view: ManagedMcp | null; initialRun?: string; text: Copy; busy: boolean; send: (action: McpAction) => void }) {
+type History = NonNullable<ManagedMcp["history"]>;
+type Saved = NonNullable<History["opened"]>;
+
+export default function ManagedConnections({ view, text, busy, send, initialRun, buffers, setBuffers, ...launchers }: Launchers & {
+  view: ManagedMcp | null; initialRun?: string; text: Copy; busy: boolean;
+  send: (action: McpAction) => Promise<ManagedMcp | null | undefined>;
+  buffers: Map<string,RequestBuffer>; setBuffers: (buffers: Map<string,RequestBuffer>) => void;
+}) {
   const labels = text.managed;
   const sessions = view?.sessions ?? [];
   const [selected, setSelected] = useState(() => initialRun ? sessions.find(s => s.run?.id === initialRun)?.id ?? "" : "");
   const [search, setSearch] = useState("");
-  const [buffers, setBuffers] = useState(new Map<string,RequestBuffer>());
+  const [browsing, setBrowsing] = useState(false);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const composer = useRef<HTMLFieldSetElement>(null);
+  const returnTo = useRef<"button" | "draft" | null>(null);
+  useLayoutEffect(() => {
+    if (busy || browsing || !returnTo.current) return;
+    if (returnTo.current === "button") historyButton.current?.focus();
+    else composer.current?.querySelector<HTMLTextAreaElement>(".run-form textarea")?.focus();
+    returnTo.current = null;
+  }, [busy,browsing]);
+  async function history(operation: HistoryRequest) {
+    const next = await send({kind:"history",operation});
+    if (!next) return false;
+    if (operation.kind === "dismiss") returnTo.current = "button";
+    setBrowsing(!!next.history);
+    return !next.problem;
+  }
+  async function resume(saved: Saved) {
+    const next = await send({kind:"start",agent:saved.agent});
+    const fresh = next?.sessions.at(-1);
+    if (!fresh || next?.problem) return;
+    setSelected(fresh.id);
+    setSearch("");
+    setBuffers(new Map(buffers).set(fresh.id,{provider:saved.provider,prompt:saved.draft,lease:""}));
+    returnTo.current = "draft";
+    setBrowsing(false);
+  }
   const current = sessions.find(session => session.id === selected) ?? sessions.at(-1);
   const timeline = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -225,7 +266,9 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
   });
   const buffer = (current && buffers.get(current.id)) ?? { provider: current?.run?.provider ?? "codex", prompt: "", lease: "" };
   return <section className="panel sessions-panel" aria-label={labels.title}>
-    <fieldset className="managed-sessions" disabled={busy}>
+    {browsing && view?.history && <SessionHistory shelf={view.history} text={text} busy={busy} packing={view.packing}
+      act={history} resume={resume} />}
+    <fieldset ref={composer} className="managed-sessions" hidden={browsing && !!view?.history} disabled={busy}>
       <div className="session-index">
         <h2>{labels.sessions} <span className="worktree-count">{sessions.length}</span></h2>
         <form onSubmit={event => {
@@ -235,6 +278,7 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
           setSearch("");
           event.currentTarget.reset();
         }}><input name="agent" aria-label={labels.agent} placeholder={labels.agent} required /><button>{labels.start}</button></form>
+        <button type="button" ref={historyButton} onClick={() => void history({kind:"browse"})}>{labels.history}</button>
         {sessions.length > 0 && <label className="run-search">{labels.search}
           <input type="search" autoComplete="off" spellCheck={false} value={search}
             onChange={event => setSearch(event.currentTarget.value)}
@@ -249,13 +293,15 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
       </div>
       {current ? <SessionDesk key={current.id} session={current} timeline={timeline} text={text} {...launchers} buffer={buffer}
         edit={change => setBuffers(new Map(buffers).set(current.id, {...buffer,...change}))}
-        send={operation => {
-          if (operation.kind === "end") {
+        send={async operation => {
+          const next = await send({kind:"manage",session:current.id,operation});
+          if (!next || next.problem) return;
+          if (operation.kind === "end" || operation.kind === "archive") {
+            if (operation.kind === "archive") setBrowsing(true);
             const remaining = new Map(buffers);
             remaining.delete(current.id);
             setBuffers(remaining);
           }
-          send({kind:"manage",session:current.id,operation});
         }} /> : <p>{labels.help}</p>}
     </fieldset>
     {view?.problem && <p role="alert">{labels.problems[view.problem]}</p>}
@@ -265,8 +311,28 @@ export default function ManagedConnections({ view, text, busy, send, initialRun,
 function SessionDesk({session, text, send, ...launchers}: SessionEditor) {
   const labels = text.managed;
   const running = session.call?.state === "running";
+  const dialog = useRef<HTMLDialogElement>(null);
+  const active = running || session.run?.state === "running";
   return <section className="managed-session" aria-label={session.agent}>
-    <div className="plugin-identity"><strong>{session.agent} · {session.id.slice(0,8)}</strong><button onClick={() => send({kind:"end"})}>{labels.end}</button></div>
+    <div className="plugin-identity"><strong>{session.agent} · {session.id.slice(0,8)}</strong>
+      <div className="actions">
+        <button type="button" disabled={active} onClick={() => dialog.current?.showModal()}>{labels.archive}</button>
+        <button onClick={() => send({kind:"end"})}>{labels.end}</button>
+      </div>
+    </div>
+    {active && <p>{labels.finishFirst}</p>}
+    <dialog className="panel draft-dialog" ref={dialog} aria-labelledby="archive-title">
+      <h2 id="archive-title">{labels.archiveTitle}</h2>
+      <strong>{session.agent}</strong>
+      <p>{labels.archiveNotice}</p>
+      <div className="actions">
+        <button type="button" onClick={() => dialog.current?.close()}>{text.cancel}</button>
+        <button type="button" className="primary" disabled={active} onClick={() => {
+          dialog.current?.close();
+          send({kind:"archive",consent:true,draft:launchers.buffer.prompt,provider:launchers.buffer.provider});
+        }}>{labels.archive}</button>
+      </div>
+    </dialog>
     <Composer session={session} text={text} send={send} {...launchers} />
     <section className="run-connections">
       <h3>{labels.title}</h3>
@@ -274,5 +340,71 @@ function SessionDesk({session, text, send, ...launchers}: SessionEditor) {
       {session.servers.map(server => <Server running={running} key={server.revision} server={server} text={text} send={send} />)}
       <DefinitionEditor text={text} send={send} />
     </section>
+  </section>;
+}
+
+function SessionHistory({shelf, text, busy, packing, act, resume}: {
+  shelf: History; text: Copy; busy: boolean; packing: boolean;
+  act: (operation:HistoryRequest)=>Promise<boolean>; resume: (record:Saved)=>void;
+}) {
+  const labels = text.managed;
+  const [query, setQuery] = useState("");
+  const [archived, setArchived] = useState(true);
+  const search = useRef<HTMLInputElement>(null);
+  const detail = useRef<HTMLHeadingElement>(null);
+  const opened = shelf.opened;
+  const rows = shelf.entries.filter(entry => entry.archived === archived &&
+    `${entry.agent} ${entry.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const selected = rows.find(entry => entry.id === opened?.id);
+  useLayoutEffect(() => {
+    if (!busy) (detail.current ?? search.current)?.focus();
+  }, [busy, opened?.id, archived]);
+  return <section className="session-history" aria-label={labels.history}>
+    <div className="actions"><h2>{labels.history}</h2>
+      <button type="button" disabled={busy} onClick={()=>act({kind:"dismiss"})}>{labels.hide}</button>
+    </div>
+    <div className="actions">
+      <div className="actions">{[true,false].map(flag=><button type="button" key={String(flag)} aria-pressed={flag===archived}
+        onClick={()=>{setArchived(flag);setQuery("");}}>{flag?labels.archived:labels.restored} · {shelf.entries.filter(row=>row.archived===flag).length}</button>)}</div>
+      <button type="button" disabled={busy} onClick={()=>act({kind:"browse"})}>{text.refresh}</button>
+    </div>
+    {shelf.unreadable>0 && <p role="alert">{labels.unreadable(shelf.unreadable)}</p>}
+    {shelf.packing ? <div className="actions"><span role="status">{labels.compressing}</span>
+      <button type="button" disabled={busy} onClick={()=>act({kind:"cancel",id:shelf.packing!})}>{labels.cancelPack}</button>
+    </div> : shelf.result && <p role="status">{labels.packResults[shelf.result]}</p>}
+    <div className="history-grid">
+      <div className="session-index">
+        <label className="run-search">{labels.historySearch}
+          <input ref={search} type="search" autoComplete="off" spellCheck={false} value={query} onChange={e=>setQuery(e.target.value)} />
+        </label>
+        <div className="history-rows">
+          {rows.map(entry=><button className="worktree" type="button" key={entry.id} aria-pressed={selected===entry} disabled={busy}
+            onClick={()=>act({kind:"read",id:entry.id})}>
+            <strong>{entry.agent} · {entry.id.slice(0,8)}</strong>
+            <span>{new Date(entry.closed_at*1000).toLocaleString(document.documentElement.lang)}</span>
+            <span>{labels.historyCounts(entry.runs,entry.calls)}</span>
+            <span>{entry.gzip && `gzip · ${entry.original_bytes} → `}{entry.stored_bytes} B</span>
+          </button>)}
+          {!rows.length && <p role="status">{labels.emptyHistory}</p>}
+        </div>
+      </div>
+      <div className="saved-record">
+        {opened && selected ? <>
+          <h3 tabIndex={-1} ref={detail}>{opened.agent} · {opened.id.slice(0,8)}</h3>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={async ()=>{
+              const moved = await act({kind:"set_archived",id:selected.id,archived:!archived,revision:selected.revision});
+              if (moved) setArchived(!archived);
+            }}>{archived?labels.unarchive:labels.again}</button>
+            {!archived && <button type="button" className="primary" disabled={busy} onClick={()=>resume(opened)}>{labels.continue}</button>}
+            {archived && !selected.gzip && !packing && selected.original_bytes>=8192 && <button type="button" disabled={busy}
+              onClick={()=>act({kind:"compress",id:selected.id,revision:selected.revision})}>{labels.compress}</button>}
+          </div>
+          {opened.draft && <div className="run-message"><strong>{labels.unsent} · {text.launcherNames[opened.provider]}</strong><pre dir="auto">{opened.draft}</pre></div>}
+          {opened.transcript.runs.map((run,i)=><RunExchange key={run.id} run={run} text={text} title={`${labels.timeline} · ${i+1}`} />)}
+          {opened.transcript.calls.map(call=><CallStatus key={call.id} call={call} text={text} />)}
+        </> : <p>{labels.historyHelp}</p>}
+      </div>
+    </div>
   </section>;
 }

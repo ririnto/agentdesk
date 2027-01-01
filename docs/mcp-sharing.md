@@ -79,11 +79,12 @@ Claude runs without slash commands. These controls cover skill invocation, not f
 The CLI launches a copy of AgentDesk as a STDIO relay. The relay presents the capability on loopback before the host starts MCP. The listener closes on attachment. The capability is private to this launch, not a sandbox against other code running as the same OS user. Codex uses a read-only shell. Claude runs without built-in tools. Granted tools run with the upstream server’s authority, including writes.
 
 A run stops after ten minutes or 2 MiB of CLI output to bound unattended execution and buffered events.
-The desktop keeps the last submitted request and its outcome in memory for each session, including the final answer (up to 64 KiB) on success.
+The desktop shows the last submitted request and its outcome, including the final answer (up to 64 KiB) on success.
 Open **Run timeline** to see host elapsed milliseconds from process launch to
 MCP attachment and the terminal result after cleanup. Only observed events
 appear. Attachment is not evidence of tool invocation or continuing connectivity.
-The timeline shares the latest run's lifetime and writes no additional history.
+Prior run timelines and call summaries stay in memory until the session ends.
+Only [Archive and close](session-archive.md) saves them to disk.
 In **Workspace**, **Latest runs by session** lists the active worktree's
 latest runs. Select one to open **Sessions** with keyboard focus on its
 timeline. The list omits requests and answers. The session label is not

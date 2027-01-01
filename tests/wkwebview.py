@@ -94,6 +94,8 @@ def verify(bundle, root):
     profile = home / 'Library/Application Support' / IDENTIFIER
     configure(profile, env, 'off', worktrees(root, env))
     launch(executable, root, env, 'confirm')
+    launch(executable, root, env, 'archive')
+    launch(executable, root, env, 'restore')
     for preference in ['off', 'auto', 'on']:
         if preference != 'off':
             configure(profile, env, preference)

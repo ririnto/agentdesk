@@ -489,3 +489,14 @@ form.plugin-import input { flex: 1 1 16rem; min-width: 0; }
 .districts .district-plot { height: 126px; }
 .districts .topology-node strong { color: var(--accent); }
 .districts .topology-node span:last-child { margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+.managed-sessions[hidden] { display: none; }
+.session-history, .history-grid, .history-rows, .saved-record { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.session-history button[aria-pressed=true] { background: var(--selected); border-color: var(--accent); }
+.history-rows { gap: 5px; max-height: 45vh; overflow: auto; padding: 4px; }
+.history-rows .worktree { display: grid; gap: 2px; background: var(--paper); font-variant-numeric: tabular-nums; }
+.history-rows .worktree span { color: var(--muted); font-size: .86rem; }
+.saved-record { padding: 14px; background: linear-gradient(140deg, var(--paper), var(--panel)); border-inline-start: 3px solid var(--accent); }
+.saved-record h3 { margin: 0; }
+.saved-record .run-exchange { border-block-start: 1px solid var(--border); padding-block-start: 12px; }
+@container sessions (min-width: 42rem) { .history-grid { grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr); } }
