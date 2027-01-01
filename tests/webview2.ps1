@@ -62,7 +62,8 @@ function Start-AgentDesk($ChildPath) {
 }
 
 function Check-Launchers($ExpectedMissing) {
-    Invoke-Button 'Settings'
+    $settings = Find-Control ([ControlType]::Button) 'Settings'
+    $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     Invoke-Button 'Check agent launchers'
     $missing = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Not found on PATH')
     $timer = [Diagnostics.Stopwatch]::StartNew()
