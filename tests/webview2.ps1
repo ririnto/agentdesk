@@ -82,12 +82,13 @@ function Stop-AgentDesk {
     $script:app = $null
 }
 
-function Measure-Selection($MainNode, $ReviewNode) {
+function Measure-Selection($MainNode, $ReviewNode, [switch]$Stale) {
     $MainNode.SetFocus()
     $bounds = $MainNode.Current.BoundingRectangle
     if ($app.MainModule.FileName -ne $Application -or $window.Current.ProcessId -ne $app.Id) {
         throw 'Unexpected installed app window'
     }
+    # Keep the comparison inside the node, away from the focus ring and window edge.
     $crop = @($app.MainWindowHandle, $app.Id, ($bounds.Left + 10), ($bounds.Top + 10),
               ($bounds.Right - 10), ($bounds.Bottom - 10))
     $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'window-frames.exe').Path, ($crop -join ' '))
@@ -98,6 +99,14 @@ function Measure-Selection($MainNode, $ReviewNode) {
     $observer = [Diagnostics.Process]::Start($start)
     try {
         if ($observer.StandardOutput.ReadLine() -ne 'selected') { throw 'Missing selected-node reference' }
+        if ($Stale) {
+            $observer.StandardInput.WriteLine('review')
+            if ($observer.StandardOutput.ReadLine() -ne 'stale' -or !$observer.WaitForExit(5000) -or $observer.ExitCode -ne 2) {
+                throw 'Observer did not reject the already-selected target'
+            }
+            Write-Host 'WGC control: rejected the selected reference before input.'
+            return
+        }
         $ReviewNode.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
         $null = Field 'Request draft' $linkedMessage
         $MainNode.SetFocus()
@@ -129,7 +138,12 @@ function Check-Topology {
         Invoke-Button 'Open worktree'
         $null = Find-Control ([ControlType]::Button) "lane$index lane$index"
     }
-    foreach ($mode in 'Auto', 'Off') {
+    $modes = foreach ($pair in 1..5) {
+        if ($pair % 2) { 'Auto'; 'Off' } else { 'Off'; 'Auto' }
+    }
+    $trial = 0
+    foreach ($mode in $modes) {
+        $trial++
         Invoke-Button 'study review'
         $null = Field 'Request draft' $linkedMessage
         $settings = Find-Control ([ControlType]::Button) 'Settings'
@@ -147,7 +161,7 @@ function Check-Topology {
         $null = Field 'Request draft' $linkedMessage
         $settings = Find-Control ([ControlType]::Button) 'Settings'
         $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
-        $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration*' $mode
+        $null = Find-Control ([ControlType]::ComboBox) 'Hardware acceleration' $mode
         Invoke-Button 'Done'
         $graph = Find-Control ([ControlType]::Group) 'Topology worktrees'
         $buttons = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button)
@@ -156,19 +170,14 @@ function Check-Topology {
             $nodes[$node.Current.Name] = $node
         }
         if ($nodes.Count -ne 8) { throw "Unexpected topology: $($nodes.Keys)" }
-        $renderer = [OrCondition]::new(
-            [PropertyCondition]::new([AutomationElement]::NameProperty, 'WebGL 2'),
-            [PropertyCondition]::new([AutomationElement]::NameProperty, 'SVG'))
-        if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $null -ne $window.FindFirst([TreeScope]::Descendants, $renderer) }, 15000)) {
-            throw 'Missing topology renderer label'
-        }
-        $backend = $window.FindFirst([TreeScope]::Descendants, $renderer)
-        if ($mode -eq 'Off' -and $backend.Current.Name -ne 'SVG') { throw 'Off did not use SVG' }
-        Write-Host 'WebView2 topology:' $mode $backend.Current.Name $nodes.Count
+        $label = if ($mode -eq 'Auto') { 'WebGL 2' } else { 'SVG' }
+        $backend = Find-Control ([ControlType]::Text) $label
+        Write-Host 'WebView2 topology:' $mode $backend.Current.Name $nodes.Count 'trial' $trial
         $main = $nodes['coast main']
         $review = $nodes['study review']
         $main.GetCurrentPattern([TogglePattern]::Pattern).Toggle()
         $null = Field 'Request draft' $message
+        if ($trial -eq 1) { Measure-Selection $main $review -Stale }
         Measure-Selection $main $review
         Write-Host 'WebView2: verified topology switch for' $mode
     }

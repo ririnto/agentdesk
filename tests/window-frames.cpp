@@ -10,9 +10,12 @@
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 using namespace winrt;
@@ -42,6 +45,7 @@ struct Capture {
     com_ptr<ID3D11DeviceContext> context;
     com_ptr<ID3D11Texture2D> staging;
     D3D11_BOX box;
+    RECT bounds;
 
     Capture(HWND window, DWORD pid, RECT target) {
         DWORD owner = 0;
@@ -50,7 +54,6 @@ struct Capture {
         require(GraphicsCaptureSession::IsSupported(), "Windows Graphics Capture unavailable");
         auto factory = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         check_hresult(factory->CreateForWindow(window, guid_of<GraphicsCaptureItem>(), put_abi(item)));
-        RECT bounds;
         check_hresult(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds)));
         auto size = item.Size();
         require(size.Width == bounds.right - bounds.left && size.Height == bounds.bottom - bounds.top,
@@ -76,7 +79,7 @@ struct Capture {
 
     Pixels crop(Direct3D11CaptureFrame const& frame) {
         auto size = frame.ContentSize();
-        require(size.Width == item.Size().Width && size.Height == item.Size().Height, "Window resized");
+        require(size.Width == bounds.right - bounds.left && size.Height == bounds.bottom - bounds.top, "Window resized");
         auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
         com_ptr<ID3D11Texture2D> src;
         check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D), src.put_void()));
@@ -136,13 +139,17 @@ int main(int argc, char** argv) try {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Capture capture(reinterpret_cast<HWND>(std::stoull(argv[1])), std::stoul(argv[2]),
                     {std::stol(argv[3]), std::stol(argv[4]), std::stol(argv[5]), std::stol(argv[6])});
+    // Fresh streams also yield independent samples when the desktop is static.
     auto target = Stream(capture).next().pixels;
     require(Stream(capture).next().pixels == target, "Unstable selected node");
     std::cout << "selected" << std::endl;
     std::string line;
     require(bool(std::getline(std::cin, line)), "Missing review selection");
     auto review = Stream(capture).next().pixels;
-    require(review != target, "Stale selected node before input");
+    if (review == target) {
+        std::cout << "stale" << std::endl;
+        return 2;
+    }
     Stream stream(capture);
     auto previous = stream.next();
     require(previous.pixels == review, "Unstable unselected node");
@@ -151,6 +158,7 @@ int main(int argc, char** argv) try {
     auto start = std::stoll(line);
     LARGE_INTEGER frequency;
     check_bool(QueryPerformanceFrequency(&frequency));
+    // SystemRelativeTime is QPC expressed in 100 ns units, not raw counter ticks.
     auto ticks = [&](int64_t raw) { return raw * (1e7 / frequency.QuadPart); };
     require(previous.timestamp <= ticks(start), "Pre-input clock mismatch");
     while (qpc() - start < frequency.QuadPart * 5) {
@@ -159,7 +167,11 @@ int main(int argc, char** argv) try {
         if (frame.pixels == target) {
             require(frame.timestamp > ticks(start) && frame.timestamp > previous.timestamp, "Stale target time");
             std::cout << "WGC frequency=" << frequency.QuadPart << " start=" << start << " previous=" << previous.timestamp
-                      << " frame=" << frame.timestamp << " callback=" << frame.callback << std::endl;
+                      << " frame=" << frame.timestamp << " callback=" << frame.callback
+                      << " crop=" << capture.box.right - capture.box.left << 'x' << capture.box.bottom - capture.box.top
+                      << " frame_ms=" << (frame.timestamp - ticks(start)) / 1e4
+                      << " gap_ms=" << (frame.timestamp - previous.timestamp) / 1e4
+                      << " callback_ms=" << (ticks(frame.callback) - ticks(start)) / 1e4 << std::endl;
             return 0;
         }
         previous = std::move(frame);
