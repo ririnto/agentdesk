@@ -70,8 +70,8 @@ async function buttonDescriptions(page, name) {
   }
 }
 
-function startHost(locale) {
-  const child = spawn("target/debug/examples/fixture_host", [state, locale], {
+function startHost(locale, profile = state) {
+  const child = spawn("target/debug/examples/fixture_host", [profile, locale], {
     stdio: ["pipe", "pipe", "inherit"],
     env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter),
       AGENTDESK_FIXTURE_HEAD: fixtureHead, AGENTDESK_FIXTURE_TREE: fixtureTree,
@@ -643,6 +643,10 @@ try {
   const initialIdentity = gitIdentity(atlas);
   assert.deepEqual(await checkout.locator("dd code").allTextContents(), initialIdentity);
   await checkout.screenshot({ path: join(evidence, "checkout-identity-en.png") });
+  if (process.env.AGENTDESK_AUDIT_STUDY === "1") {
+    const {studyAudit} = await import("./audit-study.mjs");
+    await studyAudit({fixture, evidence, atlas, startHost, newPage, journal:join(state,"queue-9-simulation.json")});
+  }
   const pullIdentity = page.locator(".pull-identity");
   await pullIdentity.getByText("GitHub pull request identity", { exact: true }).press("Enter");
   await pullIdentity.getByLabel("Repository (owner/name)").fill("fictional/atlas");
