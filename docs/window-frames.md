@@ -72,3 +72,50 @@ modes. These measurements include background event delivery, application
 work, compositing and capture sampling. They are not physical keyboard or
 panel scanout timings. The accessibility course measures different endpoints
 and the hosted Linux and Windows restart checks do not measure these frames.
+
+## Installed draft rendering
+
+This separate check used the release app on the same Mac before the district
+fallback change. No canvas observer or other code was added to the app.
+Only the test identifier, window configuration and background activation
+policy differed from a normal release. There was no existing installation
+in the system or user Applications folder. The bundle was copied with
+`ditto` into `Applications` under a disposable home and compared recursively
+with the build output. The executable hashes matched. The probe checked the
+running executable path, bundle identity, inactive state, eight worktrees,
+acceleration preference and visible backend label in each trial.
+
+The installed executable started directly, not through Finder. The fixture
+used eight commits, a 1280 x 800 English dark window and one warmed profile.
+Five pairs of fresh processes alternated Auto and Off order. No measured
+trials failed. Median (range), in milliseconds:
+
+| Endpoint | Auto | Off |
+| --- | ---: | ---: |
+| Launch to restored draft | 519.5 (505.4-563.6) | 517.4 (505.5-548.5) |
+| First topology Space to replacement draft | 91.3 (74.9-91.7) | 74.3 (73.4-91.3) |
+| Startup sample gap | 56.8 (24.8-86.8) | 33.8 (19.6-44.1) |
+| Switch sample gap | 18.0 (17.4-18.1) | 17.0 (16.2-17.6) |
+
+Unlike `--frames`, a temporary external observer armed before launch and
+attached to the single test window during its opening animation. Waiting
+for its final geometry missed the transition in a pilot. Mach ticks started
+just before process creation or the first PID-scoped Space on `coast main`.
+The endpoint was the first complete matching window sample, not accessibility
+discovery. The sample gap is the interval from the preceding complete sample.
+
+A separate calibration process supplied stable text crops for `Saved outline`
+and `coast default` (105 x 26 pixels at 258, 255 in the window stream).
+Each crop had to fall inside the accessible draft field. Every startup had
+a preceding blank crop and every switch started with a different stable
+draft. Reusing the starting draft as the target failed before input. The
+observer verified the actual field values separately. The shipped frame
+runner still measures the selected node and Git title, not these draft times.
+
+The ranges overlap and the differences are within capture sampling intervals.
+Keep Auto. These results do not establish cold launch, normal foreground
+activation, physical input or panel latency, GPU execution, adapter identity
+or device memory use. SVG describes the graph format, not CPU rasterization.
+The hosted WebView2 installed-app and WebKitGTK software-display checks
+verify interaction and restart, not hardware timing. A Finder or Explorer
+launch with its own PATH and interactive installation remain untested.

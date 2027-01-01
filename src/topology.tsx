@@ -25,7 +25,7 @@ function linkScene(connections: Connection[], positions: {x: number; y: number}[
   };
 }
 
-export default function Topology({ nodes, connections, active, choose, unavailable, label, legend, fallback, mode, hardwareAcceleration }: {
+export default function Topology({ nodes, connections, active, choose, unavailable, label, legend, reportFailure, mode, hardwareAcceleration }: {
   nodes: { id: string; label: string; detail: string; title: string; description: string; changed?: number; changes?: boolean[] }[];
   connections: Connection[];
   active: string;
@@ -33,7 +33,7 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   unavailable: boolean;
   label: string;
   legend: string;
-  fallback: string;
+  reportFailure: () => void;
   mode: "graph" | "list" | "districts";
   hardwareAcceleration: Acceleration;
 }) {
@@ -41,9 +41,8 @@ export default function Topology({ nodes, connections, active, choose, unavailab
   const descriptionId = useId();
   const surface = useRef<HTMLDivElement>(null);
   const [renderer, setRenderer] = useState<T.WebGLRenderer>();
-  const [failed, setFailed] = useState(false);
   const drawConnections = mode === "graph";
-  const accelerated = mode !== "list" && hardwareAcceleration !== "off" && !failed;
+  const accelerated = mode !== "list" && hardwareAcceleration !== "off";
   const spatial = mode === "districts" && accelerated;
   const [availableColumns, setAvailableColumns] = useState(4);
   const columns = Math.max(1, Math.min(availableColumns, nodes.length));
@@ -78,23 +77,22 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         powerPreference: hardwareAcceleration === "on" ? "high-performance" : "default",
       });
     } catch {
-      setFailed(true);
+      reportFailure();
       return;
     }
 
     const canvas = device.domElement;
     host.append(canvas);
-    const lost = () => setFailed(true);
-    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextlost", reportFailure);
     setRenderer(device);
     return () => {
-      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextlost", reportFailure);
       canvas.remove();
       device.dispose();
       if (!device.getContext().isContextLost()) device.forceContextLoss();
       setRenderer(undefined);
     };
-  }, [accelerated, hardwareAcceleration]);
+  }, [accelerated, hardwareAcceleration, reportFailure]);
 
   useEffect(() => {
     const host = surface.current;
@@ -153,6 +151,5 @@ export default function Topology({ nodes, connections, active, choose, unavailab
         </button>;
       })}
     </div>
-    {mode !== "list" && failed && <p className="topology-note" role="status">{fallback}</p>}
   </>;
 }
