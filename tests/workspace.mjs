@@ -252,7 +252,7 @@ try {
   await notesEntry.getByText("Implicit canonical app", {exact:true}).waitFor();
   await notesEntry.getByText("Update requirements").press("Enter");
   await notesEntry.getByText("Not required", {exact:true}).waitFor();
-  await notesEntry.getByText("No version change reported.").waitFor();
+  await notesEntry.getByText("Versions match. Update eligibility is unverified.").waitFor();
   assert.equal(await notesEntry.locator("time").count(), 0);
   const unknownEntry = provider.getByRole("listitem").filter({hasText:"unknown@local"});
   await unknownEntry.getByText("Not recognized", {exact:true}).waitFor();
@@ -295,9 +295,15 @@ try {
   await consent.check();
   await provider.getByRole("button", {name: "Inspect plugin: notes@local"}).press("Enter");
   await pluginDetails.getByRole("alert").waitFor();
+  await pluginDetails.getByText(/Plugin evidence conflicts/).waitFor();
+  assert.equal(await providerEntry.count(), 0);
   assert.ok(await pluginDetails.evaluate(region => region === document.activeElement));
   assert.ok(!(await pluginDetails.textContent()).includes("fixture-docs"));
   assert.ok(!(await pluginDetails.textContent()).includes("fixture-private-marker"));
+  await consent.check();
+  await readCatalog.press("Enter");
+  await providerEntry.waitFor();
+  assert.equal(await pluginDetails.count(),0);
   await provider.getByRole("button", {name:"Clear observed catalog"}).press("Enter");
   await provider.getByText("No catalog has been observed.").waitFor();
   const remoteCatalog = provider.getByRole("button", {name: "Read curated remote catalog"});
@@ -1780,6 +1786,13 @@ try {
   await compactProvider.screenshot({ path: join(evidence, "provider-catalog-ko.png") });
   await compactDetails.getByRole("button", {name:"동의 항목으로 돌아가기"}).press("Enter");
   assert.ok(await compactConsent.evaluate(input => input === document.activeElement && !input.checked));
+  await compactProvider.getByRole("button", { name:"전체 · 3" }).press("Enter");
+  await compactConsent.check();
+  await compactProvider.getByRole("button", {name:"플러그인 상세 조회: notes@local"}).press("Enter");
+  await compactDetails.getByText(/플러그인 정보가 일치하지 않습니다/).waitFor();
+  assert.equal(await compactReview.count(),0);
+  assert.ok(await compactDetails.evaluate(region => region.scrollWidth <= region.clientWidth));
+  await compactDetails.screenshot({path:join(evidence,"provider-conflict-ko.png")});
   const compactRemote = compactProvider.getByRole("button", {name:"원격 큐레이션 목록 읽기"});
   assert.ok(await compactRemote.isDisabled());
   await compactConsent.check();

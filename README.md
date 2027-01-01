@@ -114,7 +114,11 @@ If it returns no listings, **Try default discovery** asks Codex to search its de
 AgentDesk keeps only the remote `openai-curated-remote` marketplace from that search.
 
 Confirm your consent again to inspect a listing.
-AgentDesk repeats the same search and checks the marketplace, plugin identity and advertised version before requesting details.
+AgentDesk repeats the same search before requesting details. If the source,
+installation or reported versions change, read the catalog again. A local
+version can describe a materialized package even when Codex reports it as
+uninstalled. Neither matching nor different versions confirm update eligibility.
+The Codex 0.180.0 list, installed and detail responses do not report that decision.
 For a remote listing, Codex reports remote skills and MCP server names but takes hook events [from the installed copy](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L2459).
 An empty hook list does not prove the remote package has no hooks.
 AgentDesk does not request installation or run setup.

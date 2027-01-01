@@ -90,7 +90,7 @@ export type CodexCatalogEntry = Omit<PluginEntry, "version"> & {
   install_policy_source: "workspace_setting" | "implicit_canonical_app" | "unknown" | null;
 };
 export type CodexPluginDetail = { plugin_id: string; skills: { name: string; enabled: boolean }[]; mcp_servers: string[]; hook_events: string[]; local_version: string | null };
-export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
+export type CodexCatalogProblem = { kind: "consent_required" | "invalid_port" | "connection_unavailable" | "authentication_required" | "timed_out" | "invalid_protocol" | "conflicting_evidence" | "unsupported_method" | "interactive_request" | "too_large" | "duplicate" } | { kind: "rejected"; code: number };
 export type CodexSkillEntry = { name: string; scope: "user" | "repo" | "system" | "admin"; enabled: boolean; plugin_id: string | null };
 export type CodexCatalogEvidence<T = CodexCatalogEntry> =
   | { state: "ready"; port: number; observed_at: number | null; entries: T[]; partial: boolean }

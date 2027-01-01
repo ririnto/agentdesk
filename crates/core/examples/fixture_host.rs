@@ -105,7 +105,7 @@ fn catalog_fixture() -> io::Result<u16> {
                     };
                     socket.send(Message::Text(json!({"id":2,"result":{"plugin":{
                         "marketplaceName":"local","marketplacePath":reported,
-                        "summary":{"id":format!("{name}@local"),"name":name,"version":"2.0.0","localVersion":"1.0.0","installed":true,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","authPolicy":"ON_USE"},
+                        "summary":{"id":format!("{name}@local"),"name":name,"version":"2.0.0","localVersion":"1.0.0","installed":true,"installedAt":1767225600,"enabled":false,"source":{"type":"local","path":"/fixture-private-marker"},"installPolicy":"AVAILABLE","mustShowInstallationInterstitial":true,"installPolicySource":"WORKSPACE_SETTING","authPolicy":"ON_USE"},
                         "skills":[{"name":"review:inspect","enabled":false,"description":"fixture-private-marker","path":"/fixture-private-marker"}],
                         "mcpServers":["fixture-docs"],"hooks":[{"eventName":"preToolUse","key":"fixture-private-marker"}],"description":"fixture-private-marker"
                     }}}).to_string().into())).unwrap();
