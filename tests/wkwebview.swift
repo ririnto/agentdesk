@@ -1,0 +1,143 @@
+import AppKit
+import ApplicationServices
+
+guard AXIsProcessTrusted() else {
+  print("Requires existing macOS Accessibility access for the test terminal.")
+  exit(1)
+}
+let pid = Int32(CommandLine.arguments[1])!
+let app = AXUIElementCreateApplication(pid)
+func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+  var value: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+    return nil
+  }
+  return value
+}
+func text(_ element: AXUIElement, _ key: String) -> String { attr(element, key) as? String ?? "" }
+func traverse(_ element: AXUIElement, _ depth: Int = 0, _ visit: (AXUIElement, Int) -> Bool)
+  -> AXUIElement?
+{
+  guard depth < 32 else { return nil }
+  if visit(element, depth) { return element }
+  for child in attr(element, "AXChildren") as? [AXUIElement] ?? [] {
+    if let found = traverse(child, depth + 1, visit) { return found }
+  }
+  return nil
+}
+func find(_ test: (AXUIElement) -> Bool) -> AXUIElement? {
+  let until = Date().addingTimeInterval(10)
+  repeat {
+    for window in attr(app, "AXWindows") as? [AXUIElement] ?? [] {
+      if let found = traverse(window, 0, { element, _ in test(element) }) { return found }
+    }
+    usleep(20000)
+  } while Date() < until
+  return nil
+}
+_ = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+_ = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+func fail(_ message: String) -> Never {
+  print("failed:", message)
+  exit(1)
+}
+func control(_ role: String, _ label: String, focused: Bool = false) -> AXUIElement {
+  guard
+    let item = find({ e in
+      text(e, "AXRole") == role
+        && ["AXTitle", "AXValue", "AXDescription", "AXDOMIdentifier"].contains {
+          text(e, $0) == label
+        } && (!focused || attr(e, "AXFocused") as? Bool == true)
+    })
+  else { fail("missing \(role) \(label) focused=\(focused)") }
+  return item
+}
+func press(_ e: AXUIElement) {
+  _ = AXUIElementSetAttributeValue(e, "AXFocused" as CFString, kCFBooleanTrue)
+  guard AXUIElementPerformAction(e, "AXPress" as CFString) == .success else { fail("AXPress") }
+}
+func requireDraft(_ value: String) {
+  _ = control("AXTextArea", value)
+}
+let phase = CommandLine.arguments[2]
+func checkpoint(_ label: String) {
+  print(label)
+  fflush(stdout)
+  guard readLine() == "continue" else { fail("coordinator stopped") }
+}
+if phase == "blank" {
+  let settings = control("AXPopUpButton", "Settings")
+  checkpoint("ready")
+  press(settings)
+  let check = control("AXButton", "Check agent launchers")
+  press(check)
+  _ = control("AXStaticText", CommandLine.arguments[3])
+  checkpoint("found")
+  press(control("AXButton", "Check agent launchers", focused: true))
+  guard
+    find({ e in
+      guard
+        text(e, "AXDescription") == "Launcher evidence" || text(e, "AXTitle") == "Launcher evidence"
+      else { return false }
+      var missing = 0
+      _ = traverse(
+        e, 0,
+        { node, _ in
+          if text(node, "AXRole") == "AXStaticText" && text(node, "AXValue") == "Not found on PATH"
+          {
+            missing += 1
+          }
+          return false
+        })
+      return missing == 4
+    }) != nil
+  else { fail("launcher removal not observed") }
+  _ = control("AXButton", "Check agent launchers", focused: true)
+  print("found then missing; retained focus")
+} else if phase == "confirm" {
+  requireDraft("Saved outline")
+  checkpoint("ready")
+  press(control("AXDisclosureTriangle", "Session drafts · Coastal notes"))
+  let delete = control("AXButton", "Delete draft")
+  let draft = control("AXTextArea", "Saved outline")
+  _ = AXUIElementSetAttributeValue(draft, "AXFocused" as CFString, kCFBooleanTrue)
+  guard
+    AXUIElementSetAttributeValue(draft, "AXValue" as CFString, "Unsaved outline" as CFString)
+      == .success
+  else { fail("set value") }
+  requireDraft("Unsaved outline")
+  press(delete)
+  let cancel = control("AXButton", "Cancel", focused: true)
+  press(cancel)
+  _ = control("AXButton", "Delete draft", focused: true)
+  requireDraft("Unsaved outline")
+  press(control("AXButton", "Delete draft"))
+  _ = control("AXButton", "Cancel", focused: true)
+  press(control("AXButton", "Delete draft"))
+  requireDraft("review default")
+  _ = control("AXDisclosureTriangle", "Session drafts", focused: true)
+  print("cancel preserved edit; confirm restored default and focus")
+} else {
+  requireDraft("review default")
+  checkpoint("ready")
+  let topology = control("AXGroup", "Topology worktrees")
+  guard
+    let main = traverse(
+      topology, 0,
+      { node, _ in
+        text(node, "AXDescription") == "coast main" || text(node, "AXTitle") == "coast main"
+      })
+  else { fail("missing main node") }
+  let start = ProcessInfo.processInfo.systemUptime
+  press(main)
+  requireDraft("coast default")
+  let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+  press(control("AXCheckBox", "review verify"))
+  requireDraft("review default")
+  press(control("AXPopUpButton", "Settings"))
+  let acceleration = control("AXPopUpButton", "Hardware acceleration")
+  guard text(acceleration, "AXValue") == CommandLine.arguments[4] else {
+    fail("Unexpected acceleration: \(text(acceleration, "AXValue"))")
+  }
+  print(elapsed, "ms to main; distinct linked and main drafts after restart")
+}
