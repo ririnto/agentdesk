@@ -8,16 +8,17 @@ import { catalog, type Copy } from "./copy";
 import { WorktreeEvidence } from "./evidence";
 import { WorktreeTopology } from "./worktree-topology";
 import type { RequestBuffer } from "./managed-connections";
-import { send, type Acceleration, type Appearance, type Language, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
+import { send, type Acceleration, type Appearance, type Language, type ManagedMcp, type PluginImportFormat, type PluginImportInput, type Request, type Snapshot, type Workspace } from "./host";
 
 const ManagedConnections = lazy(() => import("./managed-connections"));
 const SkillCatalog = lazy(() => import("./skill-catalog"));
 const CodexCatalog = lazy(() => import("./codex-catalog"));
 const PluginCatalog = lazy(() => import("./plugin-catalog"));
 
-function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailable, selectionRevision, hardwareAcceleration }: {
+function WorkspaceStage({ active, workspaces, running, upstream, text, choose, unavailable, selectionRevision, hardwareAcceleration }: {
   active: Workspace;
   workspaces: Workspace[];
+  running: ManagedMcp["running_by_worktree"];
   upstream: Snapshot["active_upstream"];
   text: Copy;
   choose: (root: string) => void;
@@ -49,7 +50,7 @@ function WorkspaceStage({ active, workspaces, upstream, text, choose, unavailabl
   });
   const slots = {
     documentId: document.id,
-    content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces}
+    content: new Map([["topology", <WorktreeTopology active={active} workspaces={workspaces} running={running}
       choose={choose} unavailable={unavailable} text={text} selectionRevision={selectionRevision} hardwareAcceleration={hardwareAcceleration} />]]),
   };
   return <section className="panel overview" aria-label={text.topology}>
@@ -565,6 +566,7 @@ function App() {
               readCommitDiff={id => void update({ kind: "read_commit_diff", root: active.root, id })}
               changed={active.changed} text={text} />
             <WorkspaceStage active={active} workspaces={view.workspaces} upstream={view.active_upstream}
+              running={view.managed_mcp?.running_by_worktree ?? {}}
               text={text} choose={choose} unavailable={busy || composing} selectionRevision={selectionRevision}
               hardwareAcceleration={preferences.hardware_acceleration} />
           </div>

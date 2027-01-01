@@ -23,7 +23,9 @@ Use **Switch to worktree** in the inspector to change the active editor.
 Keyboard selection also works without WebGL2.
 
 Choose **Branch lanes** to scan branches by repository on the current page.
-Each row shows the last observed Git status and named draft count. The rail
+Each row shows the last observed Git status and named draft count. A separate
+badge counts agents currently running in that worktree. Select its row to
+open the editor and follow a run from the worktree evidence panel. The rail
 groups worktrees, not commit ancestry. This view does not need WebGL. It
 keeps the same editor, inspection target and repository scope as the graph.
 
