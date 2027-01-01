@@ -312,6 +312,9 @@ struct User {
 }
 
 impl Receipt {
+    pub(super) fn checkout(&self) -> &GitId {
+        &self.assignment.binding.checkout
+    }
     pub fn check(
         &self,
         scope: &Scope<'_>,
@@ -320,7 +323,7 @@ impl Receipt {
     ) -> Result<Entry, Problem> {
         self.check_with(scope, queue, input, gh::github_get)
     }
-    fn check_with(
+    pub(super) fn check_with(
         &self,
         scope: &Scope<'_>,
         queue: &Queue,

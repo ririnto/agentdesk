@@ -1,6 +1,7 @@
 //! Deterministic policy for a single repository's pull-request queue.
 
 pub mod review;
+pub mod writer;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

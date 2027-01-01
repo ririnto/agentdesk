@@ -762,3 +762,63 @@ fn formal_queue_simulated_schedule_never_exposes_a_live_permit() {
     assert_eq!(replayed, simulation);
     assert!(replayed.merge_permit().is_none());
 }
+
+#[test]
+fn serialized_clients_commit_one_revision_and_never_promote_a_simulation() {
+    use agentdesk_core::integration::writer::{Block, Writer};
+    use std::sync::Barrier;
+    let profile = tempfile::tempdir().unwrap();
+    let writer = |mode| {
+        Writer::new(
+            profile.path(),
+            NonZeroU64::new(47).unwrap(),
+            policy(),
+            mode,
+            object(1),
+        )
+    };
+    let event = Entry {
+        actor: COORDINATOR,
+        event: Event::Submit(build(
+            &writer(QueueMode::Simulation).snapshot().unwrap(),
+            2,
+            1,
+            Lane::Feature,
+            Risk::Routine,
+        )),
+    };
+    let barrier = Barrier::new(2);
+    let mut results = std::thread::scope(|threads| {
+        let submit = || {
+            let client = writer(QueueMode::Simulation);
+            barrier.wait();
+            client.append(0, event.clone())
+        };
+        let a = threads.spawn(submit);
+        let b = threads.spawn(submit);
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    results.sort_by_key(|v| v.is_err());
+    assert_eq!(
+        results,
+        [Ok(()), Err(Block::Queue(Rejection::StaleRevision))]
+    );
+    let restart = writer(QueueMode::Simulation).snapshot().unwrap();
+    assert_eq!(restart.audit(), &[event]);
+    let live = writer(QueueMode::Live);
+    assert_eq!(live.snapshot().unwrap().revision(), 0);
+    assert_eq!(
+        live.append(
+            0,
+            Entry {
+                actor: REVIEWER,
+                event: Event::AssignReview {
+                    pull_request: pr(2),
+                    reviewer: REVIEWER
+                }
+            }
+        ),
+        Err(Block::Untrusted)
+    );
+    assert_eq!(live.snapshot().unwrap().revision(), 0);
+}

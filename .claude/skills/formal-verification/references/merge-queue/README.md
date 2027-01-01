@@ -1,9 +1,11 @@
 # Checked merge queue
 
 The comparison source is AgentDesk commit
-`4e9e35dceaeee78c0d184c354fa9a5e56a097622`.
-Compared with that base, the build now identifies the author and the
-completed review retains its assigned actor and ticket for dismissal.
+`834a5b2c30aa3fa42e3f85215d0a5acf7cfcf77b`.
+The [writer](../../../../../crates/core/src/integration/writer.rs) adds a
+durable revision check around the existing queue transitions. Each accepted
+entry increments the revision. A transaction can publish several entries
+together. Intermediate states are private until atomic replacement.
 
 ## Correspondence
 
@@ -13,6 +15,13 @@ completed review retains its assigned actor and ticket for dismissal.
 - `retract_check`, `withdraw`, `finish`, `AdvanceBase`: revocation.
 - `record`, `merge_permit`, `ObserveMerge`: authorization and live permit.
 - `replay`, `journal`: pinned identity and rejected-event atomicity.
+- `Writer::update`: `FreshWrite` records the revision a transition observed.
+  The stale control permits a second writer based on revision zero.
+  Lean's `commitRevision` covers stale or interrupted publication of a batch.
+  File locking, atomic rename and crash behavior remain runtime assumptions.
+- `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
+  A typed permit can never trigger a network write. `ObserveMerge` remains a
+  core transition and is not exposed by the live journal writer.
 
 The Rust boundary is [integration.rs](../../../../../crates/core/src/integration.rs).
 The [integration replay](../../../../../crates/core/tests/integration_queue.rs)
@@ -74,6 +83,7 @@ each guard separately. Restore the original source before the next run.
 | Remove or weaken in the disposable implementation | Expected failure |
 | --- | --- |
 | `assign` author guard | Independent reviewer test accepts the author |
+| Use latest revision instead of the client's expected revision | Concurrent clients no longer report the stale revision |
 | `record_check` attempt-ID filter | Stale attempt rejected |
 | `record_check` exact head guard | Wrong SHA rejected |
 | `record` authorization for `ObserveMerge` | Unauthorized observation |

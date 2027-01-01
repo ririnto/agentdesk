@@ -143,6 +143,7 @@ export type BasePolicy =
       approvals: number; code_owners: boolean; last_push: boolean; dismiss_stale: boolean; resolve_threads: boolean }
   | { state: "unavailable" | "incomplete" };
 
+export type QueueHistory = "none" | "unreadable" | "stale_head" | "stale_base" | "awaiting_review" | "reviewed" | "denied" | "withdrawn" | "merged";
 export type PullIdentityObservation =
   | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
@@ -210,6 +211,7 @@ export type Snapshot = {
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_checkout: { commit: string; tree: string } | null;
   pull_identity: PullIdentityObservation | null;
+  queue_history: { observed: QueueHistory; simulation: QueueHistory } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";

@@ -546,7 +546,7 @@ function App() {
               </dialog>
             </section>
             <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
-              pullIdentity={view.pull_identity}
+              pullIdentity={view.pull_identity} queueHistory={view.queue_history}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
               clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
               activity={active.activity} locale={language === "korean" ? "ko" : "en"}

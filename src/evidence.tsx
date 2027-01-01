@@ -3,13 +3,14 @@ import type { Copy } from "./copy";
 import type { DiffPreview, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, checkout, pullIdentity, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text,
 }: {
   root: string;
   activeChanges: Snapshot["active_changes"];
   checkout: Snapshot["active_checkout"];
   pullIdentity: Snapshot["pull_identity"];
+  queueHistory: Snapshot["queue_history"];
   readPullIdentity: (repository: string, number: string) => void;
   clearPullIdentity: () => void;
   activity: WorktreeActivity[];
@@ -41,7 +42,7 @@ export function WorktreeEvidence({
           <p>{text.checkoutScope}</p>
         </>}
     </details>
-    <PullIdentity key={root} observation={pullIdentity} checkout={checkout} enabled={canReadDiff}
+    <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
       read={readPullIdentity} clear={clearPullIdentity} text={text} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
@@ -66,8 +67,43 @@ export function WorktreeEvidence({
   </section>;
 }
 
-function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
+function IntegrationStatus({ pull, history, text }: {
+  pull: Extract<NonNullable<Snapshot["pull_identity"]>, { state: "ready" }>;
+  history: Snapshot["queue_history"];
+  text: Copy;
+}) {
+  const checks = pull.checks.state === "reported" && !pull.checks.partial ? pull.checks.checks : null;
+  const gaps: string[] = [];
+  if (!pull.open) gaps.push(text.pullClosed);
+  if (pull.rules.state !== "reported") gaps.push(text.blockPolicy);
+  if (!checks) gaps.push(text.blockChecks);
+  if (checks && pull.rules.state === "reported") {
+    for (const required of pull.rules.checks) {
+      const matches = checks.filter(check => check.name === required.context);
+      if (!matches.length) gaps.push(`${text.missingCheck}: ${required.context}`);
+      else if (matches.length > 1) gaps.push(`${text.ambiguousCheck}: ${required.context}`);
+      else if (required.app_id && matches[0].app_id !== required.app_id) gaps.push(`${text.wrongReporter}: ${required.context}`);
+      else if (matches[0].conclusion !== "success") gaps.push(`${matches[0].conclusion ? text.headCheckConclusion[matches[0].conclusion] : text.headCheckStatus[matches[0].status]}: ${required.context}`);
+    }
+  }
+  const skipped = checks?.filter(check => check.conclusion === "skipped").map(check => check.name) ?? [];
+  return <section className="queue-evidence" aria-label={text.integrationBlocked}>
+    <h3>{text.integrationBlocked}</h3>
+    {gaps.length > 0 && <ul>{gaps.map(gap => <li key={gap}><bdi>{gap}</bdi></li>)}</ul>}
+    {skipped.length > 0 && <p>{text.headCheckConclusion.skipped}: <bdi>{skipped.join(", ")}</bdi></p>}
+    <p>{text.noAtomicMerge}</p>
+    {history && <details>
+      <summary>{text.queueHistory}</summary>
+      <p>{text.queueObserved}: {text.queueStates[history.observed]}</p>
+      <p>{text.queueSimulation}: {text.queueStates[history.simulation]}</p>
+      <p>{text.historyNote}</p>
+    </details>}
+  </section>;
+}
+
+function PullIdentity({ observation, history, checkout, enabled, read, clear, text }: {
   observation: Snapshot["pull_identity"];
+  history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
   enabled: boolean;
   read: (repository: string, number: string) => void;
@@ -95,6 +131,7 @@ function PullIdentity({ observation, checkout, enabled, read, clear, text }: {
     {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
     {observation?.state === "ready" && <div role="status">
       <p><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
+      <IntegrationStatus pull={observation} history={history} text={text} />
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>

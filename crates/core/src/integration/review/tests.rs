@@ -121,6 +121,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         number: "17".into(),
         consent: true,
     };
+    let report = json!({"id":200,"name":"Linux","head_sha":head,"status":"completed","conclusion":"success","app":{"id":51},"run_id":100,"run_attempt":1,"check_run_url":"https://api.github.com/repos/fictional/coast/check-runs/200"});
     let provider = |endpoint: &str| {
         let value = match endpoint {
             "user" => json!({"id":1,"login":"coordinator"}),
@@ -129,6 +130,24 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             }
             "repos/fictional/coast/collaborators/grader/permission" => {
                 json!({"user":{"id":3,"login":"grader"},"permission":"write"})
+            }
+            q if q.starts_with("query Protection") => {
+                json!({"data":{"repository":{"nameWithOwner":"fictional/coast","viewerPermission":"ADMIN","ref":{"name":"main","target":{"oid":base},"branchProtectionRule":null}}}})
+            }
+            q if q.starts_with("query Approvals") => {
+                json!({"data":{"repository":{"pullRequest":{"headRefOid":head,"baseRefOid":base,"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN"}}}})
+            }
+            "repos/fictional/coast/rules/branches/main?per_page=100" => {
+                json!([{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Linux","integration_id":51}],"strict_required_status_checks_policy":true}}])
+            }
+            "repos/fictional/coast/actions/runs/100" => {
+                json!({"id":100,"repository":{"id":9},"run_attempt":1,"workflow_id":42,"path":".github/workflows/ci.yml","event":"pull_request","head_sha":head,"status":"completed","conclusion":"success","pull_requests":[{"number":17,"head":{"sha":head},"base":{"sha":base}}]})
+            }
+            "repos/fictional/coast/actions/runs/100/attempts/1/jobs?per_page=100" => {
+                json!({"total_count":1,"jobs":[report]})
+            }
+            path if path.ends_with("/check-runs?per_page=100&filter=latest") => {
+                json!({"total_count":1,"check_runs":[report]})
             }
             path if path.ends_with(head.as_str()) => json!({"sha":head,"tree":{"sha":tree}}),
             _ => return Err(EvidenceError::Unavailable),
@@ -139,7 +158,30 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     else {
         panic!()
     };
-    let (assignment, packet) = Assignment::issue(&scope, &queue, pr, &pull).unwrap();
+    use crate::integration::{
+        Platform,
+        writer::{Assessment, Block, CandidateEvidence, Writer},
+    };
+    let repo_id = NonZeroU64::new(9).unwrap();
+    let writer = || {
+        Writer::new(
+            &root,
+            repo_id,
+            QueuePolicy::new(
+                agent(1),
+                agent(2),
+                PlatformRequirements {
+                    feature: [Platform::Linux].into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+            QueueMode::Live,
+            base.clone(),
+        )
+    };
+    writer().append(0, queue.audit()[0].clone()).unwrap();
+    let packet = writer().assign(1, &scope, &pull, pr, agent(3)).unwrap();
     let artifact = String::from_utf8(packet.patch.clone()).unwrap();
     assert!(
         artifact.contains("+approved change")
@@ -157,15 +199,17 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             .unwrap()
             .success()
     );
-    let receipt = assignment.receive(
-        ReviewResult::Accept,
-        fs::read_to_string(ballot.with_extension("sig")).unwrap(),
+    let signature = fs::read_to_string(ballot.with_extension("sig")).unwrap();
+    let verdict = (ReviewResult::Accept, signature);
+    writer()
+        .grade_with(2, &scope, &input, pr, verdict.clone(), provider)
+        .unwrap();
+    assert_eq!(
+        writer().grade_with(3, &scope, &input, pr, verdict, provider),
+        Err(Block::Untrusted)
     );
-    let journal = root.join("review.json");
-    crate::persist(&journal, &(queue.journal(), receipt)).unwrap();
-    let (saved, receipt): (_, Receipt) =
-        serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
-    let mut queue = Queue::replay(policy, QueueMode::Live, base.clone(), saved).unwrap();
+    let receipt = writer().review(pr).unwrap();
+    let mut queue = Queue::replay(policy, QueueMode::Live, base.clone(), queue.journal()).unwrap();
     let entry = receipt
         .check_with(&scope, &queue, &input, provider)
         .unwrap();
@@ -193,6 +237,75 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         });
         assert!(result.is_err(), "{pointer}");
     }
+    let run = gh::verified::HostedRun {
+        target: gh::EvidenceTarget {
+            owner: "fictional".into(),
+            repository: "coast".into(),
+            pull_request: pr,
+            head: head.clone(),
+            base: base.clone(),
+            tree: tree.clone(),
+            workflow: agent(42).0,
+            workflow_path: ".github/workflows/ci.yml".into(),
+            run: agent(100).0,
+            required_jobs: ["Linux".to_owned()].into(),
+        },
+        app: agent(51).0,
+        signer_commit: base.clone(),
+        workflow_ref: "refs/heads/main".into(),
+        claims: vec![gh::CheckoutClaim {
+            run: agent(100).0,
+            attempt: agent(1).0,
+            job: agent(200).0,
+            commit: head.clone(),
+        }],
+    };
+    let evidence = CandidateEvidence {
+        scope: &scope,
+        input: &input,
+        expected: &pull,
+        runs: &[run],
+        platforms: [(Platform::Linux, "Linux".into())].into(),
+    };
+    let attest =
+        |manifest: &gh::verified::JobBinding| manifest.checkout == head && manifest.tree == tree;
+    assert_eq!(
+        writer().assess_with(3, &evidence, provider, attest),
+        Ok(Assessment::BlockedNoAtomicMerge)
+    );
+    let actual = writer().snapshot().unwrap();
+    assert!(actual.merge_permit().is_some());
+    assert_eq!(
+        writer().append(
+            actual.revision(),
+            Entry {
+                actor: agent(1),
+                event: Event::ObserveMerge {
+                    attempt: actual.active().unwrap().id,
+                    pull_request: pr,
+                    base: base.clone(),
+                    head: head.clone(),
+                    merge: head.clone(),
+                    tree: tree.clone()
+                }
+            }
+        ),
+        Err(Block::Untrusted)
+    );
+    let revoked = |path: &str| {
+        if path.starts_with("query Approvals") {
+            Ok(b"{}".to_vec())
+        } else {
+            provider(path)
+        }
+    };
+    assert_eq!(
+        writer().assess_with(actual.revision(), &evidence, revoked, attest),
+        Err(Block::Approval)
+    );
+    let after = writer().snapshot().unwrap();
+    assert!(after.active().is_none() && after.merge_permit().is_none());
+    assert_eq!(after.candidate_status(pr), Some(CandidateStatus::Withdrawn));
     fs::write(checkout.join("report.md"), "different content").unwrap();
     assert_eq!(
         receipt.check_with(&scope, &queue, &input, provider),

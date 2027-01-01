@@ -18,11 +18,11 @@ EmptyAttempt == [id |-> 0, members |-> {}, base |-> 0, head |-> 0,
                  probe |-> FALSE, checks |-> [p \in Platforms |-> EmptyReceipt]]
 EmptyMerge == [actor |-> "None", pr |-> 0, base |-> 0, head |-> 0, tree |-> 0]
 
-VARIABLES revision, base, candidates, active, usedJobs, mode, pinnedMode, lastMerge
-vars == <<revision, base, candidates, active, usedJobs, mode, pinnedMode, lastMerge>>
+VARIABLES revision, writtenAgainst, base, candidates, active, usedJobs, mode, pinnedMode, lastMerge
+vars == <<revision, writtenAgainst, base, candidates, active, usedJobs, mode, pinnedMode, lastMerge>>
 
 Init ==
-  /\ revision = 0 /\ base = 1
+  /\ revision = 0 /\ writtenAgainst = 0 /\ base = 1
   /\ candidates = [p \in PRs |-> EmptyCandidate]
   /\ active = EmptyAttempt /\ usedJobs = {}
   /\ mode \in Modes /\ pinnedMode = mode
@@ -115,6 +115,9 @@ Replay(requestedMode) ==
 
 Next ==
   /\ revision < MaxRevision /\ revision' = revision + 1
+  /\ \E expected \in {revision, 0} :
+       /\ expected = revision \/ Fault = "StaleWriter"
+       /\ writtenAgainst' = expected
   /\ ( \/ \E p \in PRs, actor \in {"Coordinator", "Reviewer"} :
              Submit(p, actor) \/ Withdraw(p, actor) \/
              (\E reviewer \in {"Reviewer", Author(p)} : Assign(p, actor, reviewer))
@@ -156,4 +159,5 @@ AuthorizedMerge ==
     lastMerge.tree = Tree(lastMerge.pr, candidates[lastMerge.pr].gen))
 
 PinnedMode == mode = pinnedMode
+FreshWrite == revision = 0 \/ writtenAgainst + 1 = revision
 ====

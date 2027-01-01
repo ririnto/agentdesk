@@ -1,0 +1,546 @@
+//! Cooperative writer for a private local profile. GitHub mutations are not supported.
+use super::{
+    review::{self, Assignment, Packet, Receipt, Scope},
+    *,
+};
+use crate::github_evidence::{
+    self as gh, PullIdentity, PullIdentityObservation, PullIdentityRequest, verified,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Block {
+    Storage,
+    Queue(Rejection),
+    Untrusted,
+    Review(review::Problem),
+    Checks(verified::Blocker),
+    Approval,
+    Changed,
+}
+impl From<Rejection> for Block {
+    fn from(e: Rejection) -> Self {
+        Self::Queue(e)
+    }
+}
+impl From<review::Problem> for Block {
+    fn from(e: review::Problem) -> Self {
+        Self::Review(e)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    repository: NonZeroU64,
+    journal: Journal,
+    assignments: BTreeMap<usize, Assignment>,
+    receipts: BTreeMap<usize, Receipt>,
+    observations: BTreeMap<usize, [u8; 32]>,
+}
+
+pub struct Writer {
+    file: PathBuf,
+    repository: NonZeroU64,
+    policy: QueuePolicy,
+    mode: QueueMode,
+    initial_base: GitId,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Assessment {
+    BlockedNoAtomicMerge,
+}
+
+pub struct CandidateEvidence<'a> {
+    pub scope: &'a Scope<'a>,
+    pub input: &'a PullIdentityRequest,
+    pub expected: &'a PullIdentity,
+    pub runs: &'a [verified::HostedRun],
+    pub platforms: BTreeMap<Platform, String>,
+}
+
+fn path(profile: &Path, repository: NonZeroU64, mode: QueueMode) -> PathBuf {
+    let kind = match mode {
+        QueueMode::Live => "observed",
+        QueueMode::Simulation => "simulation",
+    };
+    profile.join(format!("queue-{repository}-{kind}.json"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum History {
+    None,
+    Unreadable,
+    StaleHead,
+    StaleBase,
+    AwaitingReview,
+    Reviewed,
+    Denied,
+    Withdrawn,
+    Merged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HistoryView {
+    pub observed: History,
+    pub simulation: History,
+}
+
+impl HistoryView {
+    pub(crate) fn read(profile: &Path, pull: &PullIdentity) -> Self {
+        let state = |mode| {
+            let file = path(profile, pull.repository_id, mode);
+            let record: Record = match fs::read(file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return History::None,
+                Ok(bytes) => match serde_json::from_slice(&bytes) {
+                    Ok(value) => value,
+                    Err(_) => return History::Unreadable,
+                },
+                Err(_) => return History::Unreadable,
+            };
+            if record.repository != pull.repository_id {
+                return History::Unreadable;
+            }
+            let journal = record.journal;
+            let Ok(queue) = Queue::replay(
+                journal.policy.clone(),
+                mode,
+                journal.initial_base.clone(),
+                journal,
+            ) else {
+                return History::Unreadable;
+            };
+            let Ok(number) = pull.number.parse() else {
+                return History::Unreadable;
+            };
+            let pr = PullRequest(number);
+            let Some(candidate) = queue.candidates.get(&pr) else {
+                return History::None;
+            };
+            if candidate.build.head != pull.head {
+                return History::StaleHead;
+            }
+            if candidate.build.base != pull.base {
+                return History::StaleBase;
+            }
+            match queue.candidate_status(pr) {
+                Some(CandidateStatus::InReview | CandidateStatus::AwaitingReview) => {
+                    History::AwaitingReview
+                }
+                Some(CandidateStatus::Reviewed) => History::Reviewed,
+                Some(CandidateStatus::ChangesRequested | CandidateStatus::Rejected) => {
+                    History::Denied
+                }
+                Some(CandidateStatus::Withdrawn) => History::Withdrawn,
+                Some(CandidateStatus::StaleBase) => History::StaleBase,
+                Some(CandidateStatus::Merged) if mode == QueueMode::Simulation => History::Merged,
+                _ => History::Unreadable,
+            }
+        };
+        Self {
+            observed: state(QueueMode::Live),
+            simulation: state(QueueMode::Simulation),
+        }
+    }
+}
+
+impl Writer {
+    pub fn new(
+        profile: &Path,
+        repository: NonZeroU64,
+        policy: QueuePolicy,
+        mode: QueueMode,
+        initial_base: GitId,
+    ) -> Self {
+        Self {
+            file: path(profile, repository, mode),
+            repository,
+            policy,
+            mode,
+            initial_base,
+        }
+    }
+    fn load(&self) -> Result<(Record, Queue), Block> {
+        let record: Record = match fs::read(&self.file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Block::Storage)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Record {
+                repository: self.repository,
+                journal: Queue::new(self.policy.clone(), self.mode, self.initial_base.clone())
+                    .journal(),
+                assignments: BTreeMap::new(),
+                receipts: BTreeMap::new(),
+                observations: BTreeMap::new(),
+            },
+            Err(_) => return Err(Block::Storage),
+        };
+        if record.repository != self.repository {
+            return Err(Block::Changed);
+        }
+        let queue = Queue::replay(
+            self.policy.clone(),
+            self.mode,
+            self.initial_base.clone(),
+            record.journal.clone(),
+        )?;
+        Ok((record, queue))
+    }
+    /// Read-only projection. A replayed permit is not an integration capability.
+    pub fn snapshot(&self) -> Result<Queue, Block> {
+        self.load().map(|(_, queue)| queue)
+    }
+
+    /// Private signed audit record, not an authorization.
+    pub fn review(&self, pr: PullRequest) -> Result<Receipt, Block> {
+        let (mut record, queue) = self.load()?;
+        let candidate = queue.candidates.get(&pr).ok_or(Block::Untrusted)?;
+        let ReviewState::Complete { ticket, .. } = candidate.review else {
+            return Err(Block::Untrusted);
+        };
+        record.receipts.remove(&ticket.0).ok_or(Block::Untrusted)
+    }
+
+    fn update<T>(
+        &self,
+        revision: usize,
+        change: impl FnOnce(&mut Queue, &mut Record) -> Result<T, Block>,
+    ) -> Result<T, Block> {
+        fs::create_dir_all(self.file.parent().ok_or(Block::Storage)?)
+            .map_err(|_| Block::Storage)?;
+        // Lock a stable sibling, never the journal inode replaced by persist.
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.file.with_extension("lock"))
+            .map_err(|_| Block::Storage)?;
+        lock.lock().map_err(|_| Block::Storage)?;
+        let (mut record, mut queue) = self.load()?;
+        if queue.revision() != revision {
+            return Err(Rejection::StaleRevision.into());
+        }
+        let result = change(&mut queue, &mut record)?;
+        record.journal = queue.journal();
+        crate::persist(&self.file, &record).map_err(|_| Block::Storage)?;
+        Ok(result)
+    }
+
+    /// Live reviews and checks must use the authenticated paths below. Only simulations
+    /// may record a merge: GitHub's public endpoint does not compare both refs.
+    pub fn append(&self, revision: usize, entry: Entry) -> Result<(), Block> {
+        if self.mode == QueueMode::Live
+            && !matches!(
+                entry.event,
+                Event::Submit(_)
+                    | Event::Withdraw { .. }
+                    | Event::AdvanceBase { .. }
+                    | Event::Finish { .. }
+                    | Event::RetractCheck { .. }
+            )
+        {
+            return Err(Block::Untrusted);
+        }
+        self.update(revision, |queue, _| Ok(queue.record(revision, entry)?))
+    }
+
+    pub fn assign(
+        &self,
+        revision: usize,
+        scope: &Scope<'_>,
+        pull: &PullIdentity,
+        pr: PullRequest,
+        reviewer: Agent,
+    ) -> Result<Packet, Block> {
+        if pull.repository_id != self.repository {
+            return Err(Block::Changed);
+        }
+        self.update(revision, |queue, record| {
+            queue.record(
+                revision,
+                Entry {
+                    actor: self.policy.coordinator,
+                    event: Event::AssignReview {
+                        pull_request: pr,
+                        reviewer,
+                    },
+                },
+            )?;
+            let (assignment, packet) = Assignment::issue(scope, queue, pr, pull)?;
+            record.assignments.insert(revision, assignment);
+            Ok(packet)
+        })
+    }
+
+    pub fn grade(
+        &self,
+        revision: usize,
+        scope: &Scope<'_>,
+        input: &PullIdentityRequest,
+        pr: PullRequest,
+        result: ReviewResult,
+        signature: String,
+    ) -> Result<(), Block> {
+        self.grade_with(
+            revision,
+            scope,
+            input,
+            pr,
+            (result, signature),
+            gh::github_get,
+        )
+    }
+    pub(super) fn grade_with(
+        &self,
+        revision: usize,
+        scope: &Scope<'_>,
+        input: &PullIdentityRequest,
+        pr: PullRequest,
+        verdict: (ReviewResult, String),
+        get: impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+    ) -> Result<(), Block> {
+        let (mut record, queue) = self.load()?;
+        let ticket = queue.review_ticket(pr).ok_or(Block::Untrusted)?;
+        let assignment = record
+            .assignments
+            .remove(&ticket.0)
+            .ok_or(Block::Untrusted)?;
+        let receipt = assignment.receive(verdict.0, verdict.1);
+        let entry = receipt.check_with(scope, &queue, input, get)?;
+        self.update(revision, |queue, record| {
+            queue.record(revision, entry)?;
+            record.receipts.insert(ticket.0, receipt);
+            Ok(())
+        })
+    }
+
+    pub fn assess(
+        &self,
+        revision: usize,
+        evidence: &CandidateEvidence<'_>,
+    ) -> Result<Assessment, Block> {
+        self.assess_with(revision, evidence, gh::github_get, verified::attested)
+    }
+
+    pub(super) fn assess_with(
+        &self,
+        revision: usize,
+        evidence: &CandidateEvidence<'_>,
+        mut get: impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+        attest: impl FnMut(&verified::JobBinding) -> bool,
+    ) -> Result<Assessment, Block> {
+        if self.mode != QueueMode::Live || evidence.expected.repository_id != self.repository {
+            return Err(Block::Untrusted);
+        }
+        let (record, queue) = self.load()?;
+        if queue.revision() != revision {
+            return Err(Rejection::StaleRevision.into());
+        }
+        let pr = PullRequest(
+            evidence
+                .expected
+                .number
+                .parse()
+                .map_err(|_| Block::Changed)?,
+        );
+        let candidate = queue.candidates.get(&pr).ok_or(Block::Changed)?;
+        let ReviewState::Complete {
+            ticket,
+            result: ReviewResult::Accept,
+            ..
+        } = candidate.review
+        else {
+            return Err(Block::Untrusted);
+        };
+        let receipt = record.receipts.get(&ticket.0).ok_or(Block::Untrusted)?;
+        let result = (|| {
+            let entry = receipt.check_with(evidence.scope, &queue, evidence.input, &mut get)?;
+            if !queue.audit().contains(&entry)
+                || !matches!(
+                    entry.event,
+                    Event::Review {
+                        result: ReviewResult::Accept,
+                        ..
+                    }
+                )
+            {
+                return Err(Block::Untrusted);
+            }
+            let jobs = verified::verify_with(
+                evidence.scope.checkout,
+                evidence.input,
+                evidence.expected,
+                evidence.runs,
+                &mut get,
+                attest,
+            )
+            .map_err(Block::Checks)?;
+            if jobs
+                .iter()
+                .any(|job| job.tree != candidate.build.tree || &job.checkout != receipt.checkout())
+            {
+                return Err(Block::Changed);
+            }
+            if !approved(evidence.expected, &mut get) {
+                return Err(Block::Approval);
+            }
+            let observation = gh::observe_pull_identity_with(evidence.input, &mut get);
+            if !matches!(observation, PullIdentityObservation::Ready(p) if p.as_ref()==evidence.expected)
+            {
+                return Err(Block::Changed);
+            }
+            receipt.check_with(evidence.scope, &queue, evidence.input, &mut get)?;
+            let details = serde_json::to_vec(&(evidence.expected, &jobs, &evidence.platforms))
+                .map_err(|_| Block::Storage)?;
+            let stamp: [u8; 32] = Sha256::digest(details).into();
+            if let Some(active) = queue.active() {
+                if active.pull_requests != [pr] {
+                    return Err(Block::Queue(Rejection::IntegrationBusy));
+                }
+                if record.observations.get(&active.id.0) != Some(&stamp) {
+                    return Err(Block::Changed);
+                }
+            }
+            Ok((jobs, stamp))
+        })();
+        let (jobs, stamp) = match result {
+            Ok(jobs) => jobs,
+            Err(Block::Queue(error)) => return Err(Block::Queue(error)),
+            Err(problem) => {
+                self.append(
+                    revision,
+                    Entry {
+                        actor: self.policy.coordinator,
+                        event: Event::Withdraw {
+                            pull_request: pr,
+                            isolation: candidate.build.isolation,
+                            head: candidate.build.head.clone(),
+                            attempt: queue
+                                .active()
+                                .filter(|a| a.pull_requests.contains(&pr))
+                                .map(|a| a.id),
+                            reason: Withdrawal::ReviewDismissed { ticket },
+                        },
+                    },
+                )?;
+                return Err(problem);
+            }
+        };
+        self.update(revision, |q, record| {
+            if q.active().is_none() {
+                q.record(
+                    revision,
+                    Entry {
+                        actor: self.policy.coordinator,
+                        event: Event::Start {
+                            pull_requests: vec![pr],
+                            base: candidate.build.base.clone(),
+                            head: candidate.build.head.clone(),
+                        },
+                    },
+                )?;
+            }
+            let active = q.active().ok_or(Block::Untrusted)?;
+            if active.pull_requests != [pr] {
+                return Err(Block::Untrusted);
+            }
+            let id = active.id;
+            record.observations.insert(id.0, stamp);
+            for platform in active.required.clone() {
+                let context = evidence.platforms.get(&platform).ok_or(Block::Untrusted)?;
+                let job = jobs
+                    .iter()
+                    .find(|job| job.context == *context)
+                    .ok_or(Block::Untrusted)?;
+                let report = CheckReport {
+                    attempt: id,
+                    head: job.head.clone(),
+                    platform,
+                    outcome: CheckOutcome::Passed,
+                    source: CheckSource::Hosted {
+                        run: job.run,
+                        job: job.job,
+                    },
+                };
+                if let Some(old) = q.active().and_then(|a| a.checks().get(&platform)) {
+                    if old != &report {
+                        return Err(Block::Changed);
+                    }
+                } else {
+                    q.record(
+                        q.revision(),
+                        Entry {
+                            actor: self.policy.checks_observer,
+                            event: Event::Check(report),
+                        },
+                    )?;
+                }
+            }
+            q.merge_permit().ok_or(Block::Untrusted)?;
+            Ok(Assessment::BlockedNoAtomicMerge)
+        })
+    }
+}
+
+fn approved(
+    pull: &PullIdentity,
+    get: &mut impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+) -> bool {
+    let Some((owner, name)) = pull.repository.split_once('/') else {
+        return false;
+    };
+    let query = format!(
+        r#"query Approvals {{ repository(owner:"{owner}",name:"{name}"){{pullRequest(number:{}){{ reviewDecision mergeStateStatus headRefOid baseRefOid }} }} }}"#,
+        pull.number
+    );
+    let Ok(result) = gh::read::<serde_json::Value>(get, &query) else {
+        return false;
+    };
+    let pr = &result["data"]["repository"]["pullRequest"];
+    result.get("errors").is_none()
+        && pr["reviewDecision"] == "APPROVED"
+        && pr["mergeStateStatus"] == "CLEAN"
+        && pr["headRefOid"] == pull.head.as_str()
+        && pr["baseRefOid"] == pull.base.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interruption_before_commit_and_corrupt_storage_never_replace_good_history() {
+        let profile = tempfile::tempdir().unwrap();
+        let id = |n| NonZeroU64::new(n).unwrap();
+        let base: GitId = "b".repeat(40).try_into().unwrap();
+        let policy =
+            QueuePolicy::new(Agent(id(1)), Agent(id(2)), PlatformRequirements::default()).unwrap();
+        let writer = Writer::new(
+            profile.path(),
+            id(3),
+            policy,
+            QueueMode::Simulation,
+            base.clone(),
+        );
+        let next: GitId = "c".repeat(40).try_into().unwrap();
+        let advance = |previous, main| Entry {
+            actor: Agent(id(1)),
+            event: Event::AdvanceBase { previous, main },
+        };
+        writer
+            .append(0, advance(base.clone(), next.clone()))
+            .unwrap();
+        let cancelled: Result<(), Block> = writer.update(1, |queue, _| {
+            queue.record(1, advance(next.clone(), base))?;
+            Err(Block::Storage)
+        });
+        assert_eq!(cancelled, Err(Block::Storage));
+        assert_eq!(writer.snapshot().unwrap().base(), &next);
+        fs::write(&writer.file, b"{").unwrap();
+        assert!(matches!(writer.snapshot(), Err(Block::Storage)));
+        assert_eq!(fs::read(&writer.file).unwrap(), b"{");
+    }
+}
