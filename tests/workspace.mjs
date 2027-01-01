@@ -800,7 +800,14 @@ try {
   const activityFilters = recentCommits.getByRole("group", { name: "Activity source" });
   const activityOpened = recentCommits.getByText("Worktree opened", { exact: true });
   await activityOpened.waitFor();
+  const eventSearch = recentCommits.getByRole("searchbox", {name:"Search timeline"});
+  await eventSearch.fill("FIXture", {timeout:4000});
+  assert.equal(await recentCommits.getByRole("listitem").count(),1);
+  assert.equal(await activityOpened.count(),0);
   await activityFilters.getByRole("button", { name: "Workspace" }).press("Enter");
+  await recentCommits.getByRole("status").waitFor();
+  assert.equal(await recentCommits.getByRole("listitem").count(),0);
+  await eventSearch.press("Escape");
   assert.equal(await recentCommits.getByText("Initial fixture", { exact: true }).count(), 0);
   assert.equal(await activityOpened.count(), 1);
   const gitActivity = activityFilters.getByRole("button", { name: "Git", exact: true });
@@ -809,9 +816,24 @@ try {
   assert.equal(await activityOpened.count(), 0);
   await recentCommits.getByText("Initial fixture", { exact: true }).waitFor();
   await activityFilters.getByRole("button", { name: "All activity" }).press("Enter");
+  const coordinates = await recentCommits.getByRole("listitem").evaluateAll(items => items.map(item => {
+    const clock = item.querySelector("time");
+    const date = new Date(clock.dateTime);
+    const local = [date.getHours(),date.getMinutes(),date.getSeconds()].map(n=>String(n).padStart(2,"0")).join(":");
+    const title = item.querySelector("bdi").getBoundingClientRect();
+    const bounds = clock.getBoundingClientRect();
+    return {valid:clock.innerText===local, start:bounds.left, gap:title.left-bounds.right, aligned:Math.abs(title.top-bounds.top)<4};
+  }));
+  assert.ok(coordinates.length>=2 && coordinates.every(c=>c.valid && c.aligned && c.gap>0 && c.start===coordinates[0].start));
   await recentCommits.screenshot({ path: join(evidence, "activity-timeline-en.png") });
-  await recentCommits.getByRole("button", { name: /^Read commit patch / }).press("Enter");
+  await eventSearch.fill(initialIdentity[0].slice(0,8).toUpperCase());
+  assert.equal(await recentCommits.getByRole("listitem").count(),1);
+  await eventSearch.press("Tab");
+  const matchingPatch = recentCommits.getByRole("button", {name:/^Read commit patch /});
+  assert.ok(await matchingPatch.evaluate(el=>document.activeElement===el));
+  await page.keyboard.press("Enter");
   await recentCommits.getByRole("status").getByText("This commit has no changes.").waitFor();
+  await eventSearch.press("Escape");
   assert.equal(await page.getByLabel("Request draft").inputValue(), "Explain the sample parser.");
 
   execFileSync("git", [
@@ -1604,6 +1626,16 @@ try {
   await restoredFilters.getByRole("button", { name: "작업공간" }).press("Enter");
   await restoredActivity.getByText("초안 복제됨", { exact: true }).waitFor();
   assert.equal(await restoredActivity.getByText("Prepare linked review", { exact: true }).count(), 0);
+  const koreanSearch = restoredActivity.getByRole("searchbox", {name:"타임라인 검색"});
+  const savedEvents = restoredActivity.getByText("초안을 로컬에 저장함", {exact:true});
+  assert.ok(await savedEvents.count()>0);
+  await koreanSearch.fill("Only the variation changes.");
+  assert.equal(await restoredActivity.getByRole("listitem").count(),0);
+  await koreanSearch.fill("복제");
+  await restoredActivity.getByText("초안 복제됨", { exact:true }).waitFor();
+  assert.equal(await savedEvents.count(),0);
+  await koreanSearch.press("Escape");
+  assert.ok(await restoredActivity.evaluate(el=>el.scrollWidth<=el.clientWidth));
   await restoredActivity.screenshot({ path: join(evidence, "activity-timeline-ko.png") });
   await restoredActivity.getByText("활동 타임라인", { exact: true }).press("Enter");
   const switchDraft = afterDuplicate.getByLabel("요청 초안");
