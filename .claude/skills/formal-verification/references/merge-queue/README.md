@@ -1,7 +1,7 @@
 # Checked merge queue
 
 The comparison source is AgentDesk commit
-`834a5b2c30aa3fa42e3f85215d0a5acf7cfcf77b`.
+`1936bdda593af88acc5b1bfa12d75dc36e615b33`.
 The [writer](../../../../../crates/core/src/integration/writer.rs) adds a
 durable revision check around the existing queue transitions. Each accepted
 entry increments the revision. A transaction can publish several entries
@@ -20,6 +20,14 @@ together. Intermediate states are private until atomic replacement.
   Lean's `commitRevision` covers stale or interrupted publication of a batch.
   File locking, atomic rename and crash behavior remain runtime assumptions.
 - `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
+  An evidence withdrawal names the current completed ticket. The reason is
+  diagnostic only. `KeepWithdrawn` retains a withdrawn member's attempt and
+  must violate `ActiveCurrent`. Lean's `withdrawn_member_revokes_permit`
+  covers the active-attempt projection after an accepted withdrawal, not
+  detection of stale evidence or publication. Its mutation retains the attempt.
+  The detached review replay injects a transient policy discrepancy, failed
+  attestation, reviewer permission loss and approval loss in separate profiles.
+  Each reopens without an active permit and with its own cause.
   A typed permit can never trigger a network write. `ObserveMerge` remains a
   core transition and is not exposed by the live journal writer.
 
@@ -89,6 +97,7 @@ each guard separately. Restore the original source before the next run.
 | `record` authorization for `ObserveMerge` | Unauthorized observation |
 | `merge_permit` live-mode guard | Simulation has no live permit |
 | `AdvanceBase` attempt clearing | Revoked active attempt |
+| `withdraw` attempt clearing | `a_closed_or_updated_pr_revokes_its_ready_attempt_and_releases_the_queue` retains a permit |
 | `replay` mode comparison | Simulation journal cannot replay as live |
 
 The first, second, third and fifth controls are tested by

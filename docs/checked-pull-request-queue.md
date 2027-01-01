@@ -92,7 +92,13 @@ The integration tests cover competing starts, stale checks, review replacement, 
    each required platform. The writer rechecks the signed review, checkout,
    branch policy, authenticated GitHub identity, hosted jobs and GitHub's
    approval and merge state. Repeating an assessment must match the stored
-   policy, reports and platform mapping. Lost evidence withdraws the candidate.
+   policy, reports and platform mapping. Both signed-review checks compare
+   their own GitHub observations with the expected pull request. A conflicting
+   observation cannot be erased by a later matching read.
+   Losing evidence withdraws the candidate and cancels its active attempt.
+   The journal distinguishes lost review evidence, hosted checks, GitHub
+   approval or merge state, and changed observations from a deliberate
+   review dismissal. Rebuild in fresh isolation and obtain a new review.
 3. **Read GitHub identity** in the desktop to inspect missing or ambiguous
    checks. **Journal history** separates observed and simulated candidates.
    It displays past decisions only. Restarting or reading the journal never

@@ -3,9 +3,7 @@ use super::{
     review::{self, Assignment, Packet, Receipt, Scope},
     *,
 };
-use crate::github_evidence::{
-    self as gh, PullIdentity, PullIdentityObservation, PullIdentityRequest, verified,
-};
+use crate::github_evidence::{self as gh, PullIdentity, PullIdentityRequest, verified};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -315,7 +313,7 @@ impl Writer {
             .remove(&ticket.0)
             .ok_or(Block::Untrusted)?;
         let receipt = assignment.receive(verdict.0, verdict.1);
-        let entry = receipt.check_with(scope, &queue, input, get)?;
+        let (entry, _) = receipt.check_with(scope, &queue, input, get)?;
         self.update(revision, |queue, record| {
             queue.record(revision, entry)?;
             record.receipts.insert(ticket.0, receipt);
@@ -356,25 +354,32 @@ impl Writer {
         let ReviewState::Complete {
             ticket,
             result: ReviewResult::Accept,
-            ..
+            reviewer,
         } = candidate.review
         else {
             return Err(Block::Untrusted);
         };
-        let receipt = record.receipts.get(&ticket.0).ok_or(Block::Untrusted)?;
         let result = (|| {
-            let entry = receipt.check_with(evidence.scope, &queue, evidence.input, &mut get)?;
-            if !queue.audit().contains(&entry)
-                || !matches!(
-                    entry.event,
-                    Event::Review {
-                        result: ReviewResult::Accept,
-                        ..
-                    }
-                )
-            {
-                return Err(Block::Untrusted);
-            }
+            let receipt = record.receipts.get(&ticket.0).ok_or(Block::Untrusted)?;
+            let accepted = Entry {
+                actor: reviewer,
+                event: Event::Review {
+                    ticket,
+                    result: ReviewResult::Accept,
+                },
+            };
+            let check_review = |get: &mut _| -> Result<(), Block> {
+                let (entry, pull) =
+                    receipt.check_with(evidence.scope, &queue, evidence.input, get)?;
+                if pull.as_ref() != evidence.expected {
+                    return Err(Block::Changed);
+                }
+                if entry != accepted {
+                    return Err(Block::Untrusted);
+                }
+                Ok(())
+            };
+            check_review(&mut get)?;
             let jobs = verified::verify_with(
                 evidence.scope.checkout,
                 evidence.input,
@@ -393,12 +398,7 @@ impl Writer {
             if !approved(evidence.expected, &mut get) {
                 return Err(Block::Approval);
             }
-            let observation = gh::observe_pull_identity_with(evidence.input, &mut get);
-            if !matches!(observation, PullIdentityObservation::Ready(p) if p.as_ref()==evidence.expected)
-            {
-                return Err(Block::Changed);
-            }
-            receipt.check_with(evidence.scope, &queue, evidence.input, &mut get)?;
+            check_review(&mut get)?;
             let details = serde_json::to_vec(&(evidence.expected, &jobs, &evidence.platforms))
                 .map_err(|_| Block::Storage)?;
             let stamp: [u8; 32] = Sha256::digest(details).into();
@@ -414,8 +414,16 @@ impl Writer {
         })();
         let (jobs, stamp) = match result {
             Ok(jobs) => jobs,
-            Err(Block::Queue(error)) => return Err(Block::Queue(error)),
             Err(problem) => {
+                let cause = match &problem {
+                    Block::Queue(_) | Block::Storage => return Err(problem),
+                    Block::Review(_) | Block::Untrusted => EvidenceLoss::Review,
+                    Block::Checks(verified::Blocker::Changed) | Block::Changed => {
+                        EvidenceLoss::ObservationChanged
+                    }
+                    Block::Checks(_) => EvidenceLoss::HostedChecks,
+                    Block::Approval => EvidenceLoss::Approval,
+                };
                 self.append(
                     revision,
                     Entry {
@@ -428,7 +436,7 @@ impl Writer {
                                 .active()
                                 .filter(|a| a.pull_requests.contains(&pr))
                                 .map(|a| a.id),
-                            reason: Withdrawal::ReviewDismissed { ticket },
+                            reason: Withdrawal::EvidenceLost { ticket, cause },
                         },
                     },
                 )?;

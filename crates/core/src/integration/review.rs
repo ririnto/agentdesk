@@ -322,6 +322,7 @@ impl Receipt {
         input: &PullIdentityRequest,
     ) -> Result<Entry, Problem> {
         self.check_with(scope, queue, input, gh::github_get)
+            .map(|(entry, _)| entry)
     }
     pub(super) fn check_with(
         &self,
@@ -329,7 +330,7 @@ impl Receipt {
         queue: &Queue,
         input: &PullIdentityRequest,
         mut get: impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
-    ) -> Result<Entry, Problem> {
+    ) -> Result<(Entry, Box<PullIdentity>), Problem> {
         let binding = &self.assignment.binding;
         let PullIdentityObservation::Ready(pull) = gh::observe_pull_identity_with(input, &mut get)
         else {
@@ -370,13 +371,16 @@ impl Receipt {
         if !verify_signature(scope.reviewer_public_key, &ballot, &self.signature).unwrap_or(false) {
             return Err(Problem::Signature);
         }
-        Ok(Entry {
-            actor: binding.reviewer,
-            event: Event::Review {
-                ticket: binding.ticket,
-                result: self.result,
+        Ok((
+            Entry {
+                actor: binding.reviewer,
+                event: Event::Review {
+                    ticket: binding.ticket,
+                    result: self.result,
+                },
             },
-        })
+            pull,
+        ))
     }
 }
 

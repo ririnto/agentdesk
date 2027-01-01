@@ -91,7 +91,7 @@ Withdraw(p, actor) ==
   /\ candidates[p].gen # 0
   /\ candidates[p].status \notin {"Merged", "Withdrawn", "Rejected"}
   /\ candidates' = [candidates EXCEPT ![p].status = "Withdrawn"]
-  /\ active' = IF p \in active.members THEN EmptyAttempt ELSE active
+  /\ active' = IF p \in active.members /\ Fault # "KeepWithdrawn" THEN EmptyAttempt ELSE active
   /\ UNCHANGED <<base, usedJobs, mode, pinnedMode, lastMerge>>
 
 Advance(actor) ==
