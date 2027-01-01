@@ -27,6 +27,11 @@ starts a new interval. These checks do not contact GitHub, revalidate
 signatures, write the queue or grant permission to merge. Read GitHub
 identity again for current remote evidence.
 
+An audit in progress leaves the editor and pull request form available.
+If a new observation replaces the candidate, a late audit response cannot
+replace its history. A failed read leaves the last completed evidence visible
+with a warning. Use **Audit local journals** to retry.
+
 Each local audit identifies which candidate evidence changed since the last
 read: observed, simulated, both or neither. The comparison excludes timestamps
 and unrelated PRs. Reading GitHub identity starts a new baseline.
