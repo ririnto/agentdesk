@@ -383,9 +383,25 @@ in AgentDesk.
   original command wrapper also produced pending and completion requests
   in both languages and retained focus on the audit button.
 
-These are native API observations with synthetic input, not evidence of
-spoken output, physical IME composition or hardware timing. The WebView2
-and WebKitGTK restart checks do not establish this audit behavior.
+The hosted Windows and Linux checks use the same synthetic `gh` client.
+They change Manual only to Every minute, create an unreadable simulation
+journal, and wait for the scheduled result without invoking the audit button.
+A manual recheck of that same file must report no change. Both checks verify
+focus on the button, dismiss Journal history, and reopen the synthetic PR
+after a process restart to check the saved interval.
+
+- [Installed WebView2](tests/webview2.ps1) raises UI Automation
+  `LiveRegionChanged` events. The observer reads the status bar's child text
+  at callback time and checks both results in order. The event itself has
+  no message payload.
+- [WebKitGTK](tests/webkitgtk.py) exposes both results in order as polite
+  AT-SPI status bars on a private session bus. The listener did not receive
+  matching announcement or text-insertion payloads. Status text read from
+  the accessibility tree does not establish notification delivery.
+
+These checks use synthetic input. They do not establish spoken output,
+physical IME composition or hardware timing. The held-response, failure
+and stale-result checks above remain specific to the Mac native course.
 
 ### Repeat the macOS release check
 

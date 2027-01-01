@@ -124,9 +124,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-remove libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev \
-            webkit2gtk-driver python3-selenium xvfb xauth
+            webkit2gtk-driver python3-selenium xvfb xauth at-spi2-core gir1.2-atspi-2.0 python3-gi
       - run: pnpm --filter agentdesk install --frozen-lockfile
       - run: pnpm build:desktop --debug -- --locked
+      - name: Build synthetic GitHub client for desktop checks
+        if: runner.os != 'macOS'
+        run: cargo build --locked -p agentdesk-core --example fixture_host
       - name: Install AgentDesk and exercise linked worktrees in WebView2
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -144,7 +147,7 @@ jobs:
       - name: Verify draft recovery in WebKitGTK after restart
         if: runner.os == 'Linux'
         timeout-minutes: 3
-        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/webkitgtk.py
+        run: xvfb-run -a dbus-run-session -- env -u AT_SPI_BUS_ADDRESS AGENTDESK_TEST_BUS=private /usr/bin/python3 tests/webkitgtk.py
       - name: Inspect Debian package
         if: runner.os == 'Linux'
         run: |

@@ -113,6 +113,79 @@ function Check-Launchers($ExpectedCodex) {
     Invoke-Button 'Done'
 }
 
+function Check-Audit([switch]$Restore) {
+    $identity = Find-Control ([ControlType]::Button) 'GitHub pull request identity'
+    $identity.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    (Field 'Repository (owner/name)').SetValue('fictional/atlas')
+    (Field 'Pull request number').SetValue('1')
+    Invoke-Button 'Read GitHub identity'
+    $history = Find-Control ([ControlType]::Button) 'Journal history'
+    $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    $interval = Find-Control ([ControlType]::ComboBox) 'Local audit interval'
+    $value = $interval.GetCurrentPattern([ValuePattern]::Pattern)
+    if ($Restore) {
+        if ($value.Current.Value -cne 'Every minute') { throw 'Audit interval not restored' }
+        Write-Host 'WebView2: restored Every minute after restart.'
+        $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
+        return
+    }
+    if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
+    $interval.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
+    $minute = Find-Control ([ControlType]::ListItem) 'Every minute'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $minute.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+    $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Every minute'
+    $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
+    $audit.SetFocus()
+    $eventId = [AutomationElementIdentifiers]::LiveRegionChangedEvent
+    Add-Type -ReferencedAssemblies @([AutomationElement].Assembly.Location, [ControlType].Assembly.Location) -TypeDefinition @'
+using System.Collections.Concurrent;
+using System.Windows.Automation;
+public static class AuditEvents {
+    public static readonly BlockingCollection<string> Results = new BlockingCollection<string>();
+    public static readonly AutomationEventHandler Changed = (source, args) => {
+        try {
+            AutomationElement element = (AutomationElement)source;
+            if (element.Current.ControlType != ControlType.StatusBar) return;
+            // LiveRegionChanged has no text payload. Read its source at callback time.
+            var child = TreeWalker.RawViewWalker.GetFirstChild(element);
+            if (child != null) Results.Add(child.Current.Name);
+        } catch (ElementNotAvailableException) { }
+    };
+}
+'@
+    function Check-Result($Expected, $Seconds) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $message = ''
+            if ($timer.Elapsed.TotalSeconds -ge $Seconds) { throw 'Missing UIA live status change' }
+            $received = [AuditEvents]::Results.TryTake([ref]$message, 500)
+        } until ($received -and $message -ceq $Expected)
+        $null = Find-Control ([ControlType]::Text) $Expected
+        $null = Find-Control ([ControlType]::Button) 'Audit local journals' -Focused
+        Write-Host 'UIA LiveRegionChanged source:' $message
+    }
+    $journal = Join-Path $env:APPDATA 'com.ririnto.agentdesk\queue-9-simulation.json'
+    New-Item -ItemType File -Path $journal -Value '{' | Out-Null
+    [Automation]::AddAutomationEventHandler($eventId, $window, [TreeScope]::Subtree, [AuditEvents]::Changed)
+    try {
+        Check-Result 'Changed since last audit: Simulation' 90
+        if ($clock.Elapsed.TotalSeconds -lt 59) { throw 'Audit fired before its minute deadline' }
+        Invoke-Button 'Audit local journals'
+        Check-Result "No change in either journal$([char]0x2019)s candidate evidence." 15
+    } finally {
+        [Automation]::RemoveAutomationEventHandler($eventId, $window, [AuditEvents]::Changed)
+        Remove-Item -LiteralPath $journal
+    }
+    $history.SetFocus()
+    $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
+    $closed = Find-Control ([ControlType]::Button) 'Journal history' -Focused
+    if ($closed.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -ne [ExpandCollapseState]::Collapsed) {
+        throw 'Journal history still open'
+    }
+    Write-Host 'WebView2: scheduled change, manual recheck, focus and journal dismissal verified.'
+}
+
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
 $repo = Join-Path $root 'coast'
 $study = Join-Path $root 'study'
@@ -126,10 +199,14 @@ try {
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'profile'
     $tools = Join-Path $root 'synthetic tools'
     $null = New-Item -ItemType Directory -Path $tools
+    $client = New-Item -ItemType Directory -Path (Join-Path $root 'client')
+    Copy-Item target/debug/examples/fixture_host.exe (Join-Path $client.FullName 'gh.exe')
+    $env:AGENTDESK_FIXTURE_HEAD = $env:AGENTDESK_FIXTURE_OTHER_HEAD = git -C $repo rev-parse HEAD
+    $env:AGENTDESK_FIXTURE_TREE = $env:AGENTDESK_FIXTURE_OTHER_TREE = git -C $repo rev-parse 'HEAD^{tree}'
     $launcher = Join-Path $tools 'codex.cmd'
     Set-Content -LiteralPath $launcher -Encoding Ascii -Value '@echo unexpected>"%~f0.executed"'
     $gitBin = Split-Path (Get-Command git.exe).Source
-    $basePath = "$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
+    $basePath = "$($client.FullName);$gitBin;$env:SystemRoot\System32;$env:SystemRoot"
     Start-AgentDesk "$tools;$basePath"
     Check-Launchers $launcher
     Write-Host 'WebView2: discovered synthetic codex.cmd before opening a worktree without executing it.'
@@ -154,6 +231,7 @@ try {
     Invoke-Button 'Save draft'
     $null = Find-Control ([ControlType]::Text) 'Draft saved locally'
     Check-Confirmation $linkedMessage
+    Check-Audit
     Invoke-Button 'Sessions'
     (Field 'Agent label').SetValue('Notes')
     Invoke-Button 'Start MCP session'
@@ -175,6 +253,7 @@ try {
     Start-AgentDesk $basePath
     $null = Find-Control ([ControlType]::Button) 'study review'
     $null = Field 'Request draft' $linkedMessage
+    Check-Audit -Restore
     Invoke-Button 'Sessions'
     Invoke-Button 'Session history'
     Invoke-Button 'Notes*'
