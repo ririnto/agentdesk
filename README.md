@@ -283,17 +283,21 @@ Observed in Chromium with the Rust fixture host:
 | Watch without final audit | 2/2 | 0/2 | 2/2 |
 
 Detection requires a completed local audit and an unreadable result without
-current owners. Recovery requires another audit after repair and the original
-decision, lane, builder and reviewer. The observed history must remain empty
+current owners, including owners from a different lane. Recovery requires
+another audit after repair and the original decision, lane, builder and
+reviewer in the simulation itself. The observed history must remain empty
 and all three required blockers must remain visible during interruption and
 after repair. Packaging and Release verification are missing. Build has
 multiple reports. The skipped Browser job is not required. These are
 deterministic regression checks, not estimates of model or operator effectiveness.
+A separate negative control substitutes another team during interruption
+and puts the expected agent numbers in the wrong journal after repair. It
+must fail all three checks and does not contribute to the table.
 
 To rescore without the browser, pass only the anonymous cards to the
 [grader](tests/grade-audit.mjs). Compare its results by ID with the stored
-rows after grading. Older cards that only recorded Packaging cannot establish
-preservation of the other blockers.
+rows after grading. Older cards without all three blockers or the absence
+of other owners cannot establish these results. Rerun the study instead.
 
 ```sh
 jq '.cards | sort_by(.id)' "$EVIDENCE_DIR/audit-study.json" | node tests/grade-audit.mjs

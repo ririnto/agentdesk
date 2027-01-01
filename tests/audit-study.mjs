@@ -27,8 +27,7 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
   const plans = {manual:['refresh'], candidate:steps, withoutRefresh:steps.filter(step=>step!=='refresh')};
   const order = [1,2].flatMap(block => shuffle(Object.keys(plans)).map(arm=>({block,arm,id:randomUUID()})));
   const original = await readFile(journal);
-  const cards = [];
-  for (const {id,arm} of order) {
+  async function observe({id,arm}, substituteOwners=false) {
     const profile = await mkdtemp(join(fixture,'study-'));
     const file = join(profile,'queue-9-simulation.json');
     await writeFile(file,original);
@@ -39,7 +38,15 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       let completed = 0;
       const send = async request => {
         const result = await host.send(request);
-        if (request.kind === 'audit_pull_history') completed++;
+        if (request.kind === 'audit_pull_history') {
+          completed++;
+          if (substituteOwners) {
+            const {observed,simulation} = result.queue_history;
+            const interrupted = simulation.state==='unreadable';
+            simulation.roles = {lane:interrupted?'Performance':'Feature',builder:3,reviewer:4};
+            if (!interrupted) observed.roles = {lane:'Performance',builder:1,reviewer:2};
+          }
+        }
         return result;
       };
       page = await newPage({send},{width:1280,height:800});
@@ -54,16 +61,20 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       const denied = panel.getByText('Simulation: Changes requested',{exact:true});
       const unreadable = panel.getByText('Simulation: Cannot replay journal',{exact:true});
       const cadence = panel.getByRole('combobox',{name:'Local audit interval'});
+      const simulation = panel.getByRole('group',{name:'Simulation · Feature',exact:true});
+      const observedOwners = panel.getByRole('group',{name:/^Observed · /});
+      const simulatedOwners = panel.getByRole('group',{name:/^Simulation · /});
       const sample = async () => ({
         audited:completed === 1,
-        observedEmpty:await panel.getByText('Observed: No candidate',{exact:true}).isVisible(),
+        observedEmpty:await panel.getByText('Observed: No candidate',{exact:true}).isVisible() && await observedOwners.count()===0,
         packagingMissing:await panel.getByText('Missing check: Packaging',{exact:true}).isVisible(),
         releaseMissing:await panel.getByText('Missing check: Release verification',{exact:true}).isVisible(),
         buildAmbiguous:await panel.getByText('Multiple reports: Build',{exact:true}).isVisible(),
         denied:await denied.isVisible(), unreadable:await unreadable.isVisible(),
-        lane:await panel.getByRole('group',{name:'Simulation · Feature'}).isVisible(),
-        builder:await panel.getByText('Builder · Agent 1',{exact:true}).isVisible(),
-        reviewer:await panel.getByText('Reviewer · Agent 2',{exact:true}).isVisible(),
+        ownerFree:await simulatedOwners.or(observedOwners).count()===0,
+        lane:await simulation.isVisible(),
+        builder:await simulation.getByText('Builder · Agent 1',{exact:true}).isVisible(),
+        reviewer:await simulation.getByText('Reviewer · Agent 2',{exact:true}).isVisible(),
       });
       await denied.waitFor();
       const initial = await sample();
@@ -87,18 +98,21 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
         await denied.waitFor();
         if (!watch) await panel.getByText('No change in either journal’s candidate evidence.').waitFor();
       }
-      cards.push({id,during,after:await sample()});
+      const after = await sample();
       if (watch) {
         await cadence.selectOption(previous);
         await page.waitForFunction(value=>document.querySelector('.journal-audit select')?.value===value, previous);
       }
       assert.deepEqual(await readFile(file),original);
+      return {id,during,after};
     } finally {
       await page?.close();
       host.close();
       await rm(profile,{recursive:true,force:true});
     }
   }
+  const cards = [];
+  for (const slot of order) cards.push(await observe(slot));
   assert.throws(()=>grade([{...cards[0],arm:'leaked'}]));
   assert.throws(()=>grade([cards[0],cards[0]]));
   const grades = grade(shuffle(cards));
@@ -121,6 +135,8 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
   }
   const [leak] = grade([{...complete,during:{...complete.during,builder:true}}]);
   assert.equal(leak.detected,false);
+  const substituted = await observe({id:randomUUID(),arm:'candidate'},true);
+  assert.deepEqual(grade([substituted]),[{id:substituted.id,detected:false,recovered:false,preserved:false}]);
   for (const phase of ['during','after']) {
     for (const field of ['observedEmpty','packagingMissing','releaseMissing','buildAmbiguous']) {
       const [loss] = grade([{...complete,[phase]:{...complete[phase],[field]:false}}]);
