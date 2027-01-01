@@ -65,30 +65,14 @@ function Check-Launchers($ExpectedCodex) {
     $settings = Find-Control ([ControlType]::Button) 'Settings'
     $settings.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     Invoke-Button 'Check agent launchers'
-    $list = Find-Control ([ControlType]::List) 'Launcher evidence'
-    $items = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ListItem)
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        $rows = @{}
-        foreach ($item in $list.FindAll([TreeScope]::Descendants, $items)) {
-            $names = @($item.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-            if ($names.Count) { $rows[$names[0]] = $names }
+    # WebView2 exposes the status in the list item's name, not as a separate text node.
+    foreach ($name in 'Codex','OpenCode','Freehand','Claude Code') {
+        if ($name -eq 'Codex' -and $ExpectedCodex) {
+            $row = Find-Control ([ControlType]::ListItem) 'Codex*Found on PATH*codex.cmd'
+            if (!$row.Current.Name.EndsWith($ExpectedCodex, [StringComparison]::OrdinalIgnoreCase)) { throw 'Wrong launcher path' }
+        } else {
+            $null = Find-Control ([ControlType]::ListItem) "$name*Not found on PATH"
         }
-        $ready = $rows.Count -eq 4
-        foreach ($name in 'Codex','OpenCode','Freehand','Claude Code') {
-            $row = $rows[$name]
-            if ($name -eq 'Codex' -and $ExpectedCodex) {
-                $ready = $ready -and $row -contains 'Found on PATH' -and $row -like "*$ExpectedCodex"
-            } else {
-                $ready = $ready -and $row -contains 'Not found on PATH'
-            }
-        }
-    } until ($ready -or $timer.Elapsed.TotalSeconds -gt 15)
-    if (!$ready) {
-        $list.FindAll([TreeScope]::Descendants, [Condition]::TrueCondition) | ForEach-Object {
-            Write-Host $_.Current.ControlType.ProgrammaticName $_.Current.Name
-        }
-        throw 'Unexpected launcher evidence'
     }
     if (Test-Path -LiteralPath "$launcher.executed") { throw 'Launcher discovery ran the fixture' }
     Invoke-Button 'Done'
