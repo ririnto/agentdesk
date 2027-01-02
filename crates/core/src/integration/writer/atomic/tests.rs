@@ -61,15 +61,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(root: &Path, source: &Path, current: IntegrationTarget) -> Self {
+        let source = command(source, &["rev-parse", "--show-toplevel"], None);
         command(
             root,
-            &[
-                "clone",
-                "--bare",
-                "--no-hardlinks",
-                source.to_str().unwrap(),
-                "provider.git",
-            ],
+            &["clone", "--bare", "--no-hardlinks", &source, "provider.git"],
             None,
         );
         let repo = root.join("provider.git");
@@ -450,14 +445,10 @@ pub(in crate::integration) fn exercise_checked(
         reopened.recover_atomic(&id, source, &mut provider),
         Err(Block::Atomic(AtomicBlock::UnverifiedCommit))
     );
+    let provider_path = command(&provider.repo, &["rev-parse", "--absolute-git-dir"], None);
     command(
         source,
-        &[
-            "fetch",
-            "--no-tags",
-            provider.repo.to_str().unwrap(),
-            "refs/heads/main",
-        ],
+        &["fetch", "--no-tags", &provider_path, "refs/heads/main"],
         None,
     );
     for change in 0..4 {
