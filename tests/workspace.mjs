@@ -754,15 +754,16 @@ try {
   await blockers.screenshot({path:join(evidence,"audit-roles-en.png")});
   await blockers.getByText(/Revise the candidate and request a new independent review/).waitFor({ timeout: 4000 });
   await blockers.getByText("Observed: No candidate").waitFor();
-  const cadence = blockers.getByRole("combobox", {name:"Local audit interval"});
-  assert.equal(await cadence.inputValue({timeout:3000}),"0");
+  const cadence = blockers.getByRole("group", {name:"Local audit interval"});
+  await cadence.getByRole("radio", {name:"Manual only", checked:true}).waitFor();
   const journal = join(state,"queue-9-simulation.json");
   const savedJournal = await readFile(journal);
   await page.clock.install();
   try {
     await writeFile(journal,"{");
-    await cadence.selectOption({label:"Every minute"});
-    await page.waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '1');
+    await cadence.getByRole("radio", {name:"Manual only"}).press("ArrowRight");
+    await cadence.getByRole("radio", {name:"Every minute", checked:true}).waitFor();
+    assert.ok(await cadence.getByRole("radio", {name:"Every minute"}).evaluate(el=>el===document.activeElement));
     const editing = page.getByLabel("Request draft");
     const preserved = await editing.inputValue();
     await editing.focus();
@@ -795,10 +796,10 @@ try {
   await page.clock.fastForward(61000);
   await blockers.getByText(/Audit pending/).waitFor({timeout:3000});
   await blockers.getByText("Journal history").press("Enter");
-  await blockers.getByRole("combobox", {includeHidden:true}).waitFor({state:"detached",timeout:5000});
+  await blockers.locator(".audit-cadence").waitFor({state:"detached",timeout:5000});
   await composingDraft.dispatchEvent("compositionend");
   await blockers.getByText("Journal history").press("Enter");
-  assert.equal(await cadence.inputValue(),"1");
+  await cadence.getByRole("radio", {name:"Every minute", checked:true}).waitFor();
   await page.clock.fastForward(30000);
   assert.equal(audits,beforeDismiss);
   assert.equal(await blockers.getByText(/Audit pending/).count(),0);
@@ -1310,10 +1311,10 @@ try {
   await blocked.getByRole("group",{name:"시뮬레이션 · 기능"}).getByText("검토자 · 에이전트 2").waitFor();
   await blocked.screenshot({path:join(evidence,"audit-roles-ko.png")});
   await blocked.getByText(/후보를 수정하고 독립 검토를 다시 요청하세요/).waitFor();
-  const koreanCadence = blocked.getByRole("combobox", {name:"로컬 점검 주기"});
+  const koreanCadence = blocked.getByRole("group", {name:"로컬 점검 주기"});
   await compact.clock.install();
-  await koreanCadence.selectOption("5");
-  await compactPull.page().waitForFunction(()=>document.querySelector('.journal-audit select')?.value === '5');
+  await koreanCadence.getByRole("radio", {name:"5분마다", exact:true}).click();
+  await koreanCadence.getByRole("radio", {name:"5분마다", exact:true, checked:true}).waitFor();
   const pendingDraft = compact.getByLabel("요청 초안");
   await pendingDraft.dispatchEvent("compositionstart");
   await compact.clock.fastForward(301000);
@@ -1332,7 +1333,7 @@ try {
   await blocked.getByRole("button",{name:"로컬 기록 점검"}).press("Enter");
   await blocked.getByText(/최근 점검/).waitFor();
   await blocked.getByText("두 기록 모두 후보 근거에 변경 사항이 없습니다.").waitFor();
-  assert.equal(await koreanCadence.inputValue(),"5");
+  await koreanCadence.getByRole("radio", {name:"5분마다", exact:true, checked:true}).waitFor();
   assert.ok(await blocked.evaluate(region => region.scrollWidth <= region.clientWidth));
   const compactRules = compactPull.getByRole("region", { name: "대상 브랜치 요구 사항" });
   await compactRules.getByText("GitHub 앱 ID: 42").waitFor();

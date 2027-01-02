@@ -2,7 +2,7 @@ using namespace System.Windows.Automation
 
 param([Parameter(Mandatory)][string]$Application)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 # A WebView2 profile override does not redirect Tauri's application data.
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path "$env:APPDATA\com.ririnto.agentdesk\workspace-v1.json")) {
@@ -234,10 +234,10 @@ function Check-Audit([switch]$Restore) {
     Invoke-Button 'Read GitHub identity'
     $history = Find-Control ([ControlType]::Button) 'Journal history'
     $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
-    $interval = Find-Control ([ControlType]::ComboBox) 'Local audit interval'
-    $value = $interval.GetCurrentPattern([ValuePattern]::Pattern)
+    $minute = Find-Control ([ControlType]::RadioButton) 'Every minute'
+    $selection = $minute.GetCurrentPattern([SelectionItemPattern]::Pattern)
     if ($Restore) {
-        if ($value.Current.Value -cne 'Every minute') { throw 'Audit interval not restored' }
+        if (!$selection.Current.IsSelected) { throw 'Audit interval not restored' }
         Write-Host 'WebView2: restored Every minute after restart.'
         $history.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Collapse()
         $clear = Find-Control ([ControlType]::Button) 'Clear pull request evidence'
@@ -247,13 +247,12 @@ function Check-Audit([switch]$Restore) {
         Write-Host 'WebView2: clearing PR evidence returned focus to the retained number.'
         return
     }
-    if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
-    $interval.GetCurrentPattern([ScrollItemPattern]::Pattern).ScrollIntoView()
-    $interval.SetFocus()
-    $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Manual only' -Focused
+    $manual = Find-Control ([ControlType]::RadioButton) 'Manual only'
+    if (!$manual.GetCurrentPattern([SelectionItemPattern]::Pattern).Current.IsSelected) { throw 'Unexpected initial interval' }
+    $minute.GetCurrentPattern([ScrollItemPattern]::Pattern).ScrollIntoView()
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
-    $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Every minute'
+    $selection.Select()
+    if (![Threading.SpinWait]::SpinUntil([Func[bool]]{ $selection.Current.IsSelected }, 15000)) { throw 'Audit interval was not selected' }
     $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
     $audit.SetFocus()
     $eventId = [AutomationElementIdentifiers]::LiveRegionChangedEvent

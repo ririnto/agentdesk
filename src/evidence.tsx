@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
 import type { AuditInterval, BasePolicy, DesktopSubmission, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
@@ -109,6 +109,8 @@ function CandidateHistory({ label, candidate, text }: { label: string; candidate
 
 function JournalAudit({ enabled: available, audit, locale, text, history, cadence }: AuditControls & { history: NonNullable<Snapshot["queue_history"]> }) {
   const {interval} = cadence;
+  const cadenceId = useId();
+  const intervals: readonly AuditInterval[] = ["0", "1", "5", "15"];
   const enabled = available && cadence.status !== "pending";
   const [due, setDue] = useState<AuditInterval>();
   const run = useEffectEvent(audit);
@@ -134,11 +136,17 @@ function JournalAudit({ enabled: available, audit, locale, text, history, cadenc
       <CandidateHistory label={text.queueSimulation} candidate={history.simulation} text={text} />
     </div>
     <p>{text.historyNote}</p>
-    <label>{text.auditInterval}
-      <select value={cadence.interval} aria-disabled={!enabled} onChange={event => { if (enabled) cadence.save(event.currentTarget.value as AuditInterval); }}>
-        {Object.entries(text.auditIntervals).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </label>
+    <fieldset className="audit-cadence">
+      <legend>{text.auditInterval}</legend>
+      <div className="audit-choices">
+        {intervals.map(value => <label key={value} htmlFor={`${cadenceId}-${value}`}>
+          <input type="radio" id={`${cadenceId}-${value}`} name={cadenceId} value={value} checked={interval === value}
+            aria-disabled={!enabled} onClick={event => { if (!enabled) event.preventDefault(); }}
+            onChange={() => { if (enabled) cadence.save(value); }} />
+          {text.auditIntervals[value]}
+        </label>)}
+      </div>
+    </fieldset>
     <div className="actions">
       <button type="button" aria-disabled={!enabled} onClick={() => { if (enabled) audit(); }}>{text.auditNow}</button>
       {checked && <span>{text.auditLast} <time dateTime={checked.toISOString()}>{checked.toLocaleTimeString(locale)}</time></span>}
