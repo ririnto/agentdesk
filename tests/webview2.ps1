@@ -248,6 +248,8 @@ function Check-Audit([switch]$Restore) {
         return
     }
     if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
+    $interval.GetCurrentPattern([ScrollItemPattern]::Pattern).ScrollIntoView()
+    $interval.SetFocus()
     $interval.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
     $minute = Find-Control ([ControlType]::ListItem) 'Every minute'
     $clock = [Diagnostics.Stopwatch]::StartNew()

@@ -171,10 +171,12 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     };
     let desktop_profile = root.join("desktop-profile");
     let mut desktop = crate::Desk::load(&desktop_profile, "en").unwrap();
-    desktop
+    let selected_root = desktop
         .dispatch(crate::Request::Open {
             path: input.root.clone(),
         })
+        .unwrap()
+        .active
         .unwrap();
     desktop.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
     let mut competing = crate::Desk::load(&desktop_profile, "en").unwrap();
@@ -196,13 +198,13 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     fs::write(checkout.join("report.md"), "dirty").unwrap();
     assert_eq!(
         desktop
-            .submit_queue_candidate(&input.root, &submission, provider)
+            .submit_queue_candidate(&selected_root, &submission, provider)
             .err(),
         Some(crate::Error::QueueCandidateUnavailable)
     );
     git(&checkout, &["restore", "report.md"]);
     let submitted = desktop
-        .submit_queue_candidate(&input.root, &submission, provider)
+        .submit_queue_candidate(&selected_root, &submission, provider)
         .unwrap()
         .queue_history
         .unwrap();
@@ -213,7 +215,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     assert_eq!(
         competing
-            .submit_queue_candidate(&input.root, &submission, provider)
+            .submit_queue_candidate(&selected_root, &submission, provider)
             .err(),
         Some(crate::Error::QueueCandidateStale)
     );
@@ -251,7 +253,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     submission.revision = 1;
     assert_eq!(
         competing
-            .submit_queue_candidate(&input.root, &submission, second_provider)
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
             .err(),
         Some(crate::Error::QueueCandidateConflict)
     );
@@ -277,7 +279,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     submission.checkout = moved.display().to_string();
     assert_eq!(
         competing
-            .submit_queue_candidate(&input.root, &submission, second_provider)
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
             .err(),
         Some(crate::Error::QueueCandidateConflict)
     );
@@ -294,7 +296,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     submission.checkout = checkout.display().to_string();
     assert_eq!(
         competing
-            .submit_queue_candidate(&input.root, &submission, second_provider)
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
             .err(),
         Some(crate::Error::QueueCandidateConflict)
     );
@@ -350,7 +352,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     submission.revision = 1;
     assert_eq!(
         reopened
-            .submit_queue_candidate(&input.root, &submission, |_| Err(
+            .submit_queue_candidate(&selected_root, &submission, |_| Err(
                 EvidenceError::Unavailable
             ))
             .err(),
