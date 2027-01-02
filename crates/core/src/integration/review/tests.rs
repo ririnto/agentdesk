@@ -327,6 +327,101 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     let mut changed = pull.clone();
     changed.checks = gh::HeadCheckObservation::Unavailable;
     assert_eq!(history(&root, &changed)["state"], "stale_observation");
+    for (pointer, value, expected) in [
+        (
+            "/reviewDecision",
+            json!("CHANGES_REQUESTED"),
+            json!({"state":"reported","draft":false,"approval":"changes_requested","merge":"clean"}),
+        ),
+        (
+            "/reviewDecision",
+            json!("REVIEW_REQUIRED"),
+            json!({"state":"reported","draft":false,"approval":"review_required","merge":"clean"}),
+        ),
+        (
+            "/reviewDecision",
+            Value::Null,
+            json!({"state":"reported","draft":false,"approval":"unknown","merge":"clean"}),
+        ),
+        (
+            "/isDraft",
+            json!(true),
+            json!({"state":"reported","draft":true,"approval":"approved","merge":"clean"}),
+        ),
+        (
+            "/mergeStateStatus",
+            json!("DIRTY"),
+            json!({"state":"reported","draft":false,"approval":"approved","merge":"dirty"}),
+        ),
+        (
+            "/mergeStateStatus",
+            json!("UNKNOWN"),
+            json!({"state":"reported","draft":false,"approval":"approved","merge":"unknown"}),
+        ),
+        (
+            "/baseRefName",
+            json!("release"),
+            json!({"state":"unavailable"}),
+        ),
+    ] {
+        let PullIdentityObservation::Ready(observed) =
+            gh::observe_pull_identity_with(&input, |path| {
+                let bytes = provider(path)?;
+                if !path.starts_with("query Approvals") {
+                    return Ok(bytes);
+                }
+                let mut data: Value = serde_json::from_slice(&bytes).unwrap();
+                *data["data"]["repository"]["pullRequest"]
+                    .pointer_mut(pointer)
+                    .unwrap() = value.clone();
+                Ok(serde_json::to_vec(&data).unwrap())
+            })
+        else {
+            panic!("{pointer}");
+        };
+        assert_eq!(serde_json::to_value(&observed.readiness).unwrap(), expected);
+        assert_eq!(observed.head, pull.head);
+        assert_eq!(observed.base, pull.base);
+        assert_eq!(
+            history(&root, &observed),
+            json!({"state":"stale_observation"})
+        );
+    }
+    let PullIdentityObservation::Ready(missing) = gh::observe_pull_identity_with(&input, |path| {
+        if path.starts_with("query Approvals") {
+            return Err(EvidenceError::Unavailable);
+        }
+        provider(path)
+    }) else {
+        panic!("expected identity without readiness");
+    };
+    assert_eq!(
+        history(&root, &missing),
+        json!({"state":"stale_observation"})
+    );
+    assert_eq!(
+        serde_json::to_value(&missing.readiness).unwrap(),
+        json!({"state":"unavailable"})
+    );
+    let mut approval_reads = 0;
+    assert_eq!(
+        gh::observe_pull_identity_with(&input, |path| {
+            let bytes = provider(path)?;
+            if !path.starts_with("query Approvals") {
+                return Ok(bytes);
+            }
+            approval_reads += 1;
+            let mut data: Value = serde_json::from_slice(&bytes).unwrap();
+            if approval_reads == 2 {
+                data["data"]["repository"]["pullRequest"]["reviewDecision"] =
+                    json!("REVIEW_REQUIRED");
+            }
+            Ok(serde_json::to_vec(&data).unwrap())
+        }),
+        PullIdentityObservation::Unavailable {
+            problem: gh::PullIdentityProblem::ChangedDuringRead
+        },
+    );
     changed.base = head.clone();
     assert_eq!(history(&root, &changed)["state"], "stale_base");
     changed.head = base.clone();

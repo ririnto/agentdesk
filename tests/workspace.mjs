@@ -9,6 +9,7 @@ import { delimiter, join } from "node:path";
 import { chromium } from "playwright";
 const fixture = await mkdtemp(join(tmpdir(), "agentdesk-synthetic-"));
 const state = join(fixture, "state");
+const readinessFixture = join(fixture, "readiness");
 const evidence = process.env.EVIDENCE_DIR || join(fixture, "evidence");
 await mkdir(evidence, { recursive: true });
 const atlas = join(fixture, "atlas");
@@ -75,7 +76,8 @@ function startHost(locale, profile = state) {
     stdio: ["pipe", "pipe", "inherit"],
     env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter),
       AGENTDESK_FIXTURE_HEAD: fixtureHead, AGENTDESK_FIXTURE_TREE: fixtureTree,
-      AGENTDESK_FIXTURE_OTHER_HEAD: fixtureOtherHead, AGENTDESK_FIXTURE_OTHER_TREE: fixtureOtherTree }
+      AGENTDESK_FIXTURE_OTHER_HEAD: fixtureOtherHead, AGENTDESK_FIXTURE_OTHER_TREE: fixtureOtherTree,
+      AGENTDESK_FIXTURE_READINESS: readinessFixture }
   });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
@@ -701,6 +703,26 @@ try {
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
   const blockers = pullIdentity.getByRole("region", { name: "Integration blocked" });
+  const githubReadiness = blockers.getByRole("region", {name:"GitHub readiness"});
+  const readinessButton = blockers.getByRole("button", {name:/GitHub readiness/});
+  await readinessButton.press("Enter");
+  assert.ok(await githubReadiness.evaluate(el => el === document.activeElement));
+  await githubReadiness.getByText("GitHub reports approval and a clean merge state. This is not a merge permit.", {exact:true}).waitFor();
+  for (const [mode, expected] of [
+    ["draft", ["Draft pull request", "Changes requested", "Blocked"]],
+    ["unknown", ["Review required", "Merge status unknown"]],
+    ["missing", ["Readiness unavailable"]],
+    ["ready", ["Approved", "Clean"]],
+  ]) {
+    await writeFile(readinessFixture, mode);
+    await pullIdentity.getByRole("button", {name:"Read GitHub identity"}).press("Enter");
+    await readinessButton.press("Enter");
+    assert.ok(await githubReadiness.evaluate(el => el === document.activeElement));
+    for (const label of expected) await githubReadiness.getByText(label,{exact:false}).first().waitFor();
+    assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureHead, fixtureOtherHead, fixtureTree]);
+    assert.equal(await githubReadiness.getByText("GitHub reports approval and a clean merge state. This is not a merge permit.",{exact:true}).count(),mode === "ready" ? 1 : 0);
+  }
+
   await blockers.getByText("Missing check: Packaging").waitFor({ timeout: 5000 });
   await verifyWorkflowBlockers(blockers, "Workflow checkout evidence not verified", "Workflow repository ID",
     "Verify the signed checkout evidence for this required workflow and candidate.", "Branch policy",
@@ -816,8 +838,12 @@ try {
   assert.ok(await number.evaluate(el=>el===document.activeElement));
   await page.clock.fastForward(121000);
   assert.equal(audits,beforeDismiss+1);
+  await writeFile(readinessFixture,"missing");
   await pullIdentity.getByRole("button", { name: "Read GitHub identity" }).press("Enter");
   await pullIdentity.getByText("Differs from the last observed committed checkout.", { exact: true }).waitFor();
+  await githubReadiness.getByText("Closed",{exact:true}).waitFor();
+  await githubReadiness.getByText("Readiness unavailable",{exact:true}).waitFor();
+  await writeFile(readinessFixture,"ready");
   assert.deepEqual(await pullIdentity.locator("dd code").allTextContents(), [fixtureOtherHead, fixtureHead, fixtureOtherTree]);
   await evidencePath.getByRole("button", {name:/Independent review.*Head changed/}).press("Enter");
   await blockers.getByText("Observed: Head changed").waitFor();
@@ -1259,6 +1285,17 @@ try {
   await compactPull.getByRole("button", { name: "GitHub 식별 정보 읽기" }).press("Enter");
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
   const blocked = compactPull.getByRole("region", { name: "통합 차단됨" });
+  await writeFile(readinessFixture,"draft");
+  await compactPull.getByRole("button",{name:"GitHub 식별 정보 읽기"}).press("Enter");
+  const compactReadiness = blocked.getByRole("region",{name:"GitHub 병합 준비 상태"});
+  await blocked.getByRole("button",{name:/GitHub 병합 준비 상태/}).press("Enter");
+  assert.ok(await compactReadiness.evaluate(el => el === document.activeElement));
+  await compactReadiness.getByText("초안 풀 리퀘스트",{exact:true}).waitFor();
+  await compactReadiness.getByText(/변경 요청됨.*요청된 변경 사항/).waitFor();
+  await writeFile(readinessFixture,"ready");
+  await compactPull.getByRole("button",{name:"GitHub 식별 정보 읽기"}).press("Enter");
+  await compactReadiness.getByText("GitHub에서 승인 및 정상 병합 상태를 보고했습니다. 병합 권한을 부여하지 않습니다.",{exact:true}).waitFor();
+
   await blocked.getByText("누락된 검사: Packaging").waitFor();
   await verifyWorkflowBlockers(blocked, "워크플로 체크아웃 근거 미확인", "워크플로 저장소 ID",
     "이 필수 워크플로와 후보의 서명된 체크아웃 근거를 검증하세요.", "브랜치 정책",

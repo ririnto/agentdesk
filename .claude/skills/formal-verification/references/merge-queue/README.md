@@ -28,7 +28,7 @@ entries together. Intermediate states are private until atomic replacement.
   Each reopens without an active permit and with its own cause.
   In the approval response alone, the replay changes the viewer, repository,
   branch, author, PR number, open state or draft flag. Removing the branch
-  comparison in `approved` must incorrectly retain the checked attempt even
+  comparison in `observe_readiness` must incorrectly retain the checked attempt even
   though the earlier and later reads match. No live merge is exercised.
   The job inspection replay also changes the base branch, repository ID,
   repository name or author after the jobs response without changing either
@@ -39,8 +39,13 @@ entries together. Intermediate states are private until atomic replacement.
   History compares only the pull fingerprint and projects the queue's tree
   and required platforms. This local comparison is not a `Report` or a
   grant. The replay tests change the account, tree, policy and check reports
-  independently without advancing the journal. Removing the fingerprint
-  comparison must incorrectly show the changed tree as checked.
+  independently without advancing the journal. The shared readiness reader
+  reports only the authenticated, identity-bound review decision, draft flag
+  and merge state. The replay also changes those values, removes the response
+  and retargets the GraphQL PR without changing commits or the journal.
+  Each makes checked history stale. A decision that changes within one read
+  invalidates that observation entirely. Removing readiness from the pull
+  fingerprint must incorrectly show the changed observation as checked.
   The signed review replay also checks the submitted builder, unassigned
   reviewer, assigned reviewer and checked aliases after reload. Stale
   observations and withdrawals do not project current owners. These labels

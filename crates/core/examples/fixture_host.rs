@@ -264,6 +264,34 @@ fn github_fixture(
     let other_tree = std::env::var("AGENTDESK_FIXTURE_OTHER_TREE")?;
     let endpoint = endpoint.to_str().ok_or("invalid endpoint")?;
     let data = match endpoint {
+        query if graphql && query.starts_with("query=query Approvals") => {
+            let state = std::env::var("AGENTDESK_FIXTURE_READINESS")
+                .ok()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .unwrap_or_default();
+            if state == "missing" {
+                return Err("readiness response unavailable".into());
+            }
+            if query.contains("pullRequest(number:2)") {
+                json!({"data":{"viewer":{"databaseId":1,"login":"fixture-account"},
+                "repository":{"fullDatabaseId":"9","nameWithOwner":"fictional/atlas","pullRequest":{
+                    "number":2,"author":{"databaseId":4},"state":"CLOSED","isDraft":false,"baseRefName":"main",
+                    "headRefOid":other,"baseRefOid":head,"reviewDecision":null,"mergeStateStatus":"UNKNOWN"
+                }}}})
+            } else {
+                let (draft, approval, merge) = match state.as_str() {
+                    "draft" => (true, "CHANGES_REQUESTED", "BLOCKED"),
+                    "unknown" => (false, "REVIEW_REQUIRED", "UNKNOWN"),
+                    _ => (false, "APPROVED", "CLEAN"),
+                };
+                json!({"data":{"viewer":{"databaseId":1,"login":"fixture-account"},
+                "repository":{"fullDatabaseId":"9","nameWithOwner":"fictional/atlas","pullRequest":{
+                    "number":1,"author":{"databaseId":4},"state":"OPEN","isDraft":draft,"baseRefName":"release/v1",
+                    "headRefOid":head,"baseRefOid":other,"reviewDecision":approval,"mergeStateStatus":merge,
+                    "body":"fixture-private-marker"
+                }}}})
+            }
+        }
         _ if graphql => {
             json!({"data":{"repository":{"nameWithOwner":"fictional/atlas","viewerPermission":"ADMIN",
             "ref":{"name":"release/v1","target":{"oid":other},"branchProtectionRule":{
