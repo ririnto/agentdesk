@@ -192,4 +192,43 @@ theorem admitted_record_pins_identity (expected : List (Nat × Nat)) (observed :
   have binding := valid id fingerprint member
   simp_all
 
+structure RecoveryIntent where
+  id : Nat
+  provider : Nat
+  exactScope : Nat
+  tree : Nat
+  deriving DecidableEq
+
+structure RecoveryReceipt where
+  intent : RecoveryIntent
+  tree : Nat
+  authenticated : Bool
+
+def recoveryAllowed (pending : RecoveryIntent) (receipt : RecoveryReceipt)
+    (authority : Nat) (verifiedTree : Nat) : Bool :=
+  decide (receipt.intent = pending ∧ authority = pending.provider ∧
+    receipt.authenticated = true ∧ receipt.tree = pending.tree ∧ verifiedTree = pending.tree)
+
+theorem recovery_requires_exact_receipt (pending : RecoveryIntent) (receipt : RecoveryReceipt)
+    (authority verifiedTree : Nat)
+    (accepted : recoveryAllowed pending receipt authority verifiedTree = true) :
+    receipt.intent = pending ∧ authority = pending.provider ∧
+    receipt.authenticated = true ∧ receipt.tree = pending.tree ∧ verifiedTree = pending.tree := by
+  simpa [recoveryAllowed] using accepted
+
+def dispatchAllowed (durable armed : Bool) (calls : Nat) : Bool :=
+  decide (durable = true ∧ armed = true ∧ calls = 0)
+
+theorem dispatch_requires_new_durable_intent (durable armed : Bool) (calls : Nat)
+    (allowed : dispatchAllowed durable armed calls = true) :
+    durable = true ∧ armed = true ∧ calls = 0 := by
+  simpa [dispatchAllowed] using allowed
+
+def intentMatchesMarker (marker payload : Nat) : Bool :=
+  decide (marker = payload)
+
+theorem recovered_intent_matches_marker (marker payload : Nat)
+    (allowed : intentMatchesMarker marker payload = true) : marker = payload := by
+  simpa [intentMatchesMarker] using allowed
+
 end AgentDesk.MergeQueue

@@ -254,6 +254,10 @@ pub enum Event {
         previous: GitId,
         main: GitId,
     },
+    PrepareAtomic {
+        attempt: AttemptId,
+        intent: [u8; 32],
+    },
     ObserveMerge {
         attempt: AttemptId,
         pull_request: PullRequest,
@@ -613,6 +617,14 @@ impl Queue {
                 self.base = main.clone();
                 self.active = None;
                 self.probes.clear();
+            }
+            PrepareAtomic { attempt, .. } => {
+                let permit = self.merge_permit().ok_or(Rejection::MissingEvidence)?;
+                if permit.attempt != *attempt || self.audit.iter().any(|entry| {
+                    matches!(&entry.event, Event::PrepareAtomic { attempt: prior, .. } if prior == attempt)
+                }) {
+                    return Err(Rejection::InvalidMerge);
+                }
             }
             ObserveMerge {
                 attempt,

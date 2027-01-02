@@ -49,6 +49,26 @@ entries together. Intermediate states are private until atomic replacement.
   omitting the pin-loss withdrawal leaves a checked attempt after revocation.
   Both mutations fail the real desktop replay. There is no atomic remote
   integration capability; the browser explicitly displays that limitation.
+- `Writer::begin_atomic` and `recover_atomic`: the native-only contract
+  prepares a revisioned `PrepareAtomic` fingerprint and private intent before
+  accepting once. The [AtomicRecovery model](../../assets/merge-queue/AtomicRecovery.tla)
+  abstracts two exact target tuples and one intent, with separate provider
+  and local state. `MarkerMatches`, `DurableBeforeAcceptance`,
+  `SingleAcceptance`, `FrozenPending`, `AtomicEvidence`, `ExactReceipt` and
+  `AuthorizedRecord` each reject a corresponding mutation. Lean checks
+  arbitrary intent and marker identities, provider identity, authenticated
+  receipt/tree equality and a durable newly armed dispatch. It does not prove
+  filesystem or provider behavior: the runtime requires successful file and
+  namespace barriers, and a trusted provider that atomically publishes its
+  authenticated receipt. Unsupported platform/filesystem barriers block.
+  The actual replay uses a disposable Git branch and receipt-ref transaction,
+  loses the response after acceptance, rejects revoked and changed native pins,
+  missing/forged receipts and wrong merge parents, and recovers without another
+  acceptance request. Real socket sync errors after preparation and receipt
+  replacement exercise both durability boundaries. Removing the post-rename
+  barrier, intent marker comparison, exact receipt matching or merge-parent
+  verification fails a compiled behavioral test. No installed provider
+  implements the contract, and the desktop has no live integration request.
 - `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
   An evidence withdrawal names the current completed ticket. The reason is
   diagnostic only. `KeepWithdrawn` retains a withdrawn member's attempt and

@@ -1204,6 +1204,48 @@ fn persist(path: &Path, state: &impl Serialize) -> std::io::Result<()> {
     Ok(())
 }
 
+// External acceptance requires a durable name binding, not merely a synced temporary inode.
+fn persist_durable(path: &Path, state: &impl Serialize) -> std::io::Result<()> {
+    persist_durable_with(path, state, sync_namespace)
+}
+
+fn persist_durable_with(
+    path: &Path,
+    state: &impl Serialize,
+    mut barrier: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    barrier(path)?;
+    persist(path, state)?;
+    barrier(path)
+}
+
+#[cfg(unix)]
+fn sync_namespace(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let parent = path
+        .parent()
+        .ok_or(std::io::ErrorKind::InvalidInput)?
+        .canonicalize()?;
+    let device = fs::metadata(&parent)?.dev();
+    for ancestor in parent.ancestors() {
+        let directory = fs::File::open(ancestor)?;
+        let metadata = directory.metadata()?;
+        if metadata.dev() != device {
+            break;
+        }
+        if !metadata.is_dir() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        directory.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_namespace(_: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 fn stage(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
