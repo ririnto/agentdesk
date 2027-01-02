@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { AuditInterval, BasePolicy, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
+import type { AuditInterval, BasePolicy, DesktopSubmission, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, linkedCheckouts, submitCandidate, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence, sessions, openTimeline,
 }: {
   root: string;
@@ -15,6 +15,8 @@ export function WorktreeEvidence({
   queueHistory: Snapshot["queue_history"];
   readPullIdentity: (repository: string, number: string) => void;
   clearPullIdentity: () => void;
+  linkedCheckouts: string[];
+  submitCandidate: (submission: DesktopSubmission) => void;
   auditHistory: () => void;
   cadence: AuditControls["cadence"];
   activity: WorktreeActivity[];
@@ -59,7 +61,7 @@ export function WorktreeEvidence({
         </>}
     </details>
     <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
-      read={readPullIdentity} clear={clearPullIdentity} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
+      read={readPullIdentity} clear={clearPullIdentity} linkedCheckouts={linkedCheckouts} submitCandidate={submitCandidate} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -272,20 +274,76 @@ function IntegrationStatus({ pull, history, open, policy, workflowPolicy, jobs, 
   </section>;
 }
 
-function PullIdentity({ observation, history, checkout, enabled, read, clear, text, audit, cadence, locale }: AuditControls & {
+function CandidateSubmission({ revision, worktrees, enabled, text, submit }: {
+  revision: number;
+  worktrees: string[];
+  enabled: boolean;
+  text: Copy["queueSubmission"];
+  submit: (submission: DesktopSubmission) => void;
+}) {
+  const [checkout, setCheckout] = useState("");
+  const [observer, setObserver] = useState("");
+  const [builder, setBuilder] = useState("");
+  const [lane, setLane] = useState<DesktopSubmission["lane"]>("Feature");
+  const [risk, setRisk] = useState<DesktopSubmission["risk"]>("Routine");
+  return <details className="candidate-submission">
+    <summary>{text.heading}</summary>
+    <p>{text.note}</p>
+    <p role="status">{text.revision}: {revision}</p>
+    {worktrees.length === 0 ? <p>{text.noCheckout}</p> :
+      <form className="pull-identity-form" aria-label={text.heading} onSubmit={event => {
+        event.preventDefault();
+        if (enabled) submit({ revision, checkout, checks_observer: observer, builder, lane, risk });
+      }}>
+        <label>{text.checkout}<select name="checkout" required value={worktrees.includes(checkout) ? checkout : ""}
+          disabled={!enabled} onChange={event => setCheckout(event.currentTarget.value)}>
+          <option value="" disabled>{text.choose}</option>
+          {worktrees.map(path => <option key={path} value={path} title={path}>
+            {path.split(/[\\/]/).filter(Boolean).slice(-2).reverse().join(" · ")}
+          </option>)}
+        </select></label>
+        {worktrees.includes(checkout) && <small className="candidate-checkout-path" dir="auto">{checkout}</small>}
+        <label>{text.observer}<input name="checks_observer" required inputMode="numeric" pattern="[1-9][0-9]*" maxLength={20}
+          autoComplete="off" readOnly={!enabled} value={observer} onChange={event => setObserver(event.currentTarget.value)} /></label>
+        <label>{text.builder}<input name="builder" required inputMode="numeric" pattern="[1-9][0-9]*" maxLength={20}
+          autoComplete="off" readOnly={!enabled} value={builder} onChange={event => setBuilder(event.currentTarget.value)} /></label>
+        <label>{text.lane}<select name="lane" value={lane} disabled={!enabled}
+          onChange={event => setLane(event.currentTarget.value === "Performance" ? "Performance" : "Feature")}>
+          <option value="Feature">{text.feature}</option><option value="Performance">{text.performance}</option>
+        </select></label>
+        <label>{text.risk}<select name="risk" value={risk} disabled={!enabled}
+          onChange={event => setRisk(event.currentTarget.value === "CriticalCore" ? "CriticalCore" : "Routine")}>
+          <option value="Routine">{text.routine}</option><option value="CriticalCore">{text.critical}</option>
+        </select></label>
+        <button type="submit" className="primary" aria-disabled={!enabled}>{text.submit}</button>
+      </form>}
+  </details>;
+}
+
+function PullIdentity({ observation, history, checkout, enabled, read, clear, linkedCheckouts, submitCandidate, text, audit, cadence, locale }: AuditControls & {
   observation: Snapshot["pull_identity"];
   history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
   read: (repository: string, number: string) => void;
   clear: () => void;
+  linkedCheckouts: string[];
+  submitCandidate: (submission: DesktopSubmission) => void;
 }) {
   const [open,setOpen] = useState(false);
   const policy = useRef<HTMLElement>(null);
   const workflowRows = useRef(new Map<string, HTMLLIElement>());
   const jobs = useRef<HTMLElement>(null);
   const numberField = useRef<HTMLInputElement>(null);
+  const pullStatus = useRef<HTMLParagraphElement>(null);
+  const submitted = useRef(false);
   const [repository, setRepository] = useState("");
   const [number, setNumber] = useState("");
+  useEffect(() => {
+    if (!submitted.current || !enabled) return;
+    submitted.current = false;
+    if (observation === null) numberField.current?.focus();
+    else if (history?.observed.state === "awaiting_review") pullStatus.current?.focus();
+  }, [enabled, observation, history]);
   return <details className="pull-identity" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{text.pullIdentity}</summary>
     <p>{text.pullScope}</p>
@@ -308,11 +366,18 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
     </form>
     {observation?.state === "unavailable" && <p role="alert">{text.pullProblems[observation.problem]}</p>}
     {observation?.state === "ready" && <div>
-      <p role="status"><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
+      <p ref={pullStatus} tabIndex={-1} role="status"><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}
+        {history?.observed.state === "awaiting_review" && <> · {text.queueStates.awaiting_review} · {text.queueSubmission.revision}: {history.observed_revision}</>}</p>
       <IntegrationStatus key={`${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
         pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} cadence={cadence} locale={locale}
         policy={() => policy.current?.focus()} workflowPolicy={identity => workflowRows.current.get(identity)?.focus()}
         jobs={() => jobs.current?.focus()} />
+      {observation.open && history?.observed.state === "none" && history.observed_revision !== null &&
+        <CandidateSubmission key={`submission:${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
+          revision={history.observed_revision} worktrees={linkedCheckouts} enabled={enabled} text={text.queueSubmission} submit={submission => {
+            submitted.current = true;
+            submitCandidate(submission);
+          }} />}
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>

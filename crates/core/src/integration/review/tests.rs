@@ -169,6 +169,223 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         Platform,
         writer::{Assessment, Block, CandidateEvidence, HistoryView, Writer},
     };
+    let desktop_profile = root.join("desktop-profile");
+    let mut desktop = crate::Desk::load(&desktop_profile, "en").unwrap();
+    let selected_root = desktop
+        .dispatch(crate::Request::Open {
+            path: input.root.clone(),
+        })
+        .unwrap()
+        .active
+        .unwrap();
+    desktop.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
+    let mut competing = crate::Desk::load(&desktop_profile, "en").unwrap();
+    competing.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
+    let mut submission = crate::integration::writer::DesktopSubmission {
+        revision: 0,
+        checkout: checkout.display().to_string(),
+        checks_observer: NonZeroU64::new(2).unwrap(),
+        builder: NonZeroU64::new(5).unwrap(),
+        lane: Lane::Feature,
+        risk: Risk::Routine,
+    };
+    assert_eq!(
+        desktop
+            .submit_queue_candidate(checkout.to_str().unwrap(), &submission, provider)
+            .err(),
+        Some(crate::Error::UnknownWorkspace)
+    );
+    fs::write(checkout.join("report.md"), "dirty").unwrap();
+    assert_eq!(
+        desktop
+            .submit_queue_candidate(&selected_root, &submission, provider)
+            .err(),
+        Some(crate::Error::QueueCandidateUnavailable)
+    );
+    git(&checkout, &["restore", "report.md"]);
+    let submitted = desktop
+        .submit_queue_candidate(&selected_root, &submission, provider)
+        .unwrap()
+        .queue_history
+        .unwrap();
+    assert_eq!(submitted.observed_revision, Some(1));
+    assert_eq!(
+        submitted.observed.history,
+        crate::integration::writer::History::AwaitingReview
+    );
+    assert_eq!(
+        competing
+            .submit_queue_candidate(&selected_root, &submission, provider)
+            .err(),
+        Some(crate::Error::QueueCandidateStale)
+    );
+    assert_eq!(
+        competing
+            .snapshot()
+            .queue_history
+            .unwrap()
+            .observed_revision,
+        Some(1)
+    );
+    let second_input = PullIdentityRequest {
+        number: "18".into(),
+        root: input.root.clone(),
+        repository: input.repository.clone(),
+        consent: true,
+    };
+    let second_provider = |endpoint: &str| {
+        let mut value: Value =
+            serde_json::from_slice(&provider(&endpoint.replace("/pulls/18", "/pulls/17"))?)
+                .unwrap();
+        for pointer in ["/number", "/data/repository/pullRequest/number"] {
+            if let Some(number) = value.pointer_mut(pointer) {
+                *number = json!(18);
+            }
+        }
+        Ok(serde_json::to_vec(&value).unwrap())
+    };
+    let PullIdentityObservation::Ready(second_pull) =
+        gh::observe_pull_identity_with(&second_input, second_provider)
+    else {
+        panic!()
+    };
+    competing.pull_identity = Some(PullIdentityObservation::Ready(second_pull.clone()));
+    submission.revision = 1;
+    assert_eq!(
+        competing
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
+            .err(),
+        Some(crate::Error::QueueCandidateConflict)
+    );
+    let desktop_writer = |profile: &Path| {
+        Writer::new(
+            profile,
+            NonZeroU64::new(9).unwrap(),
+            QueuePolicy::new(agent(1), agent(2), PlatformRequirements::default()).unwrap(),
+            QueueMode::Live,
+            base.clone(),
+        )
+    };
+    let moved = root.join("moved-review");
+    git(
+        &source,
+        &["worktree", "move", "../review", "../moved-review"],
+    );
+    submission.checkout = moved.display().to_string();
+    assert_eq!(
+        competing
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
+            .err(),
+        Some(crate::Error::QueueCandidateConflict)
+    );
+    git(
+        &source,
+        &["worktree", "add", "--detach", "../review", head.as_str()],
+    );
+    submission.checkout = checkout.display().to_string();
+    assert_eq!(
+        competing
+            .submit_queue_candidate(&selected_root, &submission, second_provider)
+            .err(),
+        Some(crate::Error::QueueCandidateConflict)
+    );
+    assert_eq!(
+        desktop_writer(&desktop_profile)
+            .assign(1, &scope, &pull, pr, agent(3))
+            .err(),
+        Some(Block::Changed)
+    );
+    let tampered = tempfile::tempdir().unwrap();
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(desktop_profile.join("queue-9-observed.json")).unwrap())
+            .unwrap();
+    record["admissions"]["1"]["checkout"] =
+        serde_json::to_value(inspect_candidate_checkout(&source, &checkout, &pull).unwrap())
+            .unwrap();
+    fs::write(
+        tampered.path().join("queue-9-observed.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        desktop_writer(tampered.path())
+            .assign(1, &scope, &pull, pr, agent(3))
+            .err(),
+        Some(Block::Storage)
+    );
+    assert_eq!(
+        HistoryView::read(tampered.path(), &pull, None)
+            .observed
+            .history,
+        crate::integration::writer::History::Unreadable
+    );
+    git(&source, &["worktree", "remove", "../review"]);
+    git(
+        &source,
+        &["worktree", "move", "../moved-review", "../review"],
+    );
+    assert_eq!(
+        HistoryView::read(&desktop_profile, &second_pull, None).observed_revision,
+        Some(1)
+    );
+    let mut reopened = crate::Desk::load(&desktop_profile, "ko").unwrap();
+    reopened.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
+    let restored = HistoryView::read(&desktop_profile, &pull, None);
+    assert_eq!(restored.observed_revision, submitted.observed_revision);
+    assert_eq!(restored.observed, submitted.observed);
+    submission.revision = 1;
+    assert_eq!(
+        reopened
+            .submit_queue_candidate(&selected_root, &submission, |_| Err(
+                EvidenceError::Unavailable
+            ))
+            .err(),
+        Some(crate::Error::QueueCandidateStale)
+    );
+    assert!(reopened.snapshot().pull_identity.is_none());
+    assert!(reopened.snapshot().queue_history.is_none());
+    assert_eq!(
+        HistoryView::read(&desktop_profile, &pull, None).observed_revision,
+        Some(1)
+    );
+    let saved = fs::read(desktop_profile.join("queue-9-observed.json")).unwrap();
+    for mutation in 0..3 {
+        let damaged = tempfile::tempdir().unwrap();
+        let mut record: Value = serde_json::from_slice(&saved).unwrap();
+        match mutation {
+            0 => {
+                record.as_object_mut().unwrap().remove("admissions");
+            }
+            1 => record["admissions"] = json!({}),
+            _ => record["admissions"]["1"]["branch"] = json!("release"),
+        }
+        fs::write(
+            damaged.path().join("queue-9-observed.json"),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            HistoryView::read(damaged.path(), &pull, None)
+                .observed
+                .history,
+            crate::integration::writer::History::Unreadable
+        );
+        assert_eq!(
+            desktop_writer(damaged.path())
+                .assign(1, &scope, &pull, pr, agent(3))
+                .err(),
+            Some(Block::Storage)
+        );
+    }
+    assert!(
+        desktop_writer(&desktop_profile)
+            .assign(1, &scope, &pull, pr, agent(3))
+            .is_ok()
+    );
+    assert_eq!(
+        HistoryView::read(&desktop_profile, &pull, None).observed_revision,
+        Some(2)
+    );
     let repo_id = NonZeroU64::new(9).unwrap();
     let open = |profile: &Path| {
         Writer::new(

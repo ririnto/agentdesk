@@ -171,4 +171,25 @@ theorem stale_or_interrupted_preserves_revision (current expected entries : Nat)
   · simp [commitRevision, stale]
   · simp [commitRevision, interrupted]
 
+def admissionAllowed (active : List (Nat × Nat)) (checkout : Nat × Nat) : Bool :=
+  active.all (fun prior => prior.1 != checkout.1 && prior.2 != checkout.2)
+
+theorem admitted_checkout_disjoint (active : List (Nat × Nat)) (checkout prior : Nat × Nat)
+    (member : prior ∈ active) (accepted : admissionAllowed active checkout = true) :
+    prior.1 ≠ checkout.1 ∧ prior.2 ≠ checkout.2 := by
+  rcases prior with ⟨root, directory⟩
+  simp [admissionAllowed, List.all_eq_true] at accepted
+  have disjoint := accepted root directory member
+  simp_all
+
+def completeAdmissions (expected : List (Nat × Nat)) (observed : Nat → Option Nat) : Bool :=
+  expected.all (fun binding => observed binding.1 == some binding.2)
+
+theorem admitted_record_pins_identity (expected : List (Nat × Nat)) (observed : Nat → Option Nat)
+    (id fingerprint : Nat) (member : (id, fingerprint) ∈ expected)
+    (valid : completeAdmissions expected observed = true) : observed id = some fingerprint := by
+  simp [completeAdmissions, List.all_eq_true] at valid
+  have binding := valid id fingerprint member
+  simp_all
+
 end AgentDesk.MergeQueue

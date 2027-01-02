@@ -185,6 +185,7 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .queue-evidence p { color: var(--muted); font-size: 0.9rem; }
 .pull-identity-form { display: grid; gap: 8px; margin-block: 8px; }
 .pull-identity-form label { display: grid; gap: 4px; }
+.candidate-checkout-path { overflow-wrap: anywhere; }
 .checkout-ids dt { color: var(--muted); }
 .checkout-ids dd { margin: 0; overflow-wrap: anywhere; }
 .head-checks { padding: 0; margin: 0; list-style: none; }

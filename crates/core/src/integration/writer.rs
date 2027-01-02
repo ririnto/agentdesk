@@ -38,6 +38,63 @@ struct Record {
     assignments: BTreeMap<usize, Assignment>,
     receipts: BTreeMap<usize, Receipt>,
     observations: BTreeMap<usize, Observation>,
+    #[serde(default)]
+    admissions: BTreeMap<NonZeroU64, Admission>,
+}
+
+impl Record {
+    fn complete_admissions(&self) -> bool {
+        let mut count = 0;
+        for entry in &self.journal.entries {
+            if let Event::DesktopSubmit {
+                build,
+                admission: expected,
+            } = &entry.event
+            {
+                if !self
+                    .admissions
+                    .get(&build.isolation)
+                    .is_some_and(|admission| fingerprint(admission).as_ref() == Ok(expected))
+                {
+                    return false;
+                }
+                count += 1;
+            }
+        }
+        count == self.admissions.len()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Admission {
+    repository: String,
+    branch: String,
+    checkout: review::CheckedCheckout,
+}
+
+impl Admission {
+    fn matches_target(&self, pull: &PullIdentity) -> bool {
+        self.repository == pull.repository && self.branch == pull.base_branch
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopSubmission {
+    pub revision: usize,
+    pub checkout: String,
+    #[serde(deserialize_with = "actor_id")]
+    pub checks_observer: NonZeroU64,
+    #[serde(deserialize_with = "actor_id")]
+    pub builder: NonZeroU64,
+    pub lane: Lane,
+    pub risk: Risk,
+}
+
+fn actor_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NonZeroU64, D::Error> {
+    String::deserialize(deserializer)?
+        .parse()
+        .map_err(serde::de::Error::custom)
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -129,7 +186,9 @@ impl Roles {
                 .audit()
                 .iter()
                 .filter_map(|entry| match &entry.event {
-                    Event::Submit(build) => Some(build.builder),
+                    Event::Submit(build) | Event::DesktopSubmit { build, .. } => {
+                        Some(build.builder)
+                    }
                     Event::AssignReview { reviewer, .. } => Some(*reviewer),
                     _ => None,
                 })
@@ -152,6 +211,7 @@ impl Roles {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HistoryView {
     pub observed: CandidateView,
+    pub observed_revision: Option<usize>,
     pub simulation: CandidateView,
     pub checked_at: Option<u64>,
     pub change: Option<AuditChange>,
@@ -168,17 +228,20 @@ pub enum AuditChange {
 
 impl HistoryView {
     pub(crate) fn read(profile: &Path, pull: &PullIdentity, previous: Option<&Self>) -> Self {
-        let state = |mode, roles: &mut Option<Roles>| {
+        let state = |mode, roles: &mut Option<Roles>, revision: &mut Option<usize>| {
             let file = path(profile, pull.repository_id, mode);
             let record: Record = match fs::read(file) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return History::None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    *revision = Some(0);
+                    return History::None;
+                }
                 Ok(bytes) => match serde_json::from_slice(&bytes) {
                     Ok(value) => value,
                     Err(_) => return History::Unreadable,
                 },
                 Err(_) => return History::Unreadable,
             };
-            if record.repository != pull.repository_id {
+            if record.repository != pull.repository_id || !record.complete_admissions() {
                 return History::Unreadable;
             }
             let journal = record.journal;
@@ -190,6 +253,7 @@ impl HistoryView {
             ) else {
                 return History::Unreadable;
             };
+            *revision = Some(queue.revision());
             let Ok(number) = pull.number.parse() else {
                 return History::Unreadable;
             };
@@ -216,6 +280,10 @@ impl HistoryView {
                 if !pull.open
                     || candidate.build.author.0 != pull.author_id
                     || queue.policy.coordinator.0 != pull.account_id
+                    || record
+                        .admissions
+                        .get(&candidate.build.isolation)
+                        .is_some_and(|admission| !admission.matches_target(pull))
                 {
                     return History::StaleObservation;
                 }
@@ -276,7 +344,8 @@ impl HistoryView {
         };
         let project = |mode| {
             let mut roles = None;
-            let history = state(mode, &mut roles);
+            let mut revision = None;
+            let history = state(mode, &mut roles, &mut revision);
             if !matches!(
                 history,
                 History::AwaitingReview
@@ -286,10 +355,10 @@ impl HistoryView {
             ) {
                 roles = None;
             }
-            CandidateView { history, roles }
+            (CandidateView { history, roles }, revision)
         };
-        let observed = project(QueueMode::Live);
-        let simulation = project(QueueMode::Simulation);
+        let (observed, observed_revision) = project(QueueMode::Live);
+        let (simulation, _) = project(QueueMode::Simulation);
         let change =
             previous.map(
                 |old| match (old.observed != observed, old.simulation != simulation) {
@@ -301,6 +370,7 @@ impl HistoryView {
             );
         Self {
             observed,
+            observed_revision,
             simulation,
             change,
             checked_at: std::time::SystemTime::now()
@@ -337,11 +407,15 @@ impl Writer {
                 assignments: BTreeMap::new(),
                 receipts: BTreeMap::new(),
                 observations: BTreeMap::new(),
+                admissions: BTreeMap::new(),
             },
             Err(_) => return Err(Block::Storage),
         };
         if record.repository != self.repository {
             return Err(Block::Changed);
+        }
+        if !record.complete_admissions() {
+            return Err(Block::Storage);
         }
         let queue = Queue::replay(
             self.policy.clone(),
@@ -392,18 +466,126 @@ impl Writer {
         Ok(result)
     }
 
+    /// Submit the local candidate without approving, checking or merging a pull request.
+    pub(crate) fn submit_desktop_with(
+        profile: &Path,
+        input: &PullIdentityRequest,
+        expected: &PullIdentity,
+        submission: &DesktopSubmission,
+        get: impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+    ) -> Result<(), Block> {
+        let gh::PullIdentityObservation::Ready(current) =
+            gh::observe_pull_identity_with(input, get)
+        else {
+            return Err(Block::Changed);
+        };
+        if current.as_ref() != expected || !current.open {
+            return Err(Block::Changed);
+        }
+        let coordinator = Agent(current.account_id);
+        let observer = Agent(submission.checks_observer);
+        let file = path(profile, current.repository_id, QueueMode::Live);
+        let (policy, base) = match fs::read(&file) {
+            Ok(bytes) => {
+                let record: Record = serde_json::from_slice(&bytes).map_err(|_| Block::Storage)?;
+                if record.repository != current.repository_id
+                    || record.journal.policy.coordinator != coordinator
+                    || record.journal.policy.checks_observer != observer
+                {
+                    return Err(Block::Changed);
+                }
+                (record.journal.policy, record.journal.initial_base)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                QueuePolicy::new(coordinator, observer, PlatformRequirements::default())?,
+                current.base.clone(),
+            ),
+            Err(_) => return Err(Block::Storage),
+        };
+        let writer = Self::new(
+            profile,
+            current.repository_id,
+            policy,
+            QueueMode::Live,
+            base,
+        );
+        let pr = PullRequest(current.number.parse().map_err(|_| Block::Changed)?);
+        writer.update(submission.revision, |queue, record| {
+            let checkout = review::inspect_candidate_checkout(
+                Path::new(&input.root),
+                Path::new(&submission.checkout),
+                &current,
+            )?;
+            if queue.candidates.values().any(|candidate| {
+                !matches!(
+                    candidate.disposition,
+                    Disposition::Merged | Disposition::Withdrawn(_)
+                ) && !record.admissions.contains_key(&candidate.build.isolation)
+            }) {
+                return Err(Block::Untrusted);
+            }
+            if queue.candidates.values().any(|candidate| {
+                !matches!(
+                    candidate.disposition,
+                    Disposition::Merged | Disposition::Withdrawn(_)
+                ) && record
+                    .admissions
+                    .get(&candidate.build.isolation)
+                    .is_some_and(|prior| {
+                        prior.checkout.root == checkout.root
+                            || prior.checkout.identities[1] == checkout.identities[1]
+                    })
+            }) {
+                return Err(Block::Queue(Rejection::CandidateInUse));
+            }
+            let isolation = (1..)
+                .filter_map(NonZeroU64::new)
+                .find(|value| !queue.isolations.contains(value))
+                .ok_or(Block::Storage)?;
+            let build = Build {
+                pull_request: pr,
+                lane: submission.lane,
+                risk: submission.risk,
+                author: Agent(current.author_id),
+                builder: Agent(submission.builder),
+                isolation,
+                base: current.base.clone(),
+                head: current.head.clone(),
+                tree: checkout.tree.clone(),
+            };
+            let admission = Admission {
+                repository: current.repository.clone(),
+                branch: current.base_branch.clone(),
+                checkout,
+            };
+            queue.record(
+                submission.revision,
+                Entry {
+                    actor: coordinator,
+                    event: Event::DesktopSubmit {
+                        build,
+                        admission: fingerprint(&admission)?,
+                    },
+                },
+            )?;
+            record.admissions.insert(isolation, admission);
+            Ok(())
+        })
+    }
+
     /// Live reviews and checks must use the authenticated paths below. Only simulations
     /// may record a merge: GitHub's public endpoint does not compare both refs.
     pub fn append(&self, revision: usize, entry: Entry) -> Result<(), Block> {
-        if self.mode == QueueMode::Live
-            && !matches!(
-                entry.event,
-                Event::Submit(_)
-                    | Event::Withdraw { .. }
-                    | Event::AdvanceBase { .. }
-                    | Event::Finish { .. }
-                    | Event::RetractCheck { .. }
-            )
+        if matches!(entry.event, Event::DesktopSubmit { .. })
+            || self.mode == QueueMode::Live
+                && !matches!(
+                    entry.event,
+                    Event::Submit(_)
+                        | Event::Withdraw { .. }
+                        | Event::AdvanceBase { .. }
+                        | Event::Finish { .. }
+                        | Event::RetractCheck { .. }
+                )
         {
             return Err(Block::Untrusted);
         }
@@ -433,6 +615,16 @@ impl Writer {
                 },
             )?;
             let (assignment, packet) = Assignment::issue(scope, queue, pr, pull)?;
+            if record
+                .admissions
+                .get(&queue.candidates[&pr].build.isolation)
+                .is_some_and(|admission| {
+                    !admission.matches_target(pull)
+                        || !assignment.matches_checkout(&admission.checkout)
+                })
+            {
+                return Err(Block::Changed);
+            }
             record.assignments.insert(revision, assignment);
             Ok(packet)
         })

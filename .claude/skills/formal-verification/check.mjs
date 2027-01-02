@@ -29,6 +29,9 @@ for (const [directory, module, name, violation] of [
   ["draft-persistence", "DraftPersistence", "WithoutSourceSave", "DuplicateAtomic"],
   ["draft-persistence", "DraftPersistence", "PublishBeforePersist", "StableAgreement"],
   ["draft-persistence", "DraftPersistence", "SelectMissing", "ValidSelection"],
+  ["merge-queue", "DesktopAdmission", "DesktopAdmission", null],
+  ["merge-queue", "DesktopAdmission", "IgnoreRoot", "DistinctActive"],
+  ["merge-queue", "DesktopAdmission", "IgnoreDirectory", "DistinctActive"],
   ["merge-queue", "MergeQueue", "MergeQueue", null],
   ["merge-queue", "MergeQueue", "SelfReview", "ActiveCurrent"],
   ["merge-queue", "MergeQueue", "StaleWriter", "FreshWrite"],
@@ -71,6 +74,9 @@ for (const [directory, module, mutations] of [
   ]],
   ["merge-queue", "MergeQueue", [
     ["stale-writer", "if current = expected ∧ persisted then", "if persisted then"],
+    ["unchecked-root", "prior.1 != checkout.1 && prior.2 != checkout.2", "prior.2 != checkout.2"],
+    ["unchecked-directory", "prior.1 != checkout.1 && prior.2 != checkout.2", "prior.1 != checkout.1"],
+    ["unchecked-admission-identity", "observed binding.1 == some binding.2", "(observed binding.1).isSome"],
     ["keep-withdrawn", "{ state with active := none }", "state"],
     ["simulation-permit", "if state.mode = .live then", "if True then"],
     ["unauthorized-observation", "actor == policy.coordinator", "true"],
@@ -96,7 +102,8 @@ for (const [directory, module, mutations] of [
     writeFileSync(source, broken);
     const result = run("lean-verify", ["--project", mutated], 180_000);
     const rejected = JSON.parse(result.output);
-    const diagnostic = name === "unpinned-mode" ? "Type mismatch" : "unsolved goals";
+    const diagnostic = name === "unpinned-mode" ? "Type mismatch"
+      : name === "unchecked-admission-identity" ? "simp_all made no progress" : "unsolved goals";
     if (result.status !== 1 || rejected.status !== "failed" || !rejected.output?.includes(diagnostic)) {
       throw new Error(`Unexpected Lean result for ${name}: ${result.output}${result.diagnostics}`);
     }
