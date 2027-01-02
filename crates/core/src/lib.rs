@@ -105,43 +105,113 @@ pub struct CatalogRequest {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Snapshot,
-    ManageMcp { input: mcp::Management },
+    ManageMcp {
+        input: mcp::Management,
+    },
     CheckLaunchers,
-    ImportPluginInventory { input: PluginImportInput },
+    ImportPluginInventory {
+        input: PluginImportInput,
+    },
     ClearPluginInventory,
     ObserveCodexCatalog(CatalogRequest),
     ClearCodexCatalog,
-    ObserveCodexPluginDetail { input: PluginDetailReadRequest },
-    ObserveCodexSkills { port: u16, consent: bool },
+    ObserveCodexPluginDetail {
+        input: PluginDetailReadRequest,
+    },
+    ObserveCodexSkills {
+        port: u16,
+        consent: bool,
+    },
     ClearCodexSkills,
-    ObserveCodexMcp { input: McpReadRequest },
+    ObserveCodexMcp {
+        input: McpReadRequest,
+    },
     ClearCodexMcp,
-    ObserveCodexSubagents { input: SubagentReadRequest },
+    ObserveCodexSubagents {
+        input: SubagentReadRequest,
+    },
     ClearCodexSubagents,
-    ObserveCodexWorkspaceCapacity { input: WorkspaceConfigReadRequest },
+    ObserveCodexWorkspaceCapacity {
+        input: WorkspaceConfigReadRequest,
+    },
     ClearCodexWorkspaceCapacity,
-    ObserveCodexMcpConfig { input: WorkspaceConfigReadRequest },
+    ObserveCodexMcpConfig {
+        input: WorkspaceConfigReadRequest,
+    },
     ClearCodexMcpConfig,
-    ScanSkills { root: String },
-    ReadSkill { root: String, row: usize },
-    Open { path: String },
-    Reopen { root: String },
-    Select { root: String },
-    Close { root: String },
-    Refresh { root: String },
-    ReadStagedDiff { root: String },
-    ReadStagedPathDiff { root: String, row: usize },
-    ReadCommitDiff { root: String, id: String },
-    ObservePullIdentity { input: PullIdentityRequest },
-    ClearPullIdentity { root: String },
-    AuditPullHistory { root: String },
-    SaveDraft { root: String, text: String },
-    CreateSessionDraft { root: String, name: String },
-    DuplicateSessionDraft { root: String, draft: SessionDraft },
-    RenameSessionDraft { root: String, name: String },
-    DeleteSessionDraft { root: String, name: String },
-    SelectSessionDraft { root: String, name: Option<String> },
-    SetPreferences { preferences: Preferences },
+    ScanSkills {
+        root: String,
+    },
+    ReadSkill {
+        root: String,
+        row: usize,
+    },
+    Open {
+        path: String,
+    },
+    Reopen {
+        root: String,
+    },
+    Select {
+        root: String,
+    },
+    Close {
+        root: String,
+    },
+    Refresh {
+        root: String,
+    },
+    ReadStagedDiff {
+        root: String,
+    },
+    ReadStagedPathDiff {
+        root: String,
+        row: usize,
+    },
+    ReadCommitDiff {
+        root: String,
+        id: String,
+    },
+    ObservePullIdentity {
+        input: PullIdentityRequest,
+    },
+    ClearPullIdentity {
+        root: String,
+    },
+    AuditPullHistory {
+        root: String,
+    },
+    SubmitQueueCandidate {
+        root: String,
+        submission: integration::writer::DesktopSubmission,
+    },
+    SaveDraft {
+        root: String,
+        text: String,
+    },
+    CreateSessionDraft {
+        root: String,
+        name: String,
+    },
+    DuplicateSessionDraft {
+        root: String,
+        draft: SessionDraft,
+    },
+    RenameSessionDraft {
+        root: String,
+        name: String,
+    },
+    DeleteSessionDraft {
+        root: String,
+        name: String,
+    },
+    SelectSessionDraft {
+        root: String,
+        name: Option<String>,
+    },
+    SetPreferences {
+        preferences: Preferences,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -261,6 +331,9 @@ pub enum Error {
     UnknownWorkspace,
     UnknownCommit,
     UnknownStagedPath,
+    QueueCandidateUnavailable,
+    QueueCandidateStale,
+    QueueCandidateConflict,
     UnknownSkill,
     DraftTooLong,
     InvalidSessionDraftName,
@@ -584,6 +657,9 @@ impl Desk {
             };
             return Ok(self.snapshot());
         }
+        if let Request::SubmitQueueCandidate { root, submission } = &request {
+            return self.submit_queue_candidate(root, submission, github_evidence::github_get);
+        }
         if let Request::ClearPullIdentity { root } = &request {
             if self.state.active.as_ref() != Some(root) {
                 return Err(Error::UnknownWorkspace);
@@ -624,6 +700,7 @@ impl Desk {
             | Request::ReadCommitDiff { .. }
             | Request::ObservePullIdentity { .. }
             | Request::AuditPullHistory { .. }
+            | Request::SubmitQueueCandidate { .. }
             | Request::ClearPullIdentity { .. } => {
                 unreachable!()
             }
@@ -795,6 +872,49 @@ impl Desk {
         if let Some((root, evidence)) = evidence {
             self.evidence.insert(root, evidence);
         }
+        Ok(self.snapshot())
+    }
+
+    fn submit_queue_candidate(
+        &mut self,
+        root: &str,
+        submission: &integration::writer::DesktopSubmission,
+        get: impl FnMut(&str) -> Result<Vec<u8>, github_evidence::EvidenceError>,
+    ) -> Result<Snapshot, Error> {
+        use integration::{
+            Rejection,
+            writer::{Block, Writer},
+        };
+        if self.state.active.as_deref() != Some(root) {
+            return Err(Error::UnknownWorkspace);
+        }
+        let Some(PullIdentityObservation::Ready(pull)) = &self.pull_identity else {
+            return Err(Error::QueueCandidateUnavailable);
+        };
+        let profile = self.path.parent().ok_or(Error::StorageUnavailable)?;
+        let input = PullIdentityRequest {
+            root: root.to_owned(),
+            repository: pull.repository.clone(),
+            number: pull.number.clone(),
+            consent: true,
+        };
+        let result = Writer::submit_desktop_with(profile, &input, pull, submission, get);
+        if matches!(result, Err(Block::Changed)) {
+            self.pull_identity = None;
+            self.queue_history = None;
+        } else {
+            self.queue_history = Some(integration::writer::HistoryView::read(
+                profile,
+                pull,
+                self.queue_history.as_ref(),
+            ));
+        }
+        result.map_err(|problem| match problem {
+            Block::Storage => Error::StorageUnavailable,
+            Block::Changed | Block::Queue(Rejection::StaleRevision) => Error::QueueCandidateStale,
+            Block::Queue(Rejection::CandidateInUse) => Error::QueueCandidateConflict,
+            _ => Error::QueueCandidateUnavailable,
+        })?;
         Ok(self.snapshot())
     }
 

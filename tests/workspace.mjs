@@ -71,13 +71,13 @@ async function buttonDescriptions(page, name) {
   }
 }
 
-function startHost(locale, profile = state) {
+function startHost(locale, profile = state, identity = {}) {
   const child = spawn("target/debug/examples/fixture_host", [profile, locale], {
     stdio: ["pipe", "pipe", "inherit"],
     env: { ...process.env, PATH: [launchers, process.env.PATH].filter(Boolean).join(delimiter),
       AGENTDESK_FIXTURE_HEAD: fixtureHead, AGENTDESK_FIXTURE_TREE: fixtureTree,
       AGENTDESK_FIXTURE_OTHER_HEAD: fixtureOtherHead, AGENTDESK_FIXTURE_OTHER_TREE: fixtureOtherTree,
-      AGENTDESK_FIXTURE_READINESS: readinessFixture }
+      AGENTDESK_FIXTURE_READINESS: readinessFixture, ...identity }
   });
   const lines = createInterface({ input: child.stdout });
   const pending = [];
@@ -2314,6 +2314,74 @@ try {
   const profileAfterPlugins = await readFile(join(state, "workspace-v1.json"), "utf8");
   assert.ok(!profileAfterPlugins.includes("fixture-market") && !profileAfterPlugins.includes("fixture-secret"));
   for (const launcher of launcherFiles) await assert.rejects(readFile(launcher.path + ".executed"), { code: "ENOENT" });
+  const candidateCheckout = join(fixture, "candidate-detached");
+  execFileSync("git", ["-C", atlas, "remote", "add", "origin", "https://github.com/fictional/atlas.git"]);
+  execFileSync("git", ["-C", atlas, "worktree", "add", "--detach", candidateCheckout, fixtureOtherHead]);
+  await writeFile(readinessFixture, "ready");
+  for (const [locale, viewport, theme, labels] of [
+    ["ko-KR",{width:360,height:800},"light",{
+      folder:"Git 워크트리 폴더",open:"워크트리 열기",repository:"저장소 (소유자/이름)",number:"풀 리퀘스트 번호",
+      read:"GitHub 식별 정보 읽기",heading:"로컬 후보 제출",checkout:"분리된 연결 워크트리",
+      observer:"검사 관찰자 ID",builder:"빌더 ID",lane:"작업 유형",submit:"후보 제출",revision:"기록 리비전",
+    }],
+    ["en-US",{width:1280,height:800},"dark",{
+      folder:"Git worktree folder",open:"Open worktree",repository:"Repository (owner/name)",number:"Pull request number",
+      read:"Read GitHub identity",heading:"Submit local candidate",checkout:"Detached linked worktree",
+      observer:"Checks observer ID",builder:"Builder ID",lane:"Lane",submit:"Submit candidate",revision:"Journal revision",
+    }],
+  ]) {
+    const openCandidateHost = () => startHost(locale, join(fixture, "candidate-state-"+locale), {
+      AGENTDESK_FIXTURE_HEAD:fixtureOtherHead, AGENTDESK_FIXTURE_TREE:fixtureOtherTree,
+      AGENTDESK_FIXTURE_OTHER_HEAD:fixtureHead, AGENTDESK_FIXTURE_OTHER_TREE:fixtureTree,
+    });
+    let candidateHost = openCandidateHost();
+    try {
+      const candidatePage = await newPage(candidateHost, viewport);
+      await candidatePage.emulateMedia({colorScheme:theme});
+      await candidatePage.getByLabel(labels.folder).fill(atlas);
+      await candidatePage.getByRole("button", {name:labels.open}).press("Enter");
+      const candidateIdentity = candidatePage.locator(".pull-identity");
+      await candidateIdentity.locator("summary").first().press("Enter");
+      await candidateIdentity.getByLabel(labels.repository).fill("fictional/atlas");
+      await candidateIdentity.getByLabel(labels.number).fill("1");
+      await candidateIdentity.getByRole("button", {name:labels.read}).press("Enter");
+      const submission = candidateIdentity.locator(".candidate-submission");
+      await submission.getByText(labels.heading, {exact:true}).press("Enter");
+      const form = submission.getByRole("form");
+      const choice = form.getByLabel(labels.checkout);
+      await choice.selectOption({value:await realpath(candidateCheckout)});
+      await form.getByLabel(labels.observer).fill("2");
+      await form.getByLabel(labels.builder).fill("5");
+      await form.getByLabel(labels.lane).selectOption("Performance");
+      await form.screenshot({path:join(evidence,`queue-candidate-${locale}-${theme}.png`)});
+      await form.getByRole("button", {name:labels.submit}).press("Enter");
+      await submission.waitFor({state:"detached"});
+      const snapshot = await candidateHost.send({kind:"snapshot"});
+      assert.equal(snapshot.queue_history.observed_revision,1);
+      assert.equal(snapshot.queue_history.observed.state,"awaiting_review");
+      assert.deepEqual(snapshot.queue_history.observed.roles,{lane:"Performance",builder:1,reviewer:null});
+      const candidateStatus = candidateIdentity.getByRole("status").first();
+      assert.ok(await candidateStatus.evaluate(element => element === document.activeElement));
+      assert.ok((await candidateStatus.innerText()).includes(`${labels.revision}: ${snapshot.queue_history.observed_revision}`));
+      await candidatePage.close();
+      candidateHost.close();
+      candidateHost = openCandidateHost();
+      const restoredPage = await newPage(candidateHost, viewport);
+      const restoredIdentity = restoredPage.locator(".pull-identity");
+      await restoredIdentity.locator("summary").first().press("Enter");
+      await restoredIdentity.getByLabel(labels.repository).fill("fictional/atlas");
+      await restoredIdentity.getByLabel(labels.number).fill("1");
+      await restoredIdentity.getByRole("button", {name:labels.read}).press("Enter");
+      await restoredIdentity.getByText(new RegExp(`${labels.revision}: 1`)).waitFor();
+      const restored = await candidateHost.send({kind:"snapshot"});
+      assert.deepEqual(restored.queue_history.observed,snapshot.queue_history.observed);
+      assert.equal(restored.queue_history.observed_revision,snapshot.queue_history.observed_revision);
+      assert.equal(await restoredIdentity.locator(".candidate-submission").count(),0);
+      await restoredPage.close();
+    } finally {
+      candidateHost.close();
+    }
+  }
   console.log("Pass: explicitly scoped MCP diagnostics, offline plugin inventory, scoped project skills, contextual topology inspection, last-observed repository aggregates, linked navigator, metadata-only launcher discovery, repository semantic zoom, worktree evidence, path filtering, staged path and commit patches, recent commits, draft isolation, duplication, rename, confirmed deletion, worktree switching, close and reopen, restart, Korean keyboard and IME handling, compact theme, and WebGL selection and fallback.");
 } finally {
   host.close();

@@ -17,6 +17,18 @@ entries together. Intermediate states are private until atomic replacement.
   The stale control permits a second writer based on revision zero.
   Lean's `commitRevision` covers stale or interrupted publication of a batch.
   File locking, atomic rename and crash behavior remain runtime assumptions.
+- `Writer::submit_desktop_with`: the authenticated pull observation is refreshed before the revision-checked transaction.
+  A candidate owns its registered detached worktree by path and directory identity within the repository journal until withdrawn or merged.
+  The [admission model](../../assets/merge-queue/DesktopAdmission.tla) checks `DistinctActive` with two candidates and both identity dimensions.
+  Lean's `admitted_checkout_disjoint` checks arbitrary active binding lists.
+  Both checks reject ignoring either identity.
+  The durable `DesktopSubmit` entry binds the exact serialized admission fingerprint.
+  `Record::complete_admissions` rejects absent, extra, or changed bindings before history or writer replay.
+  Lean's `admitted_record_pins_identity` checks the required identity of every recorded admission; the runtime count check also rejects surplus bindings.
+  The real Git replay moves and replaces a checked-out directory, attempts a competing submission at the same revision, changes a pull observation, and reopens the journal.
+  It also replaces a saved binding with one derived from an actual clean checkout of the same tree and attempts review assignment.
+  Dropping either ownership guard admits the conflicting candidate; dropping the fingerprint check permits the replaced checkout to enter review.
+  The proof assumes trustworthy local Git observations and atomic record persistence; admission provides no network write or merge authorization.
 - `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
   An evidence withdrawal names the current completed ticket. The reason is
   diagnostic only. `KeepWithdrawn` retains a withdrawn member's attempt and

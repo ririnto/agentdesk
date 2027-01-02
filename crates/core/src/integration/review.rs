@@ -52,7 +52,7 @@ struct Binding {
     build: Build,
     checkout: GitId,
     worktree: String,
-    identities: Vec<[u8; 32]>,
+    identities: [[u8; 32]; 3],
     digest: [u8; 32],
 }
 
@@ -127,6 +127,93 @@ fn patch(root: &Path, build: &Build) -> Result<Vec<u8>, Problem> {
     Ok(bytes)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct CheckedCheckout {
+    pub(super) root: String,
+    pub(super) commit: GitId,
+    pub(super) tree: GitId,
+    pub(super) identities: [[u8; 32]; 3],
+}
+
+pub(super) fn inspect_candidate_checkout(
+    repository: &Path,
+    checkout: &Path,
+    pull: &PullIdentity,
+) -> Result<CheckedCheckout, Problem> {
+    let workspace = Worktree::inspect(checkout).map_err(|_| Problem::Checkout)?;
+    let root = Path::new(&workspace.root);
+    let source = repository.canonicalize().map_err(|_| Problem::Checkout)?;
+    if root.canonicalize().map_err(|_| Problem::Checkout)?
+        != checkout.canonicalize().map_err(|_| Problem::Checkout)?
+        || source == root
+        || !Worktree::inspect(&source)
+            .map_err(|_| Problem::Checkout)?
+            .linked_worktrees
+            .iter()
+            .any(|link| Path::new(&link.root) == root)
+        || workspace.changed != 0
+        || workspace.branch.is_some()
+        || !root.join(".git").is_file()
+        || !workspace.linked_worktrees.iter().any(|link| {
+            Path::new(&link.root)
+                .canonicalize()
+                .is_ok_and(|path| path == source)
+        })
+    {
+        return Err(Problem::Checkout);
+    }
+    let origin = git::git_command(
+        &source,
+        &["config", "--local", "--get-all", "remote.origin.url"],
+    )
+    .output()
+    .map_err(|_| Problem::Checkout)?;
+    let remote = std::str::from_utf8(&origin.stdout)
+        .map_err(|_| Problem::Checkout)?
+        .trim_end_matches(['\r', '\n'])
+        .trim_end_matches(".git");
+    if !origin.status.success()
+        || !["https://github.com/", "git@github.com:"]
+            .iter()
+            .any(|prefix| {
+                remote
+                    .strip_prefix(prefix)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&pull.repository))
+            })
+    {
+        return Err(Problem::Checkout);
+    }
+    let identity = workspace.evidence.checkout.ok_or(Problem::Checkout)?;
+    if !matches!(
+        gh::inspect_checkout(
+            root,
+            &pull.base,
+            &pull.head,
+            &identity.tree,
+            &identity.commit
+        ),
+        gh::Checkout::Head { .. } | gh::Checkout::SyntheticMerge { .. }
+    ) || !git::commit_identity(root, &pull.head).is_some_and(|(tree, _)| tree == pull.head_tree)
+    {
+        return Err(Problem::Checkout);
+    }
+    let common = workspace
+        .common_directory
+        .as_deref()
+        .ok_or(Problem::Checkout)?;
+    let identities = [
+        directory(&source)?,
+        directory(root)?,
+        directory(Path::new(common))?,
+    ];
+    Ok(CheckedCheckout {
+        root: workspace.root,
+        commit: identity.commit,
+        tree: identity.tree,
+        identities,
+    })
+}
+
 impl Scope<'_> {
     fn bind(
         &self,
@@ -161,79 +248,11 @@ impl Scope<'_> {
         {
             return Err(Problem::Stale);
         }
-        let workspace = Worktree::inspect(self.checkout).map_err(|_| Problem::Checkout)?;
-        let root = Path::new(&workspace.root);
-        let source = self
-            .repository
-            .canonicalize()
-            .map_err(|_| Problem::Checkout)?;
-        if root.canonicalize().map_err(|_| Problem::Checkout)?
-            != self
-                .checkout
-                .canonicalize()
-                .map_err(|_| Problem::Checkout)?
-            || source == root
-            || !Worktree::inspect(&source)
-                .map_err(|_| Problem::Checkout)?
-                .linked_worktrees
-                .iter()
-                .any(|link| Path::new(&link.root) == root)
-            || workspace.changed != 0
-            || workspace.branch.is_some()
-            || !root.join(".git").is_file()
-            || !workspace.linked_worktrees.iter().any(|link| {
-                Path::new(&link.root)
-                    .canonicalize()
-                    .is_ok_and(|path| path == source)
-            })
-        {
+        let checkout = inspect_candidate_checkout(self.repository, self.checkout, pull)?;
+        if checkout.tree != build.tree {
             return Err(Problem::Checkout);
         }
-        let origin = git::git_command(
-            &source,
-            &["config", "--local", "--get-all", "remote.origin.url"],
-        )
-        .output()
-        .map_err(|_| Problem::Checkout)?;
-        let remote = std::str::from_utf8(&origin.stdout)
-            .map_err(|_| Problem::Checkout)?
-            .trim_end_matches(['\r', '\n'])
-            .trim_end_matches(".git");
-        if !origin.status.success()
-            || !["https://github.com/", "git@github.com:"]
-                .iter()
-                .any(|prefix| {
-                    remote
-                        .strip_prefix(prefix)
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&pull.repository))
-                })
-        {
-            return Err(Problem::Checkout);
-        }
-        let identity = workspace.evidence.checkout.ok_or(Problem::Checkout)?;
-        if !matches!(
-            gh::inspect_checkout(
-                root,
-                &build.base,
-                &build.head,
-                &build.tree,
-                &identity.commit
-            ),
-            gh::Checkout::Head { .. } | gh::Checkout::SyntheticMerge { .. }
-        ) || !git::commit_identity(root, &build.head)
-            .is_some_and(|(tree, _)| tree == pull.head_tree)
-        {
-            return Err(Problem::Checkout);
-        }
-        let common = workspace
-            .common_directory
-            .as_deref()
-            .ok_or(Problem::Checkout)?;
-        let identities = vec![
-            directory(&source)?,
-            directory(root)?,
-            directory(Path::new(common))?,
-        ];
+        let root = Path::new(&checkout.root);
         let bytes = patch(root, build)?;
         Ok((
             Binding {
@@ -245,9 +264,9 @@ impl Scope<'_> {
                 key: digest(self.reviewer_public_key.as_bytes()),
                 ticket,
                 build: build.clone(),
-                checkout: identity.commit,
-                worktree: workspace.root,
-                identities,
+                checkout: checkout.commit,
+                worktree: checkout.root,
+                identities: checkout.identities,
                 digest: digest(&bytes),
             },
             bytes,
@@ -270,6 +289,13 @@ impl Assignment {
             && saved.coordinator == coordinator
             && saved.ticket == ticket
             && saved.reviewer == reviewer
+    }
+
+    pub(super) fn matches_checkout(&self, checkout: &CheckedCheckout) -> bool {
+        self.binding.worktree == checkout.root
+            && self.binding.checkout == checkout.commit
+            && self.binding.build.tree == checkout.tree
+            && self.binding.identities == checkout.identities
     }
 
     pub(super) fn matches_target(&self, pull: &PullIdentity) -> bool {

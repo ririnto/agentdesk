@@ -215,6 +215,10 @@ pub enum EvidenceLoss {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Submit(Build),
+    DesktopSubmit {
+        build: Build,
+        admission: [u8; 32],
+    },
     AssignReview {
         pull_request: PullRequest,
         reviewer: Agent,
@@ -569,7 +573,7 @@ impl Queue {
             return Err(Rejection::Unauthorized);
         }
         match &entry.event {
-            Submit(build) => self.submit(build)?,
+            Submit(build) | DesktopSubmit { build, .. } => self.submit(build)?,
             AssignReview {
                 pull_request,
                 reviewer,

@@ -229,6 +229,13 @@ function App() {
       }
       return next;
     } catch (reason) {
+      if (operation.kind === "submit_queue_candidate") {
+        try {
+          setView(await send({ kind: "snapshot" }));
+        } catch {
+          setView(current => current ? { ...current, pull_identity: null, queue_history: null } : current);
+        }
+      }
       setError(typeof reason === "string" ? reason : "unknown");
     } finally {
       inFlight.current = false;
@@ -575,6 +582,8 @@ function App() {
             <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
               sessions={view.managed_mcp?.sessions ?? []} openTimeline={id => { setLinkedRun(id); setWorkspaceView("sessions"); }}
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
+              linkedCheckouts={active.linked_worktrees.filter(item => item.branch === null).map(item => item.root)}
+              submitCandidate={submission => void update({ kind: "submit_queue_candidate", root: active.root, submission })}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}
               clearPullIdentity={() => void update({ kind: "clear_pull_identity", root: active.root })}
               auditHistory={auditHistory}
