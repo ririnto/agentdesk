@@ -1,4 +1,5 @@
 //! Cooperative writer for a private local profile. GitHub mutations are not supported.
+pub mod atomic;
 use super::{
     review::{self, Assignment, Packet, Receipt, Scope},
     *,
@@ -19,6 +20,7 @@ pub enum Block {
     Checks(verified::Blocker),
     Approval,
     Plan,
+    Atomic(atomic::AtomicBlock),
     Changed,
 }
 impl From<Rejection> for Block {
@@ -41,6 +43,8 @@ struct Record {
     observations: BTreeMap<usize, Observation>,
     #[serde(default)]
     admissions: BTreeMap<NonZeroU64, Admission>,
+    #[serde(default)]
+    atomic: BTreeMap<usize, atomic::AtomicRecord>,
 }
 
 impl Record {
@@ -109,7 +113,7 @@ pub enum DesktopReview {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewerPin {
     id: NonZeroU64,
@@ -319,7 +323,7 @@ impl HistoryView {
             if record.repository != pull.repository_id || !record.complete_admissions() {
                 return History::Unreadable;
             }
-            let journal = record.journal;
+            let journal = record.journal.clone();
             let Ok(queue) = Queue::replay(
                 journal.policy.clone(),
                 mode,
@@ -328,6 +332,9 @@ impl HistoryView {
             ) else {
                 return History::Unreadable;
             };
+            if !atomic::valid_record(&record, &queue) {
+                return History::Unreadable;
+            }
             *revision = Some(queue.revision());
             let Ok(number) = pull.number.parse() else {
                 return History::Unreadable;
@@ -337,6 +344,7 @@ impl HistoryView {
                 return History::None;
             };
             *assessment = mode == QueueMode::Live
+                && atomic::pending(&record).is_none()
                 && pull.open
                 && queue.policy.coordinator.0 == pull.account_id
                 && candidate.disposition == Disposition::Pending
@@ -512,6 +520,7 @@ impl Writer {
                 receipts: BTreeMap::new(),
                 observations: BTreeMap::new(),
                 admissions: BTreeMap::new(),
+                atomic: BTreeMap::new(),
             },
             Err(_) => return Err(Block::Storage),
         };
@@ -527,6 +536,9 @@ impl Writer {
             self.initial_base.clone(),
             record.journal.clone(),
         )?;
+        if !atomic::valid_record(&record, &queue) {
+            return Err(Block::Storage);
+        }
         Ok((record, queue))
     }
     /// Read-only projection. A replayed permit is not an integration capability.
@@ -544,11 +556,7 @@ impl Writer {
         record.receipts.remove(&ticket.0).ok_or(Block::Untrusted)
     }
 
-    fn update<T>(
-        &self,
-        revision: usize,
-        change: impl FnOnce(&mut Queue, &mut Record) -> Result<T, Block>,
-    ) -> Result<T, Block> {
+    fn lock(&self) -> Result<File, Block> {
         fs::create_dir_all(self.file.parent().ok_or(Block::Storage)?)
             .map_err(|_| Block::Storage)?;
         // Lock a stable sibling, never the journal inode replaced by persist.
@@ -560,9 +568,21 @@ impl Writer {
             .open(self.file.with_extension("lock"))
             .map_err(|_| Block::Storage)?;
         lock.lock().map_err(|_| Block::Storage)?;
+        Ok(lock)
+    }
+
+    fn update<T>(
+        &self,
+        revision: usize,
+        change: impl FnOnce(&mut Queue, &mut Record) -> Result<T, Block>,
+    ) -> Result<T, Block> {
+        let _lock = self.lock()?;
         let (mut record, mut queue) = self.load()?;
         if queue.revision() != revision {
             return Err(Rejection::StaleRevision.into());
+        }
+        if atomic::pending(&record).is_some() {
+            return Err(Block::Atomic(atomic::AtomicBlock::Pending));
         }
         let result = change(&mut queue, &mut record)?;
         record.journal = queue.journal();
@@ -887,19 +907,21 @@ impl Writer {
         }
     }
 
-    /// Live reviews and checks must use the authenticated paths below. Only simulations
-    /// may record a merge: GitHub's public endpoint does not compare both refs.
+    /// Live reviews, checks and integration receipts require their authenticated paths.
+    /// Raw append never records a live merge.
     pub fn append(&self, revision: usize, entry: Entry) -> Result<(), Block> {
-        if matches!(entry.event, Event::DesktopSubmit { .. })
-            || self.mode == QueueMode::Live
-                && !matches!(
-                    entry.event,
-                    Event::Submit(_)
-                        | Event::Withdraw { .. }
-                        | Event::AdvanceBase { .. }
-                        | Event::Finish { .. }
-                        | Event::RetractCheck { .. }
-                )
+        if matches!(
+            entry.event,
+            Event::DesktopSubmit { .. } | Event::PrepareAtomic { .. }
+        ) || self.mode == QueueMode::Live
+            && !matches!(
+                entry.event,
+                Event::Submit(_)
+                    | Event::Withdraw { .. }
+                    | Event::AdvanceBase { .. }
+                    | Event::Finish { .. }
+                    | Event::RetractCheck { .. }
+            )
         {
             return Err(Block::Untrusted);
         }
@@ -1118,7 +1140,9 @@ impl Writer {
             Ok(jobs) => jobs,
             Err(problem) => {
                 let cause = match &problem {
-                    Block::Queue(_) | Block::Storage | Block::Plan => return Err(problem),
+                    Block::Queue(_) | Block::Storage | Block::Plan | Block::Atomic(_) => {
+                        return Err(problem);
+                    }
                     Block::Review(_) | Block::Untrusted => EvidenceLoss::Review,
                     Block::Checks(verified::Blocker::Changed) | Block::Changed => {
                         EvidenceLoss::ObservationChanged

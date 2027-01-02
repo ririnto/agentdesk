@@ -662,6 +662,13 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         }
     );
     assert!(history.assessment_available);
+    crate::integration::writer::atomic::tests::exercise_checked(
+        &desktop_profile,
+        &input,
+        &assessment_pull,
+        all_provider,
+        attestation,
+    );
     let blocked_approval = |endpoint: &str| {
         let mut value: Value = serde_json::from_slice(&all_provider(endpoint)?).unwrap();
         if let Some(decision) = value.pointer_mut("/data/repository/pullRequest/reviewDecision") {

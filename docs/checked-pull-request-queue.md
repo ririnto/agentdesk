@@ -198,11 +198,43 @@ The integration tests cover competing starts, stale checks, review replacement, 
 Even a passing assessment returns `BlockedNoAtomicMerge`. Neither GitHub's
 [REST merge](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
 nor [GraphQL merge input](https://docs.github.com/en/graphql/reference/input-objects#mergepullrequestinput)
-compares an expected base as well as the head. The writer performs no GitHub
-mutation and records no live merge. A future server operation must enforce
-both refs under explicit authority. Its resulting Git tree must match before
-the queue can record success. The typed queue tests exercise that tree check
-without sending any merge request.
+compares an expected base as well as the head. The GitHub adapter performs no
+mutation and the desktop offers no live merge control.
+
+The native `writer::atomic` contract is reserved for an independently verified
+provider which atomically compares both refs, the tree, the authenticated
+approval, required workflows and the exact reviewed evidence. No installed
+provider implements it. The trusted native operator must separately pin the
+provider identity in `atomic-provider-pins-v1.json`, keyed by repository ID.
+Each pin names `provider`, `repository_id`, `account` and `contract`
+(`ExactMergeV1`). The authenticated provider identity must match this pin.
+A successful atomic operation must publish an immutable authenticated receipt with its merge commit in the same server
+transaction. A head-only operation or a closed PR is not this capability.
+
+The writer persists a one-shot intent and its journal fingerprint before the
+single acceptance request. Atomic acceptance requires a successful file sync,
+same-directory replacement and directory namespace sync on the destination
+filesystem. On Unix, the native barrier also syncs the same-volume ancestor
+directories; a filesystem which rejects a barrier cannot dispatch. The
+contract assumes the filesystem and storage honor successful flush requests.
+The Windows file flush and write-through rename APIs do not establish the
+required unprivileged same-volume namespace durability; native atomic
+acceptance is disabled there until a supported barrier is verified.
+This does not change ordinary local journal persistence or read-only assessment.
+A failed post-replacement barrier can leave an intent visible, but it does not
+send an acceptance request. Recovery still does not retry that request.
+Pending intent freezes other journal mutations.
+After an interrupted request, recovery only looks up the authenticated
+receipt; absence or ambiguity never initiates another acceptance request.
+The current native trust and provider scope must still match. An accepted
+receipt must identify the exact intent, and the local Git merge object must
+have the expected tree and ordered base/head parents. The acknowledgement
+and resulting queue transition are saved together with the same durability
+barrier; retrying a visible acknowledgement requires its namespace sync. A terminal provider
+rejection withdraws the attempt without recording integration success.
+If a provider cannot certify a terminal receipt, the pending intent remains
+blocked. The test fixture implements the atomic contract with a disposable
+Git ref transaction; it does not establish a real provider's capability.
 
 ## Integration design
 

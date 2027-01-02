@@ -42,7 +42,15 @@ for (const [directory, module, name, violation] of [
   ["merge-queue", "MergeQueue", "KeepActive", "ActiveCurrent"],
   ["merge-queue", "MergeQueue", "KeepWithdrawn", "ActiveCurrent"],
   ["merge-queue", "MergeQueue", "UnauthorizedMerge", "AuthorizedMerge"],
-  ["merge-queue", "MergeQueue", "UnpinnedReplay", "PinnedMode"]
+  ["merge-queue", "MergeQueue", "UnpinnedReplay", "PinnedMode"],
+  ["merge-queue", "AtomicRecovery", "AtomicRecovery", null],
+  ["merge-queue", "AtomicRecovery", "AtomicRetry", "SingleAcceptance"],
+  ["merge-queue", "AtomicRecovery", "AtomicUnfrozen", "FrozenPending"],
+  ["merge-queue", "AtomicRecovery", "AtomicWrongEvidence", "AtomicEvidence"],
+  ["merge-queue", "AtomicRecovery", "AtomicWrongReceipt", "ExactReceipt"],
+  ["merge-queue", "AtomicRecovery", "AtomicRevoked", "AuthorizedRecord"],
+  ["merge-queue", "AtomicRecovery", "AtomicForgottenIntent", "MarkerMatches"],
+  ["merge-queue", "AtomicRecovery", "AtomicNoBarrier", "DurableBeforeAcceptance"]
 ]) {
   const model = path.join(assets, directory, `${module}.tla`);
   const result = run("tlaplus", [
@@ -80,7 +88,13 @@ for (const [directory, module, mutations] of [
     ["keep-withdrawn", "{ state with active := none }", "state"],
     ["simulation-permit", "if state.mode = .live then", "if True then"],
     ["unauthorized-observation", "actor == policy.coordinator", "true"],
-    ["unpinned-mode", "initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)", "initialPolicy = requestedPolicy ∧ initialBase = requestedBase)"]
+    ["unpinned-mode", "initialPolicy = requestedPolicy ∧ initialMode = requestedMode ∧ initialBase = requestedBase)", "initialPolicy = requestedPolicy ∧ initialBase = requestedBase)"],
+    ["unchecked-recovery-intent", "decide (receipt.intent = pending ∧ authority = pending.provider", "decide (authority = pending.provider"],
+    ["unchecked-recovery-authority", "receipt.intent = pending ∧ authority = pending.provider ∧\n    receipt.authenticated", "receipt.intent = pending ∧ receipt.authenticated"],
+    ["unchecked-recovery-tree", "receipt.tree = pending.tree ∧ verifiedTree = pending.tree)", "receipt.tree = pending.tree)"],
+    ["replay-dispatch", "durable = true ∧ armed = true ∧ calls = 0)", "durable = true ∧ calls = 0)"],
+    ["without-durable-barrier", "durable = true ∧ armed = true ∧ calls = 0)", "armed = true ∧ calls = 0)"],
+    ["unchecked-intent-marker", "decide (marker = payload)", "true"]
   ]]
 ]) {
   const proof = path.join(assets, directory);
@@ -102,7 +116,7 @@ for (const [directory, module, mutations] of [
     writeFileSync(source, broken);
     const result = run("lean-verify", ["--project", mutated], 180_000);
     const rejected = JSON.parse(result.output);
-    const diagnostic = name === "unpinned-mode" ? "Type mismatch"
+    const diagnostic = name === "unpinned-mode" || name.startsWith("unchecked-recovery-") || name === "replay-dispatch" || name === "unchecked-intent-marker" || name === "without-durable-barrier" ? "Type mismatch"
       : name === "unchecked-admission-identity" ? "simp_all made no progress" : "unsolved goals";
     if (result.status !== 1 || rejected.status !== "failed" || !rejected.output?.includes(diagnostic)) {
       throw new Error(`Unexpected Lean result for ${name}: ${result.output}${result.diagnostics}`);
