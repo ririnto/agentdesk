@@ -269,12 +269,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     let moved = root.join("moved-review");
     git(
         &source,
-        &[
-            "worktree",
-            "move",
-            checkout.to_str().unwrap(),
-            moved.to_str().unwrap(),
-        ],
+        &["worktree", "move", "../review", "../moved-review"],
     );
     submission.checkout = moved.display().to_string();
     assert_eq!(
@@ -285,13 +280,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     );
     git(
         &source,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            checkout.to_str().unwrap(),
-            head.as_str(),
-        ],
+        &["worktree", "add", "--detach", "../review", head.as_str()],
     );
     submission.checkout = checkout.display().to_string();
     assert_eq!(
@@ -330,15 +319,10 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             .history,
         crate::integration::writer::History::Unreadable
     );
-    git(&source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git(&source, &["worktree", "remove", "../review"]);
     git(
         &source,
-        &[
-            "worktree",
-            "move",
-            moved.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ],
+        &["worktree", "move", "../moved-review", "../review"],
     );
     assert_eq!(
         HistoryView::read(&desktop_profile, &second_pull, None).observed_revision,

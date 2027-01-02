@@ -2,7 +2,7 @@ using namespace System.Windows.Automation
 
 param([Parameter(Mandatory)][string]$Application)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 
 # A WebView2 profile override does not redirect Tauri's application data.
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path "$env:APPDATA\com.ririnto.agentdesk\workspace-v1.json")) {
@@ -250,10 +250,9 @@ function Check-Audit([switch]$Restore) {
     if ($value.Current.Value -cne 'Manual only') { throw 'Unexpected initial interval' }
     $interval.GetCurrentPattern([ScrollItemPattern]::Pattern).ScrollIntoView()
     $interval.SetFocus()
-    $interval.GetCurrentPattern([ExpandCollapsePattern]::Pattern).Expand()
-    $minute = Find-Control ([ControlType]::ListItem) 'Every minute'
+    $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Manual only' -Focused
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $minute.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+    [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
     $null = Find-Control ([ControlType]::ComboBox) 'Local audit interval' 'Every minute'
     $audit = Find-Control ([ControlType]::Button) 'Audit local journals'
     $audit.SetFocus()
