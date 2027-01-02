@@ -283,7 +283,12 @@ fn github_fixture(
         }
         "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([
             {"type":"deletion"},
-            {"type":"workflows","parameters":{"workflows":[{"path":".github/workflows/quality.yml","repository_id":80,"ref":"refs/heads/main"}]}},
+            {"type":"workflows","parameters":{"workflows":[
+                {"path":".github/workflows/quality.yml","repository_id":80,"ref":"refs/heads/main"},
+                {"path":".github/workflows/quality.yml","repository_id":81,"ref":"refs/heads/main"},
+                {"path":".github/workflows/quality.yml","repository_id":80,"ref":"refs/heads/release","sha":head},
+                {"path":".github/workflows/quality.yml","repository_id":80,"ref":"refs/heads/release","sha":other}
+            ]}},
             {"type":"required_status_checks","parameters":{
                 "required_status_checks":[{"context":"Release verification","integration_id":42},{"context":"Build"}],
                 "strict_required_status_checks_policy":true},"ruleset_source":"fixture-private-marker"}

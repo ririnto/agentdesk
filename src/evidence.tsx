@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { AuditInterval, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
+import type { AuditInterval, BasePolicy, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
   root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
@@ -146,6 +146,13 @@ function JournalAudit({ enabled: available, audit, locale, text, history, cadenc
 }
 
 type Check = Extract<HeadCheckObservation, {state:"reported"}>["checks"][number];
+type Workflow = Extract<BasePolicy, {state:"reported"}>["workflows"][number];
+
+function workflowsByIdentity(workflows: Workflow[]) {
+  return new Map(workflows.map(workflow => [
+    JSON.stringify([workflow.repository_id, workflow.path, workflow.ref, workflow.sha]), workflow,
+  ]));
+}
 
 function CheckResult({check, text}: {check: Check; text: Copy}) {
   return <>
@@ -154,11 +161,12 @@ function CheckResult({check, text}: {check: Check; text: Copy}) {
   </>;
 }
 
-function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: AuditControls & {
+function IntegrationStatus({ pull, history, open, policy, workflowPolicy, jobs, ...controls }: AuditControls & {
   pull: Extract<NonNullable<Snapshot["pull_identity"]>, { state: "ready" }>;
   history: Snapshot["queue_history"];
   open: boolean;
   policy: () => void;
+  workflowPolicy: (identity: string) => void;
   jobs: () => void;
 }) {
   const {text} = controls;
@@ -188,6 +196,22 @@ function IntegrationStatus({ pull, history, open, policy, jobs, ...controls }: A
             <code>#{check.id}</code>
             <CheckResult check={check} text={text} />
           </li>)}</ul>}
+        </section>
+      </details>);
+    }
+  }
+  if (pull.rules.state === "reported") {
+    const workflows = workflowsByIdentity(pull.rules.workflows);
+    for (const [identity, workflow] of workflows) {
+      const sharedRef = [...workflows.values()].some(other => other !== workflow &&
+        other.repository_id === workflow.repository_id && other.path === workflow.path && other.ref === workflow.ref);
+      const label = [`${text.workflowUnverified}: ${workflow.path}`,
+        `${text.workflowRepo}: ${workflow.repository_id}`, workflow.ref, sharedRef && workflow.sha].filter(Boolean).join(" · ");
+      gaps.push(<details key={`workflow:${identity}`} className="check-blocker">
+        <summary dir="auto">{label}</summary>
+        <section aria-label={label}>
+          <p><strong>{text.ciObserver}</strong> · <span>{text.workflowAction}</span></p>
+          <button type="button" onClick={() => workflowPolicy(identity)}>{text.policyStage}</button>
         </section>
       </details>);
     }
@@ -230,6 +254,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
 }) {
   const [open,setOpen] = useState(false);
   const policy = useRef<HTMLElement>(null);
+  const workflowRows = useRef(new Map<string, HTMLLIElement>());
   const jobs = useRef<HTMLElement>(null);
   const numberField = useRef<HTMLInputElement>(null);
   const [repository, setRepository] = useState("");
@@ -259,7 +284,8 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
       <p role="status"><strong><bdi>{observation.repository} #{observation.number}</bdi></strong> · {observation.open ? text.pullOpen : text.pullClosed}</p>
       <IntegrationStatus key={`${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
         pull={observation} history={history} text={text} open={open} enabled={enabled} audit={audit} cadence={cadence} locale={locale}
-        policy={() => policy.current?.focus()} jobs={() => jobs.current?.focus()} />
+        policy={() => policy.current?.focus()} workflowPolicy={identity => workflowRows.current.get(identity)?.focus()}
+        jobs={() => jobs.current?.focus()} />
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>
@@ -277,7 +303,8 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, te
             {observation.rules.last_push && <li>{text.lastPush}</li>}
             {observation.rules.dismiss_stale && <li>{text.dismissStale}</li>}
             {observation.rules.resolve_threads && <li>{text.resolveThreads}</li>}
-            {observation.rules.workflows.map((workflow, index) => <li key={index}>
+            {[...workflowsByIdentity(observation.rules.workflows)].map(([identity, workflow]) => <li key={identity} tabIndex={-1}
+              ref={element => { if (element) workflowRows.current.set(identity, element); else workflowRows.current.delete(identity); }}>
               <strong><bdi>{workflow.path}</bdi></strong>
               <span>{text.workflowRepo}: {workflow.repository_id}</span>
               {workflow.ref && <bdi>{workflow.ref}</bdi>}
