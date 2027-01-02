@@ -229,7 +229,7 @@ function App() {
       }
       return next;
     } catch (reason) {
-      if (operation.kind === "submit_queue_candidate" || operation.kind === "queue_review") {
+      if (operation.kind === "submit_queue_candidate" || operation.kind === "queue_review" || operation.kind === "assess_queue_candidate") {
         try {
           setView(await send({ kind: "snapshot" }));
         } catch {
@@ -583,6 +583,7 @@ function App() {
               sessions={view.managed_mcp?.sessions ?? []} openTimeline={id => { setLinkedRun(id); setWorkspaceView("sessions"); }}
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
               reviewAction={action => update({ kind: "queue_review", root: active.root, action })}
+              assessCandidate={revision => void update({ kind: "assess_queue_candidate", root: active.root, revision })}
               linkedCheckouts={active.linked_worktrees.filter(item => item.branch === null).map(item => item.root)}
               submitCandidate={submission => void update({ kind: "submit_queue_candidate", root: active.root, submission })}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}

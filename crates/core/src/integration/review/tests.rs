@@ -564,6 +564,250 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             .revision(),
         3
     );
+    // Desktop assessment requires the operator's complete plan, not renderer-supplied identities.
+    assert_eq!(
+        reopened
+            .assess_queue_candidate(&selected_root, 3, provider, |_| false)
+            .err(),
+        Some(crate::Error::QueueAssessmentPlanUnavailable)
+    );
+    assert_eq!(
+        reopened.snapshot().queue_history.unwrap().observed_revision,
+        Some(3)
+    );
+    let reports = [("Linux", 200), ("macOS", 201), ("Windows", 202)].map(|(name, id)| {
+        let mut job = report.clone();
+        job["id"] = json!(id);
+        job["name"] = json!(name);
+        job["check_run_url"] = json!(format!(
+            "https://api.github.com/repos/fictional/coast/check-runs/{id}"
+        ));
+        job
+    });
+    let all_provider = |endpoint: &str| {
+        if endpoint.ends_with("/attempts/1/jobs?per_page=100") {
+            return Ok(serde_json::to_vec(&json!({"total_count":3,"jobs":reports})).unwrap());
+        }
+        if endpoint.ends_with("/check-runs?per_page=100&filter=latest") {
+            return Ok(serde_json::to_vec(&json!({"total_count":3,"check_runs":reports})).unwrap());
+        }
+        provider(endpoint)
+    };
+    let PullIdentityObservation::Ready(assessment_pull) =
+        gh::observe_pull_identity_with(&input, all_provider)
+    else {
+        panic!()
+    };
+    let plan = json!({"9":{"platforms":{"Linux":"Linux","MacOs":"macOS","Windows":"Windows"},
+        "runs":[{"target":{"owner":"fictional","repository":"coast","pull_request":17,"head":head,"base":base,"tree":tree,
+        "workflow":42,"workflow_path":".github/workflows/ci.yml","run":100,"required_jobs":["Linux","macOS","Windows"]},
+        "app":51,"signer_commit":base,"workflow_ref":"refs/heads/main","claims":[
+            {"run":100,"attempt":1,"job":200,"commit":head},{"run":100,"attempt":1,"job":201,"commit":head},
+            {"run":100,"attempt":1,"job":202,"commit":head}]}]}});
+    let plan_path = desktop_profile.join("hosted-plans-v1.json");
+    let mut incomplete = plan.clone();
+    incomplete["9"]["platforms"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Windows");
+    fs::write(&plan_path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+    reopened.pull_identity = Some(PullIdentityObservation::Ready(assessment_pull.clone()));
+    assert_eq!(
+        reopened
+            .assess_queue_candidate(&selected_root, 3, all_provider, |_| false)
+            .err(),
+        Some(crate::Error::QueueAssessmentPlanUnavailable)
+    );
+    fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
+    let attestation = |binding: &gh::verified::JobBinding| {
+        binding.checkout == head
+            && binding.tree == tree
+            && binding.signer_commit == base
+            && [200, 201, 202].contains(&binding.job.get())
+    };
+    let barrier = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|threads| {
+        let assess = || {
+            let mut client = crate::Desk::load(&desktop_profile, "en").unwrap();
+            client.pull_identity = Some(PullIdentityObservation::Ready(assessment_pull.clone()));
+            barrier.wait();
+            client
+                .assess_queue_candidate(&selected_root, 3, all_provider, attestation)
+                .map(|snapshot| snapshot.queue_history.unwrap().observed_revision.unwrap())
+        };
+        let first = threads.spawn(assess);
+        let second = threads.spawn(assess);
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|result| **result == Ok(7)).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| **result == Err(crate::Error::QueueAssessmentStale))
+            .count(),
+        1
+    );
+    let mut assessed = crate::Desk::load(&desktop_profile, "ko").unwrap();
+    assessed.pull_identity = Some(PullIdentityObservation::Ready(assessment_pull.clone()));
+    let checked = assessed
+        .assess_queue_candidate(&selected_root, 7, all_provider, attestation)
+        .unwrap();
+    let history = checked.queue_history.unwrap();
+    assert_eq!(history.observed_revision, Some(7));
+    assert_eq!(
+        history.observed.history,
+        History::Checked {
+            tree: tree.clone(),
+            platforms: [Platform::Linux, Platform::MacOs, Platform::Windows].into()
+        }
+    );
+    assert!(history.assessment_available);
+    let blocked_approval = |endpoint: &str| {
+        let mut value: Value = serde_json::from_slice(&all_provider(endpoint)?).unwrap();
+        if let Some(decision) = value.pointer_mut("/data/repository/pullRequest/reviewDecision") {
+            *decision = json!("REVIEW_REQUIRED");
+        }
+        Ok(serde_json::to_vec(&value).unwrap())
+    };
+    let PullIdentityObservation::Ready(stale_pull) =
+        gh::observe_pull_identity_with(&input, blocked_approval)
+    else {
+        panic!()
+    };
+    let stale_history = HistoryView::read(&desktop_profile, &stale_pull, None, Some(&source));
+    assert_eq!(stale_history.observed.history, History::StaleObservation);
+    assert!(stale_history.assessment_available);
+    let damaged = root.join("assessment-missing-assignment");
+    fs::create_dir(&damaged).unwrap();
+    for name in [
+        "workspace-v1.json",
+        "reviewer-pins-v1.json",
+        "hosted-plans-v1.json",
+    ] {
+        fs::copy(desktop_profile.join(name), damaged.join(name)).unwrap();
+    }
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(desktop_profile.join("queue-9-observed.json")).unwrap())
+            .unwrap();
+    record["assignments"] = json!({});
+    fs::write(
+        damaged.join("queue-9-observed.json"),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let mut damaged_client = crate::Desk::load(&damaged, "en").unwrap();
+    damaged_client.pull_identity = Some(PullIdentityObservation::Ready(assessment_pull.clone()));
+    assert_eq!(
+        damaged_client
+            .assess_queue_candidate(&selected_root, 7, all_provider, attestation)
+            .err(),
+        Some(crate::Error::QueueAssessmentReview)
+    );
+    assert!(
+        desktop_writer(&damaged)
+            .snapshot()
+            .unwrap()
+            .merge_permit()
+            .is_none()
+    );
+    for failure in [
+        "missing-pin",
+        "unreadable-pin",
+        "different-reviewer",
+        "missing-plan",
+    ] {
+        let profile = root.join(failure);
+        fs::create_dir(&profile).unwrap();
+        for name in [
+            "workspace-v1.json",
+            "queue-9-observed.json",
+            "reviewer-pins-v1.json",
+            "hosted-plans-v1.json",
+        ] {
+            fs::copy(desktop_profile.join(name), profile.join(name)).unwrap();
+        }
+        let pins_path = profile.join("reviewer-pins-v1.json");
+        match failure {
+            "missing-pin" => fs::remove_file(&pins_path).unwrap(),
+            "unreadable-pin" => {
+                fs::remove_file(&pins_path).unwrap();
+                fs::create_dir(&pins_path).unwrap();
+            }
+            "different-reviewer" => {
+                let mut other = pin.clone();
+                other["9"]["id"] = json!(22);
+                fs::write(&pins_path, serde_json::to_vec(&other).unwrap()).unwrap();
+            }
+            _ => fs::remove_file(profile.join("hosted-plans-v1.json")).unwrap(),
+        }
+        let mut client = crate::Desk::load(&profile, "en").unwrap();
+        client.pull_identity = Some(PullIdentityObservation::Ready(assessment_pull.clone()));
+        assert_eq!(
+            client
+                .assess_queue_candidate(&selected_root, 3, all_provider, attestation)
+                .err(),
+            Some(crate::Error::QueueAssessmentStale)
+        );
+        assert_eq!(desktop_writer(&profile).snapshot().unwrap().revision(), 7);
+        let expected_error = if failure == "missing-plan" {
+            crate::Error::QueueAssessmentPlanUnavailable
+        } else {
+            crate::Error::QueueAssessmentReview
+        };
+        let cause = if failure == "missing-plan" {
+            EvidenceLoss::HostedChecks
+        } else {
+            EvidenceLoss::Review
+        };
+        assert_eq!(
+            client
+                .assess_queue_candidate(&selected_root, 7, all_provider, attestation)
+                .err(),
+            Some(expected_error)
+        );
+        let history = client.snapshot().queue_history.unwrap();
+        assert_eq!(
+            history.observed.history,
+            History::Withdrawn { cause: Some(cause) }
+        );
+        assert_eq!(history.observed_revision, Some(8));
+        assert!(!history.assessment_available);
+        assert!(
+            desktop_writer(&profile)
+                .snapshot()
+                .unwrap()
+                .merge_permit()
+                .is_none()
+        );
+    }
+    let revoked = |endpoint: &str| {
+        if endpoint.ends_with("/permission") {
+            denied_provider(endpoint)
+        } else {
+            all_provider(endpoint)
+        }
+    };
+    assert_eq!(
+        assessed
+            .assess_queue_candidate(&selected_root, 7, revoked, attestation)
+            .err(),
+        Some(crate::Error::QueueAssessmentReview)
+    );
+    let invalidated = assessed.snapshot().queue_history.unwrap();
+    assert_eq!(invalidated.observed_revision, Some(8));
+    assert_eq!(
+        invalidated.observed.history,
+        History::Withdrawn {
+            cause: Some(EvidenceLoss::Review)
+        }
+    );
+    assert!(
+        desktop_writer(&desktop_profile)
+            .snapshot()
+            .unwrap()
+            .merge_permit()
+            .is_none()
+    );
     for withdraw in [false, true] {
         let profile = root.join(if withdraw {
             "desktop-withdrawn"

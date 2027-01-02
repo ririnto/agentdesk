@@ -253,7 +253,7 @@ export type Snapshot = {
   active_checkout: { commit: string; tree: string } | null;
   pull_identity: PullIdentityObservation | null;
   review_packet: ReviewPacket | null;
-  queue_history: { observed: QueueHistory; observed_revision: number | null; simulation: QueueHistory; checked_at: number | null; change: "neither" | "observed" | "simulation" | "both" | null } | null;
+  queue_history: { observed: QueueHistory; observed_revision: number | null; assessment_available: boolean; simulation: QueueHistory; checked_at: number | null; change: "neither" | "observed" | "simulation" | "both" | null } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
   system_language: "english" | "korean";
@@ -278,6 +278,7 @@ export type Request =
   | { kind: "clear_pull_identity"; root: string }
   | { kind: "submit_queue_candidate"; root: string; submission: DesktopSubmission }
   | { kind: "queue_review"; root: string; action: DesktopReview }
+  | { kind: "assess_queue_candidate"; root: string; revision: number }
   | { kind: "audit_pull_history"; root: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "duplicate_session_draft"; root: string; draft: Workspace["session_drafts"][number] }

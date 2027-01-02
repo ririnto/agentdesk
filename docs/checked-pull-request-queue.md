@@ -163,7 +163,10 @@ The integration tests cover competing starts, stale checks, review replacement, 
 1. Submit the candidate, assign the reviewer and deliver the blinded packet.
    Grade with the returned signature. The writer stores both the assignment
    and receipt. The live writer rejects raw review, check and merge events.
-2. Assess a single candidate using trusted workflow plans and the job name for
+2. Open **Integration assessment** in the desktop and assess the reviewed candidate.
+   The trusted operator configures the hosted workflow plan in the native profile.
+   The renderer passes only the selected workspace and journal revision.
+   Assess a single candidate using trusted workflow plans and the job name for
    each required platform. The writer rechecks the signed review, checkout,
    branch policy, authenticated GitHub identity, hosted jobs and GitHub's
    approval and merge state. Repeating an assessment must match the stored
@@ -233,6 +236,29 @@ rule or null on the matching ref. It never requests additional permissions.
 For a shared context, the app restriction and stricter freshness requirement
 survive. Conflicting apps, a full rules page, and unsupported constraints block
 assessment. Workflow source requirements are not evidence that any job ran.
+
+### Desktop hosted plan
+
+Place `hosted-plans-v1.json` beside `reviewer-pins-v1.json` in the native profile.
+Map the numeric repository ID to a plan with `platforms` (a map from each
+required platform, `Linux`, `MacOs` or `Windows`, to its distinct job context)
+and `runs` (the trusted hosted run plans).
+Each run includes `target`, `app`, `signer_commit`, `workflow_ref` and `claims`.
+The target names `owner`, `repository`, `pull_request`, `head`, `base`, `tree`,
+`workflow`, `workflow_path`, `run` and `required_jobs`.
+Each claim names `run`, `attempt`, `job` and `commit`.
+Use full object IDs and numeric GitHub identities from the intended candidate
+and trusted workflow, not values inferred from a PR description or job name.
+The plan is local operator configuration; a matching job claim is only a
+candidate for attestation, not authority itself.
+
+Assessment records all current checks together or none; a concurrent stale
+client must read the journal again. **Recheck evidence** repeats the same
+assessment after restart without duplicating its accepted entries. Before the
+first assessment, a missing plan blocks without guessing a workflow. Losing
+the reviewer pin or the native plan of a checked attempt withdraws the
+candidate, as does changed or lost verified evidence. No assessment or replay
+can merge a PR.
 
 ### Trusting a tested checkout
 

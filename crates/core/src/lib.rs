@@ -189,6 +189,10 @@ pub enum Request {
         root: String,
         action: integration::writer::DesktopReview,
     },
+    AssessQueueCandidate {
+        root: String,
+        revision: usize,
+    },
     SaveDraft {
         root: String,
         text: String,
@@ -341,6 +345,12 @@ pub enum Error {
     QueueCandidateConflict,
     QueueReviewUnavailable,
     QueueReviewStale,
+    QueueAssessmentPlanUnavailable,
+    QueueAssessmentStale,
+    QueueAssessmentReview,
+    QueueAssessmentHosted,
+    QueueAssessmentApproval,
+    QueueAssessmentBusy,
     UnknownSkill,
     DraftTooLong,
     InvalidSessionDraftName,
@@ -665,6 +675,14 @@ impl Desk {
             };
             return Ok(self.snapshot());
         }
+        if let Request::AssessQueueCandidate { root, revision } = &request {
+            return self.assess_queue_candidate(
+                root,
+                *revision,
+                github_evidence::github_get,
+                github_evidence::verified::attested,
+            );
+        }
         if let Request::QueueReview { root, action } = &request {
             return self.queue_review(root, action, github_evidence::github_get);
         }
@@ -713,6 +731,7 @@ impl Desk {
             | Request::AuditPullHistory { .. }
             | Request::SubmitQueueCandidate { .. }
             | Request::QueueReview { .. }
+            | Request::AssessQueueCandidate { .. }
             | Request::ClearPullIdentity { .. } => {
                 unreachable!()
             }
@@ -927,6 +946,49 @@ impl Desk {
             Block::Changed | Block::Queue(Rejection::StaleRevision) => Error::QueueCandidateStale,
             Block::Queue(Rejection::CandidateInUse) => Error::QueueCandidateConflict,
             _ => Error::QueueCandidateUnavailable,
+        })?;
+        Ok(self.snapshot())
+    }
+
+    fn assess_queue_candidate(
+        &mut self,
+        root: &str,
+        revision: usize,
+        get: impl FnMut(&str) -> Result<Vec<u8>, github_evidence::EvidenceError>,
+        attest: impl FnMut(&github_evidence::verified::JobBinding) -> bool,
+    ) -> Result<Snapshot, Error> {
+        use integration::{
+            Rejection,
+            writer::{Block, HistoryView, Writer},
+        };
+        if self.state.active.as_deref() != Some(root) {
+            return Err(Error::UnknownWorkspace);
+        }
+        let Some(PullIdentityObservation::Ready(pull)) = &self.pull_identity else {
+            return Err(Error::QueueAssessmentStale);
+        };
+        let profile = self.path.parent().ok_or(Error::StorageUnavailable)?;
+        let input = PullIdentityRequest {
+            root: root.to_owned(),
+            repository: pull.repository.clone(),
+            number: pull.number.clone(),
+            consent: true,
+        };
+        let result = Writer::desktop_assessment_with(profile, &input, pull, revision, get, attest);
+        self.queue_history = Some(HistoryView::read(
+            profile,
+            pull,
+            self.queue_history.as_ref(),
+            Some(Path::new(root)),
+        ));
+        result.map_err(|problem| match problem {
+            Block::Storage => Error::StorageUnavailable,
+            Block::Plan => Error::QueueAssessmentPlanUnavailable,
+            Block::Changed | Block::Queue(Rejection::StaleRevision) => Error::QueueAssessmentStale,
+            Block::Queue(Rejection::IntegrationBusy) => Error::QueueAssessmentBusy,
+            Block::Checks(_) => Error::QueueAssessmentHosted,
+            Block::Approval => Error::QueueAssessmentApproval,
+            _ => Error::QueueAssessmentReview,
         })?;
         Ok(self.snapshot())
     }
