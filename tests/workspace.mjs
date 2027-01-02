@@ -119,6 +119,28 @@ async function newPage(host, viewport, withoutWebGL = false, deviceScaleFactor =
   return page;
 }
 
+async function verifyWorkflowBlockers(panel, label, repositoryLabel, instruction, policyName, policyRegion) {
+  const path = ".github/workflows/quality.yml";
+  const identities = [
+    [80, "refs/heads/main"], [81, "refs/heads/main"],
+    [80, "refs/heads/release", fixtureHead], [80, "refs/heads/release", fixtureOtherHead],
+  ];
+  for (const [repository, ref, sha] of identities) {
+    const name = [`${label}: ${path}`, `${repositoryLabel}: ${repository}`, ref, sha].filter(Boolean).join(" · ");
+    const summary = panel.getByText(name, {exact:true});
+    await summary.press("Enter", {timeout:5000});
+    const evidence = panel.getByRole("region", {name, exact:true});
+    await evidence.getByText(instruction, {exact:true}).waitFor();
+    await evidence.getByRole("button", {name:policyName}).press("Enter");
+    const rows = policyRegion.getByRole("listitem").filter({hasText:path})
+      .filter({hasText:`${repositoryLabel}: ${repository}`}).filter({hasText:ref});
+    const row = sha ? rows.filter({hasText:sha}) : rows;
+    assert.ok(await row.evaluate(element => element === document.activeElement));
+    await summary.press("Enter");
+    await evidence.waitFor({state:"hidden"});
+  }
+}
+
 async function documentBounds(locator) {
   return locator.evaluate(element => {
     const { x, y, width, height } = element.getBoundingClientRect();
@@ -680,6 +702,9 @@ try {
   await pullIdentity.getByText("fixture-account", { exact: true }).waitFor();
   const blockers = pullIdentity.getByRole("region", { name: "Integration blocked" });
   await blockers.getByText("Missing check: Packaging").waitFor({ timeout: 5000 });
+  await verifyWorkflowBlockers(blockers, "Workflow checkout evidence not verified", "Workflow repository ID",
+    "Verify the signed checkout evidence for this required workflow and candidate.", "Branch policy",
+    pullIdentity.getByRole("region", {name:"Base branch requirements"}));
   await blockers.getByText("Multiple reports: Build").waitFor();
   await blockers.getByText("Skipped: Browser").waitFor();
   const reports = blockers.getByText("Multiple reports: Build", {exact:true});
@@ -759,7 +784,6 @@ try {
   await rules.getByRole("heading", { name: /release\/v1/ }).waitFor();
   await rules.getByRole("listitem").filter({ hasText: "Packaging" }).getByText("GitHub App ID: 51").waitFor();
   await rules.getByText("Required approvals: 2").waitFor();
-  await rules.getByText(/\.github\/workflows\/quality\.yml/).waitFor();
   const release = rules.getByRole("listitem").filter({ hasText: "Release verification" });
   await release.getByText("GitHub App ID: 42").waitFor();
   await release.getByText("Up-to-date branch required").waitFor();
@@ -1236,6 +1260,9 @@ try {
   await compactPull.getByText("마지막으로 확인한 커밋된 체크아웃과 다릅니다.", { exact: true }).waitFor();
   const blocked = compactPull.getByRole("region", { name: "통합 차단됨" });
   await blocked.getByText("누락된 검사: Packaging").waitFor();
+  await verifyWorkflowBlockers(blocked, "워크플로 체크아웃 근거 미확인", "워크플로 저장소 ID",
+    "이 필수 워크플로와 후보의 서명된 체크아웃 근거를 검증하세요.", "브랜치 정책",
+    compactPull.getByRole("region", {name:"대상 브랜치 요구 사항"}));
   await blocked.getByText("누락된 검사: Packaging",{exact:true}).press("Enter");
   const missingJob = blocked.getByRole("region", {name:"누락된 검사: Packaging"});
   await missingJob.getByText(/CI 관찰자/).waitFor();
