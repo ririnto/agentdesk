@@ -63,7 +63,7 @@ pub struct Assignment {
     binding: Binding,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Packet {
     pub ticket: String,
     pub patch: Vec<u8>,
@@ -324,7 +324,24 @@ impl Assignment {
         };
         Ok((assignment, packet))
     }
-    fn ticket(&self) -> String {
+    pub(super) fn packet(
+        &self,
+        scope: &Scope<'_>,
+        queue: &Queue,
+        pr: PullRequest,
+        pull: &PullIdentity,
+    ) -> Result<Packet, Problem> {
+        let (binding, patch) = scope.bind(queue, pr, pull)?;
+        if binding != self.binding {
+            return Err(Problem::Stale);
+        }
+        Ok(Packet {
+            ticket: self.ticket(),
+            patch,
+        })
+    }
+
+    pub(super) fn ticket(&self) -> String {
         use std::fmt::Write;
         let mut ticket = String::with_capacity(64);
         for byte in digest(&serde_json::to_vec(self).expect("serializable binding")) {
@@ -357,6 +374,40 @@ struct Permission {
 struct User {
     id: NonZeroU64,
     login: String,
+}
+
+impl Scope<'_> {
+    pub(super) fn authorize(
+        &self,
+        pull: &PullIdentity,
+        reviewer: Agent,
+        get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+    ) -> Result<(), Problem> {
+        if !gh::valid_segment(self.reviewer_login) {
+            return Err(Problem::Authority);
+        }
+        let permission: Permission = gh::read(
+            get,
+            &format!(
+                "repos/{}/collaborators/{}/permission",
+                pull.repository, self.reviewer_login
+            ),
+        )
+        .map_err(|_| Problem::Authority)?;
+        if permission.user.id != reviewer.0
+            || !permission
+                .user
+                .login
+                .eq_ignore_ascii_case(self.reviewer_login)
+            || !matches!(
+                permission.permission.as_str(),
+                "admin" | "write" | "maintain"
+            )
+        {
+            return Err(Problem::Authority);
+        }
+        Ok(())
+    }
 }
 
 impl Receipt {
@@ -392,29 +443,7 @@ impl Receipt {
         if now != *binding {
             return Err(Problem::Stale);
         }
-        if !gh::valid_segment(scope.reviewer_login) {
-            return Err(Problem::Authority);
-        }
-        let permission: Permission = gh::read(
-            &mut get,
-            &format!(
-                "repos/{}/collaborators/{}/permission",
-                pull.repository, scope.reviewer_login
-            ),
-        )
-        .map_err(|_| Problem::Authority)?;
-        if permission.user.id != binding.reviewer.0
-            || !permission
-                .user
-                .login
-                .eq_ignore_ascii_case(scope.reviewer_login)
-            || !matches!(
-                permission.permission.as_str(),
-                "admin" | "write" | "maintain"
-            )
-        {
-            return Err(Problem::Authority);
-        }
+        scope.authorize(&pull, binding.reviewer, &mut get)?;
         let ballot = Packet {
             ticket: self.assignment.ticket(),
             patch,

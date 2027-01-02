@@ -29,6 +29,15 @@ entries together. Intermediate states are private until atomic replacement.
   It also replaces a saved binding with one derived from an actual clean checkout of the same tree and attempts review assignment.
   Dropping either ownership guard admits the conflicting candidate; dropping the fingerprint check permits the replaced checkout to enter review.
   The proof assumes trustworthy local Git observations and atomic record persistence; admission provides no network write or merge authorization.
+- `Writer::desktop_review_with`: `AssignReview` and the signed decision reuse
+  the existing queue transitions. Native reviewer pins, current repository
+  permission, fresh pull identity and admitted checkout remain external
+  observations. Packet export changes no journal entry and cannot bypass
+  current revision or permission. The real review replay reopens an assigned
+  journal, revokes permission, replaces a pin, and imports independently signed
+  or forged ballots. Removing the export permission check makes the revoked
+  download succeed and fails that replay. The browser drives the same refusal
+  before restoring permission and importing a signed decision.
 - `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
   An evidence withdrawal names the current completed ticket. The reason is
   diagnostic only. `KeepWithdrawn` retains a withdrawn member's attempt and

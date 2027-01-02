@@ -91,6 +91,56 @@ pub struct DesktopSubmission {
     pub risk: Risk,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DesktopReview {
+    Assign {
+        revision: usize,
+    },
+    Export {
+        revision: usize,
+    },
+    Import {
+        revision: usize,
+        ticket: String,
+        result: ReviewResult,
+        signature: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewerPin {
+    id: NonZeroU64,
+    login: String,
+    public_key: String,
+}
+
+fn reviewer_pin(profile: &Path, repository: NonZeroU64) -> Result<ReviewerPin, Block> {
+    use std::io::Read;
+    let dir = crate::skills::open_root(profile).map_err(|_| Block::Untrusted)?;
+    let file =
+        crate::skills::open_regular(&dir, "reviewer-pins-v1.json").map_err(|_| Block::Untrusted)?;
+    let mut bytes = Vec::new();
+    file.take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Block::Untrusted)?;
+    if bytes.len() > 65536 {
+        return Err(Block::Untrusted);
+    }
+    let mut pins: BTreeMap<NonZeroU64, ReviewerPin> =
+        serde_json::from_slice(&bytes).map_err(|_| Block::Untrusted)?;
+    let pin = pins.remove(&repository).ok_or(Block::Untrusted)?;
+    if !gh::valid_segment(&pin.login)
+        || !pin.public_key.starts_with("ssh-ed25519 ")
+        || pin.public_key.contains(['\n', '\r'])
+        || pin.public_key.len() > 4096
+    {
+        return Err(Block::Untrusted);
+    }
+    Ok(pin)
+}
+
 fn actor_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NonZeroU64, D::Error> {
     String::deserialize(deserializer)?
         .parse()
@@ -151,6 +201,7 @@ pub enum History {
     StaleBase,
     StaleObservation,
     AwaitingReview,
+    InReview,
     Reviewed,
     Checked {
         tree: GitId,
@@ -227,7 +278,12 @@ pub enum AuditChange {
 }
 
 impl HistoryView {
-    pub(crate) fn read(profile: &Path, pull: &PullIdentity, previous: Option<&Self>) -> Self {
+    pub(crate) fn read(
+        profile: &Path,
+        pull: &PullIdentity,
+        previous: Option<&Self>,
+        repository: Option<&Path>,
+    ) -> Self {
         let state = |mode, roles: &mut Option<Roles>, revision: &mut Option<usize>| {
             let file = path(profile, pull.repository_id, mode);
             let record: Record = match fs::read(file) {
@@ -307,6 +363,18 @@ impl HistoryView {
                     if !saved.matches_target(pull) {
                         return History::StaleObservation;
                     }
+                    if let Some(repository) = repository
+                        && let Some(admission) = record.admissions.get(&candidate.build.isolation)
+                        && review::inspect_candidate_checkout(
+                            repository,
+                            Path::new(&admission.checkout.root),
+                            pull,
+                        )
+                        .as_ref()
+                            != Ok(&admission.checkout)
+                    {
+                        return History::StaleObservation;
+                    }
                 }
                 if let Some(active) = queue
                     .active()
@@ -330,9 +398,8 @@ impl HistoryView {
                 }
             }
             match queue.candidate_status(pr) {
-                Some(CandidateStatus::InReview | CandidateStatus::AwaitingReview) => {
-                    History::AwaitingReview
-                }
+                Some(CandidateStatus::AwaitingReview) => History::AwaitingReview,
+                Some(CandidateStatus::InReview) => History::InReview,
                 Some(CandidateStatus::Reviewed) => History::Reviewed,
                 Some(CandidateStatus::ChangesRequested | CandidateStatus::Rejected) => {
                     History::Denied
@@ -349,6 +416,7 @@ impl HistoryView {
             if !matches!(
                 history,
                 History::AwaitingReview
+                    | History::InReview
                     | History::Reviewed
                     | History::Checked { .. }
                     | History::Denied
@@ -571,6 +639,121 @@ impl Writer {
             record.admissions.insert(isolation, admission);
             Ok(())
         })
+    }
+
+    pub(crate) fn desktop_review_with(
+        profile: &Path,
+        input: &PullIdentityRequest,
+        expected: &PullIdentity,
+        action: &DesktopReview,
+        mut get: impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+    ) -> Result<Option<Packet>, Block> {
+        let gh::PullIdentityObservation::Ready(current) =
+            gh::observe_pull_identity_with(input, &mut get)
+        else {
+            return Err(Block::Changed);
+        };
+        if current.as_ref() != expected || !current.open {
+            return Err(Block::Changed);
+        }
+        let file = path(profile, current.repository_id, QueueMode::Live);
+        let record: Record = serde_json::from_slice(&fs::read(file).map_err(|_| Block::Storage)?)
+            .map_err(|_| Block::Storage)?;
+        if record.repository != current.repository_id
+            || record.journal.policy.coordinator != Agent(current.account_id)
+        {
+            return Err(Block::Changed);
+        }
+        let writer = Self::new(
+            profile,
+            current.repository_id,
+            record.journal.policy,
+            QueueMode::Live,
+            record.journal.initial_base,
+        );
+        let (record, queue) = writer.load()?;
+        let revision = match action {
+            DesktopReview::Assign { revision }
+            | DesktopReview::Export { revision }
+            | DesktopReview::Import { revision, .. } => *revision,
+        };
+        if queue.revision() != revision {
+            return Err(Rejection::StaleRevision.into());
+        }
+        let pr = PullRequest(current.number.parse().map_err(|_| Block::Changed)?);
+        let candidate = queue.candidates.get(&pr).ok_or(Block::Untrusted)?;
+        let admission = record
+            .admissions
+            .get(&candidate.build.isolation)
+            .ok_or(Block::Untrusted)?;
+        if !admission.matches_target(&current) {
+            return Err(Block::Changed);
+        }
+        let pin = reviewer_pin(profile, current.repository_id)?;
+        let scope = Scope {
+            repository: Path::new(&input.root),
+            checkout: Path::new(&admission.checkout.root),
+            reviewer_login: &pin.login,
+            reviewer_public_key: &pin.public_key,
+        };
+        let reviewer = Agent(pin.id);
+        let assigned = || -> Result<&Assignment, Block> {
+            let ReviewState::Assigned {
+                reviewer: assigned,
+                ticket,
+            } = candidate.review
+            else {
+                return Err(Block::Untrusted);
+            };
+            if assigned != reviewer || queue.candidate_status(pr) != Some(CandidateStatus::InReview)
+            {
+                return Err(Block::Untrusted);
+            }
+            let assignment = record.assignments.get(&ticket.0).ok_or(Block::Untrusted)?;
+            if !assignment.matches_review(candidate, queue.policy.coordinator)
+                || !assignment.matches_checkout(&admission.checkout)
+            {
+                return Err(Block::Changed);
+            }
+            Ok(assignment)
+        };
+        match action {
+            DesktopReview::Assign { .. } => {
+                scope.authorize(&current, reviewer, &mut get)?;
+                writer
+                    .assign(revision, &scope, &current, pr, reviewer)
+                    .map(Some)
+            }
+            DesktopReview::Export { .. } => {
+                let assignment = assigned()?;
+                scope.authorize(&current, reviewer, &mut get)?;
+                let packet = assignment.packet(&scope, &queue, pr, &current)?;
+                if writer.snapshot()?.revision() != revision {
+                    return Err(Rejection::StaleRevision.into());
+                }
+                Ok(Some(packet))
+            }
+            DesktopReview::Import {
+                ticket,
+                result,
+                signature,
+                ..
+            } => {
+                let assignment = assigned()?;
+                if ticket != &assignment.ticket() || signature.len() > 16384 {
+                    return Err(Block::Untrusted);
+                }
+                writer.grade_with(
+                    revision,
+                    &scope,
+                    input,
+                    pr,
+                    (*result, signature.clone()),
+                    get,
+                )?;
+                Ok(None)
+            }
+        }
     }
 
     /// Live reviews and checks must use the authenticated paths below. Only simulations

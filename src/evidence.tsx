@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { Copy } from "./copy";
-import type { AuditInterval, BasePolicy, DesktopSubmission, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
+import type { AuditInterval, BasePolicy, DesktopReview, DesktopSubmission, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, linkedCheckouts, submitCandidate, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, linkedCheckouts, submitCandidate, reviewAction, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence, sessions, openTimeline,
 }: {
   root: string;
@@ -17,6 +17,7 @@ export function WorktreeEvidence({
   clearPullIdentity: () => void;
   linkedCheckouts: string[];
   submitCandidate: (submission: DesktopSubmission) => void;
+  reviewAction: (action: DesktopReview) => Promise<Snapshot | undefined>;
   auditHistory: () => void;
   cadence: AuditControls["cadence"];
   activity: WorktreeActivity[];
@@ -61,7 +62,7 @@ export function WorktreeEvidence({
         </>}
     </details>
     <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
-      read={readPullIdentity} clear={clearPullIdentity} linkedCheckouts={linkedCheckouts} submitCandidate={submitCandidate} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
+      read={readPullIdentity} clear={clearPullIdentity} linkedCheckouts={linkedCheckouts} submitCandidate={submitCandidate} reviewAction={reviewAction} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -320,7 +321,57 @@ function CandidateSubmission({ revision, worktrees, enabled, text, submit }: {
   </details>;
 }
 
-function PullIdentity({ observation, history, checkout, enabled, read, clear, linkedCheckouts, submitCandidate, text, audit, cadence, locale }: AuditControls & {
+function ReviewControls({assigned, revision, action, enabled, text}: {
+  assigned: boolean; revision: number; action: (value: DesktopReview) => Promise<Snapshot | undefined>;
+  enabled: boolean; text: Copy["queueReview"];
+}) {
+  const [receipt, setReceipt] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  async function download() {
+    if (!enabled) return;
+    const current = await action({kind:"export", revision});
+    const packet = current?.review_packet;
+    if (!packet || current.queue_history?.observed.state !== "in_review" ||
+      current.queue_history.observed_revision !== revision) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(packet)], {type:"application/json"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "agentdesk-review-packet.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return <details className="queue-review">
+    <summary>{text.heading}</summary>
+    <p>{text.scope}</p>
+    {!assigned ? <button type="button" disabled={!enabled} onClick={() => void action({kind:"assign", revision})}>{text.assign}</button> : <>
+      <button type="button" disabled={!enabled} onClick={() => void download()}>{text.download}</button>
+      <p>{text.packet}</p>
+      <form className="pull-identity-form" onSubmit={event => {
+        event.preventDefault();
+        if (!enabled) return;
+        try {
+          const value: unknown = JSON.parse(receipt);
+          if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3 ||
+            !("ticket" in value) || typeof value.ticket !== "string" || !("result" in value) ||
+            (value.result !== "Accept" && value.result !== "RequestChanges") ||
+            !("signature" in value) || typeof value.signature !== "string") {
+            setInvalid(true);
+            return;
+          }
+          setInvalid(false);
+          void action({kind:"import", revision, ticket:value.ticket, result:value.result, signature:value.signature});
+        } catch { setInvalid(true); }
+      }}>
+        <label>{text.receipt}<textarea required maxLength={40000} readOnly={!enabled} value={receipt}
+          onChange={event => { setReceipt(event.currentTarget.value); setInvalid(false); }} /></label>
+        {invalid && <p role="alert">{text.invalid}</p>}
+        <button type="submit" className="primary" disabled={!enabled}>{text.import}</button>
+      </form>
+    </>}
+  </details>;
+}
+
+function PullIdentity({ observation, history, checkout, enabled, read, clear, linkedCheckouts, submitCandidate, reviewAction, text, audit, cadence, locale }: AuditControls & {
   observation: Snapshot["pull_identity"];
   history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
@@ -328,6 +379,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, li
   clear: () => void;
   linkedCheckouts: string[];
   submitCandidate: (submission: DesktopSubmission) => void;
+  reviewAction: (action: DesktopReview) => Promise<Snapshot | undefined>;
 }) {
   const [open,setOpen] = useState(false);
   const policy = useRef<HTMLElement>(null);
@@ -378,6 +430,10 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, li
             submitted.current = true;
             submitCandidate(submission);
           }} />}
+      {observation.open && history?.observed_revision != null && (history.observed.state === "awaiting_review" || history.observed.state === "in_review") &&
+        <ReviewControls key={`review:${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
+          assigned={history.observed.state === "in_review"} revision={history.observed_revision}
+          action={reviewAction} enabled={enabled} text={text.queueReview} />}
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>

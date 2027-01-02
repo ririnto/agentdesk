@@ -1,5 +1,6 @@
 import { exerciseManagedMcp, exerciseCompactMcp } from "./managed-mcp.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, writeFile, mkdir, symlink, link, copyFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -105,8 +106,16 @@ function startHost(locale, profile = state, identity = {}) {
 
 async function newPage(host, viewport, withoutWebGL = false, deviceScaleFactor = 1) {
   const page = await browser.newPage({ viewport, deviceScaleFactor });
-  await page.exposeFunction("agentDeskFixture", host.send);
+  await page.exposeFunction("agentDeskFixtureResult", async request => {
+    try { return {Ok:await host.send(request)}; }
+    catch (error) { return {Err:error.message}; }
+  });
   await page.addInitScript(({ withoutWebGL }) => {
+    window.agentDeskFixture = async request => {
+      const result = await window.agentDeskFixtureResult(request);
+      if ("Err" in result) throw result.Err;
+      return result.Ok;
+    };
     window.agentDeskWebGLRequests = 0;
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
@@ -2319,6 +2328,10 @@ try {
   execFileSync("git", ["-C", atlas, "remote", "add", "origin", "https://github.com/fictional/atlas.git"]);
   execFileSync("git", ["-C", atlas, "worktree", "add", "--detach", candidateCheckout, fixtureOtherHead]);
   await writeFile(readinessFixture, "ready");
+  const reviewerPermission = join(fixture, "reviewer-permission");
+  const reviewerKey = join(fixture, "independent-reviewer");
+  execFileSync("ssh-keygen", ["-q","-t","ed25519","-N","","-f",reviewerKey]);
+  const reviewerPublicKey = (await readFile(reviewerKey+".pub","utf8")).trim();
   for (const [locale, viewport, theme, labels] of [
     ["ko-KR",{width:360,height:800},"light",{
       folder:"Git 워크트리 폴더",open:"워크트리 열기",repository:"저장소 (소유자/이름)",number:"풀 리퀘스트 번호",
@@ -2331,9 +2344,12 @@ try {
       observer:"Checks observer ID",builder:"Builder ID",lane:"Lane",submit:"Submit candidate",revision:"Journal revision",
     }],
   ]) {
-    const openCandidateHost = () => startHost(locale, join(fixture, "candidate-state-"+locale), {
+    await writeFile(reviewerPermission,"write");
+    const candidateProfile = join(await realpath(fixture), "candidate-state-"+locale);
+    const openCandidateHost = () => startHost(locale, candidateProfile, {
       AGENTDESK_FIXTURE_HEAD:fixtureOtherHead, AGENTDESK_FIXTURE_TREE:fixtureOtherTree,
       AGENTDESK_FIXTURE_OTHER_HEAD:fixtureHead, AGENTDESK_FIXTURE_OTHER_TREE:fixtureTree,
+      AGENTDESK_FIXTURE_REVIEWER_PERMISSION:reviewerPermission,
     });
     let candidateHost = openCandidateHost();
     try {
@@ -2368,6 +2384,7 @@ try {
       candidateHost.close();
       candidateHost = openCandidateHost();
       const restoredPage = await newPage(candidateHost, viewport);
+      await restoredPage.emulateMedia({colorScheme:theme});
       const restoredIdentity = restoredPage.locator(".pull-identity");
       await restoredIdentity.locator("summary").first().press("Enter");
       await restoredIdentity.getByLabel(labels.repository).fill("fictional/atlas");
@@ -2378,6 +2395,44 @@ try {
       assert.deepEqual(restored.queue_history.observed,snapshot.queue_history.observed);
       assert.equal(restored.queue_history.observed_revision,snapshot.queue_history.observed_revision);
       assert.equal(await restoredIdentity.locator(".candidate-submission").count(),0);
+      await writeFile(join(candidateProfile,"reviewer-pins-v1.json"),
+        JSON.stringify({"9":{id:3,login:"grader",public_key:reviewerPublicKey}}));
+      const review = restoredIdentity.locator(".queue-review");
+      await review.locator("summary").press("Enter");
+      const korean = locale === "ko-KR";
+      await review.getByRole("button",{name:korean?"등록된 검토자 배정":"Assign pinned reviewer"}).press("Enter");
+      const downloadButton = review.getByRole("button",{name:korean?"블라인드 패킷 다운로드":"Download blinded packet"});
+      await downloadButton.waitFor();
+      await review.screenshot({path:join(evidence,`queue-review-${locale}-${theme}.png`)});
+      const downloads = [];
+      restoredPage.on("download",download => downloads.push(download));
+      await writeFile(reviewerPermission,"read");
+      await downloadButton.click();
+      await restoredPage.getByRole("alert").filter({hasText:korean?"검토를 완료하지 못했습니다":"Review could not be completed"}).first().waitFor();
+      assert.equal(downloads.length,0);
+      const revoked = await candidateHost.send({kind:"snapshot"});
+      assert.equal(revoked.queue_history.observed_revision,2);
+      assert.equal(revoked.review_packet,null);
+      await writeFile(reviewerPermission,"write");
+      const [download] = await Promise.all([restoredPage.waitForEvent("download"),downloadButton.click()]);
+      const packet = JSON.parse(await readFile(await download.path(),"utf8"));
+      assert.deepEqual(Object.keys(packet).sort(),["patch","ticket"]);
+      assert.ok(Buffer.from(packet.patch).toString("utf8").includes("Fictional guide"));
+      const reviewed = await candidateHost.send({kind:"snapshot"});
+      assert.equal(reviewed.queue_history.observed.state,"in_review");
+      assert.equal(reviewed.review_packet,null);
+      const ballot = join(fixture,"ballot-"+locale);
+      const digest = Array.from(createHash("sha256").update(Buffer.from(packet.patch)).digest());
+      await writeFile(ballot,JSON.stringify([packet.ticket,digest,"Accept"]));
+      execFileSync("ssh-keygen",["-Y","sign","-q","-n","agentdesk-review-v1","-f",reviewerKey,ballot]);
+      const signature = await readFile(ballot+".sig","utf8");
+      await review.getByLabel(korean?"서명된 판정 (JSON)":"Signed receipt (JSON)").fill(JSON.stringify({ticket:packet.ticket,result:"Accept",signature}));
+      await review.getByRole("button",{name:korean?"서명된 판정 가져오기":"Import signed decision"}).press("Enter");
+      await review.waitFor({state:"detached"});
+      const completed = await candidateHost.send({kind:"snapshot"});
+      assert.equal(completed.queue_history.observed.state,"reviewed");
+      assert.equal(completed.queue_history.observed_revision,3);
+      assert.equal(completed.review_packet,null);
       await restoredPage.close();
     } finally {
       candidateHost.close();

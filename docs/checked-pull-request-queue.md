@@ -74,6 +74,36 @@ only the `Packet`: an opaque ticket and the binary-capable Git diff against
 the base. The packet omits actor and commit metadata. Patch content may still
 identify its author, so check the artifact before sharing it.
 
+In the desktop, place `reviewer-pins-v1.json` beside the native profile's
+`workspace-v1.json`. The trusted operator must maintain this file outside
+the renderer. It maps each numeric GitHub repository ID to a reviewer
+account ID, login and independently verified public key, for example:
+
+```json
+{
+  "9": {
+    "id": 3,
+    "login": "reviewer",
+    "public_key": "ssh-ed25519 REPLACE_WITH_REAL_PUBLIC_KEY"
+  }
+}
+```
+
+The desktop assigns the pinned reviewer only after confirming current
+repository write, maintain or admin permission. Recovering a previously
+assigned packet, including every download, checks the same pull identity,
+checkout, permission, key and journal revision. It neither creates a second assignment nor contacts
+the reviewer. Download and deliver the packet yourself.
+
+Import a JSON object containing `ticket`, `result` (`Accept` or
+`RequestChanges`) and `signature` (the OpenSSH ASCII-armored signature).
+The exact ballot is a compact UTF-8 JSON array
+`[ticket, sha256_byte_array, result]`. The digest contains 32 integers.
+Keep the signing key with the reviewer. The desktop rechecks the pinned
+reviewer and admitted checkout and records a decision only at the current
+journal revision. An assigned review remains assigned after restart;
+an unavailable or invalid packet does not silently assign another reviewer.
+
 The reviewer signs the exact `Packet::ballot` bytes for their decision using
 OpenSSH's `agentdesk-review-v1` namespace. The coordinator never needs a
 private key. Supply the reviewer's independently pinned Ed25519 public key and
