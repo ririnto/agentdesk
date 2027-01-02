@@ -60,7 +60,7 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       await panel.getByRole('button',{name:/Independent review.*No candidate/}).press('Enter');
       const denied = panel.getByText('Simulation: Changes requested',{exact:true});
       const unreadable = panel.getByText('Simulation: Cannot replay journal',{exact:true});
-      const cadence = panel.getByRole('combobox',{name:'Local audit interval'});
+      const cadence = panel.getByRole('group',{name:'Local audit interval'});
       const simulation = panel.getByRole('group',{name:'Simulation · Feature',exact:true});
       const observedOwners = panel.getByRole('group',{name:/^Observed · /});
       const simulatedOwners = panel.getByRole('group',{name:/^Simulation · /});
@@ -80,11 +80,11 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       const initial = await sample();
       assert.ok(initial.lane && initial.builder && initial.reviewer && initial.observedEmpty);
       assert.ok(initial.packagingMissing && initial.releaseMissing && initial.buildAmbiguous);
-      const previous = await cadence.inputValue();
+      const previous = await cadence.getByRole("radio", {checked:true}).inputValue();
       const watch = plans[arm].includes('watch');
       if (watch) {
-        await cadence.selectOption('1');
-        await page.waitForFunction(()=>document.querySelector('.journal-audit select')?.value==='1');
+        await cadence.getByRole('radio',{name:'Every minute'}).click();
+        await cadence.getByRole('radio',{name:'Every minute',checked:true}).waitFor();
       }
       await writeFile(file,'{');
       await page.clock.fastForward(61000);
@@ -100,8 +100,9 @@ export async function studyAudit({fixture, evidence, atlas, startHost, newPage, 
       }
       const after = await sample();
       if (watch) {
-        await cadence.selectOption(previous);
-        await page.waitForFunction(value=>document.querySelector('.journal-audit select')?.value===value, previous);
+        const original = cadence.getByRole('radio').and(cadence.locator(`input[value="${previous}"]`));
+        await original.click();
+        await original.and(cadence.getByRole('radio',{checked:true})).waitFor();
       }
       assert.deepEqual(await readFile(file),original);
       return {id,during,after};

@@ -15,7 +15,7 @@ from selenium.webdriver import Remote
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as expected
-from selenium.webdriver.support.ui import Select, WebDriverWait
+from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.webkitgtk.options import Options
 from selenium.webdriver.webkitgtk.service import Service
 
@@ -127,19 +127,20 @@ def audit(wait, home, restore=False):
     print('WebKitGTK: submitting the PR number kept the field focused.')
     key(history)
     button = wait.until(expected.element_to_be_clickable((By.CSS_SELECTOR, '.journal-audit button')))
-    interval = (By.CSS_SELECTOR, '.journal-audit select')
-    choice = wait.until(expected.element_to_be_clickable(interval))
+    manual = (By.CSS_SELECTOR, '.audit-cadence input[value="0"]')
+    minute = (By.CSS_SELECTOR, '.audit-cadence input[value="1"]')
+    choice = wait.until(expected.element_to_be_clickable(minute))
     if restore:
-        assert choice.get_property('value') == '1'
+        assert choice.is_selected()
         print('WebKitGTK: restored Every minute after restart.')
         key(history)
         return
-    assert choice.get_property('value') == '0'
+    assert wait.until(expected.element_to_be_clickable(manual)).is_selected()
     journal = home / 'data/com.ririnto.agentdesk/queue-9-simulation.json'
     with observe() as verify_status:
         started = monotonic()
-        Select(choice).select_by_value('1')
-        wait.until(lambda driver: driver.find_element(*interval).get_property('value') == '1')
+        choice.click()
+        wait.until(expected.element_located_selection_state_to_be(minute, True))
         choice.send_keys(Keys.TAB)
         wait.until(lambda driver: driver.switch_to.active_element == button)
         with journal.open('x') as file:

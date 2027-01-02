@@ -175,7 +175,12 @@ textarea { display: block; width: 100%; resize: vertical; min-height: 110px; }
 .candidate-roles { display: grid; gap: 4px; padding-block: 8px; font-size: .875rem; }
 .candidate-roles b { color: var(--accent); }
 .candidate-roles span { border-inline-start: 2px solid var(--border); padding-inline-start: 8px; }
-.journal-audit label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.audit-cadence { padding: 0; border: 0; margin: 0; min-inline-size: 0; }
+.audit-cadence legend { padding: 0; margin-block-end: 4px; }
+.audit-choices { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.audit-choices label { display: inline-flex; align-items: center; gap: 6px; min-block-size: 32px; cursor: pointer; }
+.audit-choices input { flex: none; margin: 0; padding: 0; min-height: 0; inline-size: 16px; block-size: 16px; accent-color: var(--accent); }
+.audit-choices label:has(input[aria-disabled="true"]) { cursor: default; opacity: .65; }
 .journal-audit time { font-variant-numeric: tabular-nums; }
 .queue-evidence p { color: var(--muted); font-size: 0.9rem; }
 .pull-identity-form { display: grid; gap: 8px; margin-block: 8px; }
