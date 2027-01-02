@@ -151,8 +151,13 @@ export type QueueHistory = { roles?: {lane: "Feature" | "Performance"; builder: 
   | { state: "none" | "unreadable" | "stale_head" | "stale_base" | "stale_observation" | "awaiting_review" | "reviewed" | "denied" | "merged" }
   | { state: "checked"; tree: string; platforms: ("Linux" | "MacOs" | "Windows")[] }
   | { state: "withdrawn"; cause: "review" | "hosted_checks" | "approval" | "observation_changed" | null });
+export type PullReadiness =
+  | { state: "reported"; draft: boolean;
+      approval: "approved" | "changes_requested" | "review_required" | "unknown";
+      merge: "clean" | "blocked" | "behind" | "dirty" | "unstable" | "has_hooks" | "draft" | "unknown" }
+  | { state: "unavailable" };
 export type PullIdentityObservation =
-  | { state: "ready"; repository: string; number: string; account: string; open: boolean; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
+  | { state: "ready"; repository: string; number: string; account: string; open: boolean; readiness: PullReadiness; head: string; base: string; base_branch: string; head_tree: string; checks: HeadCheckObservation; rules: BasePolicy }
   | { state: "unavailable"; problem: "consent_required" | "invalid_target" | "unavailable" | "changed_during_read" };
 
 export type McpScope = "global" | "project" | "workspace" | "session";

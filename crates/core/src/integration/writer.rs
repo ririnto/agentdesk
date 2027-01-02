@@ -530,6 +530,9 @@ impl Writer {
             let check_review = |get: &mut _| -> Result<(), Block> {
                 let (entry, pull) =
                     receipt.check_with(evidence.scope, &queue, evidence.input, get)?;
+                if !pull.readiness.ready() {
+                    return Err(Block::Approval);
+                }
                 if pull.as_ref() != evidence.expected {
                     return Err(Block::Changed);
                 }
@@ -553,9 +556,6 @@ impl Writer {
                 .any(|job| job.tree != candidate.build.tree || &job.checkout != receipt.checkout())
             {
                 return Err(Block::Changed);
-            }
-            if !approved(evidence.expected, &mut get) {
-                return Err(Block::Approval);
             }
             check_review(&mut get)?;
             let stamp = Observation::Bound {
@@ -657,51 +657,6 @@ impl Writer {
             Ok(Assessment::BlockedNoAtomicMerge)
         })
     }
-}
-
-fn approved(
-    pull: &PullIdentity,
-    get: &mut impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
-) -> bool {
-    let Some((owner, name)) = pull.repository.split_once('/') else {
-        return false;
-    };
-    let query = format!(
-        r#"query Approvals {{
-          viewer {{ databaseId login }}
-          repository(owner:"{owner}",name:"{name}") {{
-            fullDatabaseId nameWithOwner
-            pullRequest(number:{}) {{
-              number state isDraft baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus
-              author {{ ... on User {{ databaseId }} ... on Bot {{ databaseId }} }}
-            }}
-          }}
-        }}"#,
-        pull.number
-    );
-    let Ok(result) = gh::read::<serde_json::Value>(get, &query) else {
-        return false;
-    };
-    let viewer = &result["data"]["viewer"];
-    let repository = &result["data"]["repository"];
-    let pr = &repository["pullRequest"];
-    result.get("errors").is_none()
-        && viewer["databaseId"] == pull.account_id.get()
-        && viewer["login"] == pull.account
-        && repository["nameWithOwner"] == pull.repository
-        && (repository["fullDatabaseId"] == pull.repository_id.get()
-            || repository["fullDatabaseId"] == pull.repository_id.to_string())
-        && pr["number"]
-            .as_u64()
-            .is_some_and(|number| number.to_string() == pull.number)
-        && pr["author"]["databaseId"] == pull.author_id.get()
-        && pr["state"] == "OPEN"
-        && pr["isDraft"] == false
-        && pr["baseRefName"] == pull.base_branch
-        && pr["reviewDecision"] == "APPROVED"
-        && pr["mergeStateStatus"] == "CLEAN"
-        && pr["headRefOid"] == pull.head.as_str()
-        && pr["baseRefOid"] == pull.base.as_str()
 }
 
 #[cfg(test)]

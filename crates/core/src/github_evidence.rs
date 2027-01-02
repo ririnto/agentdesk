@@ -312,12 +312,59 @@ pub struct PullIdentity {
     pub number: String,
     pub account: String,
     pub open: bool,
+    pub readiness: PullReadiness,
     pub head: GitId,
     pub base: GitId,
     pub head_tree: GitId,
     pub checks: HeadCheckObservation,
     pub base_branch: String,
     pub rules: BasePolicy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PullReadiness {
+    Reported {
+        draft: bool,
+        approval: ApprovalDecision,
+        merge: MergeReadiness,
+    },
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeReadiness {
+    Clean,
+    Blocked,
+    Behind,
+    Dirty,
+    Unstable,
+    HasHooks,
+    Draft,
+    Unknown,
+}
+
+impl PullReadiness {
+    pub(crate) fn ready(&self) -> bool {
+        matches!(
+            self,
+            Self::Reported {
+                draft: false,
+                approval: ApprovalDecision::Approved,
+                merge: MergeReadiness::Clean,
+            }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -510,31 +557,35 @@ pub(crate) fn observe_pull_identity_with(
         }
         let rules = policy::observe(&mut get, &prefix, &pull.base);
         let checks = observe_head_checks(&mut get, &prefix, &pull.head.sha);
-        if policy::observe(&mut get, &prefix, &pull.base) != rules
+        let mut identity = PullIdentity {
+            repository_id: pull.base.repo.id,
+            author_id: pull.user.id,
+            account_id: account.id,
+            repository: pull.base.repo.full_name.clone(),
+            number: pull.number.to_string(),
+            account: account.login.clone(),
+            open: pull.state == "open",
+            head: pull.head.sha.clone(),
+            base: pull.base.sha.clone(),
+            base_branch: pull.base.branch.clone(),
+            rules,
+            head_tree: commit.tree.sha.clone(),
+            checks,
+            readiness: PullReadiness::Unavailable,
+        };
+        identity.readiness = observe_readiness(&identity, owner, repository, &mut get);
+        if policy::observe(&mut get, &prefix, &pull.base) != identity.rules
             || read::<ObservedCommit>(
                 &mut get,
                 &format!("{prefix}/git/commits/{}", pull.head.sha.as_str()),
             )? != commit
+            || observe_readiness(&identity, owner, repository, &mut get) != identity.readiness
             || read::<ObservedPull>(&mut get, &endpoint)? != pull
             || read::<Account>(&mut get, "user")? != account
         {
             return Err(EvidenceError::ChangedDuringRead);
         }
-        Ok(Ready(Box::new(PullIdentity {
-            repository_id: pull.base.repo.id,
-            author_id: pull.user.id,
-            account_id: account.id,
-            repository: pull.base.repo.full_name,
-            number: pull.number.to_string(),
-            account: account.login,
-            open: pull.state == "open",
-            head: pull.head.sha,
-            base: pull.base.sha,
-            base_branch: pull.base.branch,
-            rules,
-            head_tree: commit.tree.sha,
-            checks,
-        })))
+        Ok(Ready(Box::new(identity)))
     })();
     result.unwrap_or_else(|error| Unavailable {
         problem: if error == EvidenceError::ChangedDuringRead {
@@ -543,6 +594,73 @@ pub(crate) fn observe_pull_identity_with(
             Problem::Unavailable
         },
     })
+}
+
+fn observe_readiness(
+    pull: &PullIdentity,
+    owner: &str,
+    name: &str,
+    get: &mut impl FnMut(&str) -> Result<Vec<u8>, EvidenceError>,
+) -> PullReadiness {
+    let query = format!(
+        r#"query Approvals {{
+          viewer {{ databaseId login }}
+          repository(owner:"{owner}",name:"{name}") {{
+            fullDatabaseId nameWithOwner
+            pullRequest(number:{}) {{
+              number state isDraft baseRefName headRefOid baseRefOid reviewDecision mergeStateStatus
+              author {{ ... on User {{ databaseId }} ... on Bot {{ databaseId }} }}
+            }}
+          }}
+        }}"#,
+        pull.number
+    );
+    let Ok(result) = read::<serde_json::Value>(get, &query) else {
+        return PullReadiness::Unavailable;
+    };
+    let viewer = &result["data"]["viewer"];
+    let repository = &result["data"]["repository"];
+    let pr = &repository["pullRequest"];
+    let matches_identity = result.get("errors").is_none()
+        && viewer["databaseId"] == pull.account_id.get()
+        && viewer["login"] == pull.account
+        && repository["nameWithOwner"] == pull.repository
+        && (repository["fullDatabaseId"] == pull.repository_id.get()
+            || repository["fullDatabaseId"] == pull.repository_id.to_string())
+        && pr["number"]
+            .as_u64()
+            .is_some_and(|number| number.to_string() == pull.number)
+        && pr["author"]["databaseId"] == pull.author_id.get()
+        && (if pull.open {
+            pr["state"] == "OPEN"
+        } else {
+            matches!(pr["state"].as_str(), Some("CLOSED" | "MERGED"))
+        })
+        && pr["baseRefName"] == pull.base_branch
+        && pr["headRefOid"] == pull.head.as_str()
+        && pr["baseRefOid"] == pull.base.as_str();
+    let Some(draft) = pr["isDraft"].as_bool().filter(|_| matches_identity) else {
+        return PullReadiness::Unavailable;
+    };
+    PullReadiness::Reported {
+        draft,
+        approval: match pr["reviewDecision"].as_str() {
+            Some("APPROVED") => ApprovalDecision::Approved,
+            Some("CHANGES_REQUESTED") => ApprovalDecision::ChangesRequested,
+            Some("REVIEW_REQUIRED") => ApprovalDecision::ReviewRequired,
+            _ => ApprovalDecision::Unknown,
+        },
+        merge: match pr["mergeStateStatus"].as_str() {
+            Some("CLEAN") => MergeReadiness::Clean,
+            Some("BLOCKED") => MergeReadiness::Blocked,
+            Some("BEHIND") => MergeReadiness::Behind,
+            Some("DIRTY") => MergeReadiness::Dirty,
+            Some("UNSTABLE") => MergeReadiness::Unstable,
+            Some("HAS_HOOKS") => MergeReadiness::HasHooks,
+            Some("DRAFT") => MergeReadiness::Draft,
+            _ => MergeReadiness::Unknown,
+        },
+    }
 }
 
 fn inspect_with(

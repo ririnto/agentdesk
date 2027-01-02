@@ -172,6 +172,11 @@ function IntegrationStatus({ pull, history, open, policy, workflowPolicy, jobs, 
   const {text} = controls;
   const [expanded, setExpanded] = useState(false);
   const journal = useRef<HTMLDetailsElement>(null);
+  const readinessRegion = useRef<HTMLElement>(null);
+  const readiness = pull.readiness;
+  const ready = pull.open && readiness.state === "reported" && !readiness.draft
+    && readiness.approval === "approved" && readiness.merge === "clean";
+  const readinessLabel = ready ? text.readinessReady : readiness.state === "reported" ? text.readinessBlocked : text.readinessUnavailable;
   const checks = pull.checks.state === "reported" && !pull.checks.partial ? pull.checks.checks : null;
   const gaps = [];
   if (checks && pull.rules.state === "reported") {
@@ -226,13 +231,27 @@ function IntegrationStatus({ pull, history, open, policy, workflowPolicy, jobs, 
       <button type="button" onClick={jobs}>{text.jobsStage}
         <strong>{checks ? text.reportedSuccess(checks.filter(check => check.conclusion === "success").length,checks.length) : text.blockChecks}</strong>
       </button>
+      <button type="button" onClick={() => readinessRegion.current?.focus()}>{text.readinessStage}
+        <strong>{readinessLabel}</strong>
+      </button>
       {history && <button type="button" onClick={() => {
         if (!journal.current) return;
         journal.current.open = true;
         journal.current.querySelector("summary")?.focus();
       }}>{text.reviewStage}<strong>{text.queueStates[history.observed.state]}</strong></button>}
     </nav>
-    {!pull.open && <p>{text.pullClosed}</p>}
+    <section ref={readinessRegion} tabIndex={-1} aria-label={text.readinessStage}>
+      <h4>{readinessLabel}</h4>
+      {!pull.open && <p>{text.pullClosed}</p>}
+      {readiness.state === "unavailable" ? <p>{text.readinessUnavailableAction}</p> : <>
+        {readiness.draft && <p><strong>{text.readinessDraft}</strong> · {text.readinessDraftAction}</p>}
+        <p>{text.readinessApprovalLabel}: <strong>{text.readinessApproval[readiness.approval]}</strong>
+          {readiness.approval !== "approved" && <> · {text.readinessApprovalAction}</>}</p>
+        <p>{text.readinessMergeLabel}: <strong>{text.readinessMerge[readiness.merge]}</strong>
+          {readiness.merge !== "clean" && <> · {text.readinessMergeAction}</>}</p>
+        {ready && <p>{text.readinessVerified}</p>}
+      </>}
+    </section>
     {pull.rules.state !== "reported" && <p>{text.blockPolicy}</p>}
     {!checks && <p>{text.blockChecks}</p>}
     {gaps}

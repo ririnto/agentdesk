@@ -15,7 +15,7 @@ checks observer cannot grade the candidate.
 ### Local journal audits
 
 In **GitHub pull request identity**, open **Journal history** to replay both
-local journals against the last observed PR head and base. Choose a manual
+local journals against the last observed PR identity, policy, checks and readiness. Choose a manual
 check or a recurring interval while the inspector is open. Closing the
 inspector or selecting another candidate stops the timer. AgentDesk saves
 only the interval in the desktop preferences. Older profiles default to
@@ -147,15 +147,20 @@ The integration tests cover competing starts, stale checks, review replacement, 
    The approval read must itself identify the same account, repository,
    open non-draft PR, author, branch and commits. Matching reads before and
    after it cannot establish which target an intervening approval covered.
-   Missing identity fields or conflicting values count as lost approval.
+   Missing, conflicting or changing readiness cannot establish approval.
    Losing evidence withdraws the candidate and cancels its active attempt.
    The journal distinguishes lost review evidence, hosted checks, GitHub
    approval or merge state, and changed observations from a deliberate
    review dismissal. Rebuild in fresh isolation and obtain a new review.
 3. **Read GitHub identity** in the desktop to inspect missing or ambiguous
-   checks. **Journal history** separates observed and simulated candidates.
-   It displays past decisions only. Restarting or reading the journal never
-   substitutes for another assessment.
+   checks and the authenticated GitHub review decision, draft flag and merge
+   state. **GitHub readiness** focuses those observations and next actions.
+   A missing, retargeted or changed observation cannot establish readiness.
+   **Journal history** separates observed and simulated candidates.
+   If readiness changes with unchanged commits, previously checked observed
+   evidence is stale. Older checked records without the readiness fingerprint
+   also need reassessment. Restarting or reading the journal never substitutes
+   for another assessment.
 
 Even a passing assessment returns `BlockedNoAtomicMerge`. Neither GitHub's
 [REST merge](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)
