@@ -18,6 +18,7 @@ pub enum Block {
     Review(review::Problem),
     Checks(verified::Blocker),
     Approval,
+    Plan,
     Changed,
 }
 impl From<Rejection> for Block {
@@ -116,21 +117,28 @@ struct ReviewerPin {
     public_key: String,
 }
 
-fn reviewer_pin(profile: &Path, repository: NonZeroU64) -> Result<ReviewerPin, Block> {
+fn native_profile_value<T: serde::de::DeserializeOwned>(
+    profile: &Path,
+    filename: &str,
+    repository: NonZeroU64,
+    limit: u64,
+) -> Option<T> {
     use std::io::Read;
-    let dir = crate::skills::open_root(profile).map_err(|_| Block::Untrusted)?;
-    let file =
-        crate::skills::open_regular(&dir, "reviewer-pins-v1.json").map_err(|_| Block::Untrusted)?;
+    let dir = crate::skills::open_root(profile).ok()?;
+    let file = crate::skills::open_regular(&dir, filename).ok()?;
     let mut bytes = Vec::new();
-    file.take(65537)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Block::Untrusted)?;
-    if bytes.len() > 65536 {
-        return Err(Block::Untrusted);
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
     }
-    let mut pins: BTreeMap<NonZeroU64, ReviewerPin> =
-        serde_json::from_slice(&bytes).map_err(|_| Block::Untrusted)?;
-    let pin = pins.remove(&repository).ok_or(Block::Untrusted)?;
+    let mut values: BTreeMap<NonZeroU64, T> = serde_json::from_slice(&bytes).ok()?;
+    values.remove(&repository)
+}
+
+fn reviewer_pin(profile: &Path, repository: NonZeroU64) -> Result<ReviewerPin, Block> {
+    let pin: ReviewerPin =
+        native_profile_value(profile, "reviewer-pins-v1.json", repository, 65536)
+            .ok_or(Block::Untrusted)?;
     if !gh::valid_segment(&pin.login)
         || !pin.public_key.starts_with("ssh-ed25519 ")
         || pin.public_key.contains(['\n', '\r'])
@@ -174,6 +182,13 @@ pub struct Writer {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Assessment {
     BlockedNoAtomicMerge,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostedPlan {
+    runs: Vec<verified::HostedRun>,
+    platforms: BTreeMap<Platform, String>,
 }
 
 pub struct CandidateEvidence<'a> {
@@ -263,6 +278,7 @@ impl Roles {
 pub struct HistoryView {
     pub observed: CandidateView,
     pub observed_revision: Option<usize>,
+    pub assessment_available: bool,
     pub simulation: CandidateView,
     pub checked_at: Option<u64>,
     pub change: Option<AuditChange>,
@@ -284,7 +300,10 @@ impl HistoryView {
         previous: Option<&Self>,
         repository: Option<&Path>,
     ) -> Self {
-        let state = |mode, roles: &mut Option<Roles>, revision: &mut Option<usize>| {
+        let state = |mode,
+                     roles: &mut Option<Roles>,
+                     revision: &mut Option<usize>,
+                     assessment: &mut bool| {
             let file = path(profile, pull.repository_id, mode);
             let record: Record = match fs::read(file) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -317,6 +336,18 @@ impl HistoryView {
             let Some(candidate) = queue.candidates.get(&pr) else {
                 return History::None;
             };
+            *assessment = mode == QueueMode::Live
+                && pull.open
+                && queue.policy.coordinator.0 == pull.account_id
+                && candidate.disposition == Disposition::Pending
+                && matches!(
+                    candidate.review,
+                    ReviewState::Complete {
+                        result: ReviewResult::Accept,
+                        ..
+                    }
+                )
+                && record.admissions.contains_key(&candidate.build.isolation);
             if candidate.build.head != pull.head {
                 return History::StaleHead;
             }
@@ -412,7 +443,8 @@ impl HistoryView {
         let project = |mode| {
             let mut roles = None;
             let mut revision = None;
-            let history = state(mode, &mut roles, &mut revision);
+            let mut assessment = false;
+            let history = state(mode, &mut roles, &mut revision, &mut assessment);
             if !matches!(
                 history,
                 History::AwaitingReview
@@ -423,10 +455,13 @@ impl HistoryView {
             ) {
                 roles = None;
             }
-            (CandidateView { history, roles }, revision)
+            if matches!(history, History::Unreadable) {
+                assessment = false;
+            }
+            (CandidateView { history, roles }, revision, assessment)
         };
-        let (observed, observed_revision) = project(QueueMode::Live);
-        let (simulation, _) = project(QueueMode::Simulation);
+        let (observed, observed_revision, assessment_available) = project(QueueMode::Live);
+        let (simulation, _, _) = project(QueueMode::Simulation);
         let change =
             previous.map(
                 |old| match (old.observed != observed, old.simulation != simulation) {
@@ -439,6 +474,7 @@ impl HistoryView {
         Self {
             observed,
             observed_revision,
+            assessment_available,
             simulation,
             change,
             checked_at: std::time::SystemTime::now()
@@ -641,6 +677,115 @@ impl Writer {
         })
     }
 
+    fn desktop_writer(profile: &Path, pull: &PullIdentity) -> Result<Self, Block> {
+        let file = path(profile, pull.repository_id, QueueMode::Live);
+        let record: Record = serde_json::from_slice(&fs::read(file).map_err(|_| Block::Storage)?)
+            .map_err(|_| Block::Storage)?;
+        if record.repository != pull.repository_id
+            || record.journal.policy.coordinator != Agent(pull.account_id)
+            || !pull.open
+        {
+            return Err(Block::Changed);
+        }
+        Ok(Self::new(
+            profile,
+            pull.repository_id,
+            record.journal.policy,
+            QueueMode::Live,
+            record.journal.initial_base,
+        ))
+    }
+
+    pub(crate) fn desktop_assessment_with(
+        profile: &Path,
+        input: &PullIdentityRequest,
+        expected: &PullIdentity,
+        revision: usize,
+        get: impl FnMut(&str) -> Result<Vec<u8>, gh::EvidenceError>,
+        attest: impl FnMut(&verified::JobBinding) -> bool,
+    ) -> Result<Assessment, Block> {
+        let writer = Self::desktop_writer(profile, expected)?;
+        let (record, queue) = writer.load()?;
+        if queue.revision() != revision {
+            return Err(Rejection::StaleRevision.into());
+        }
+        let pr = PullRequest(expected.number.parse().map_err(|_| Block::Changed)?);
+        let candidate = queue.candidates.get(&pr).ok_or(Block::Untrusted)?;
+        let ReviewState::Complete {
+            reviewer,
+            ticket,
+            result: ReviewResult::Accept,
+        } = candidate.review
+        else {
+            return Err(Block::Untrusted);
+        };
+        let admission = record
+            .admissions
+            .get(&candidate.build.isolation)
+            .ok_or(Block::Untrusted)?;
+        if candidate.disposition != Disposition::Pending {
+            return Err(Block::Untrusted);
+        }
+        let pin = match reviewer_pin(profile, expected.repository_id) {
+            Ok(pin) if reviewer == Agent(pin.id) => pin,
+            _ => {
+                writer.withdraw_evidence(&queue, pr, candidate, ticket, EvidenceLoss::Review)?;
+                return Err(Block::Untrusted);
+            }
+        };
+        let plan: Option<HostedPlan> = native_profile_value(
+            profile,
+            "hosted-plans-v1.json",
+            expected.repository_id,
+            262144,
+        );
+        let required = queue
+            .policy
+            .required_checks(candidate.build.lane, candidate.build.risk);
+        let Some(plan) = plan.filter(|plan| {
+            !plan.runs.is_empty()
+                && plan.runs.len() <= 16
+                && plan.platforms.keys().copied().collect::<BTreeSet<_>>() == required
+                && plan.platforms.values().collect::<BTreeSet<_>>().len() == required.len()
+                && plan
+                    .runs
+                    .iter()
+                    .all(|run| run.claims.len() <= 100 && run.target.required_jobs.len() <= 100)
+        }) else {
+            if queue
+                .active()
+                .is_some_and(|attempt| attempt.pull_requests.contains(&pr))
+            {
+                writer.withdraw_evidence(
+                    &queue,
+                    pr,
+                    candidate,
+                    ticket,
+                    EvidenceLoss::HostedChecks,
+                )?;
+            }
+            return Err(Block::Plan);
+        };
+        let scope = Scope {
+            repository: Path::new(&input.root),
+            checkout: Path::new(&admission.checkout.root),
+            reviewer_login: &pin.login,
+            reviewer_public_key: &pin.public_key,
+        };
+        writer.assess_with(
+            revision,
+            &CandidateEvidence {
+                scope: &scope,
+                input,
+                expected,
+                runs: &plan.runs,
+                platforms: plan.platforms,
+            },
+            get,
+            attest,
+        )
+    }
+
     pub(crate) fn desktop_review_with(
         profile: &Path,
         input: &PullIdentityRequest,
@@ -656,21 +801,7 @@ impl Writer {
         if current.as_ref() != expected || !current.open {
             return Err(Block::Changed);
         }
-        let file = path(profile, current.repository_id, QueueMode::Live);
-        let record: Record = serde_json::from_slice(&fs::read(file).map_err(|_| Block::Storage)?)
-            .map_err(|_| Block::Storage)?;
-        if record.repository != current.repository_id
-            || record.journal.policy.coordinator != Agent(current.account_id)
-        {
-            return Err(Block::Changed);
-        }
-        let writer = Self::new(
-            profile,
-            current.repository_id,
-            record.journal.policy,
-            QueueMode::Live,
-            record.journal.initial_base,
-        );
+        let writer = Self::desktop_writer(profile, &current)?;
         let (record, queue) = writer.load()?;
         let revision = match action {
             DesktopReview::Assign { revision }
@@ -855,6 +986,32 @@ impl Writer {
         })
     }
 
+    fn withdraw_evidence(
+        &self,
+        queue: &Queue,
+        pr: PullRequest,
+        candidate: &Candidate,
+        ticket: ReviewTicket,
+        cause: EvidenceLoss,
+    ) -> Result<(), Block> {
+        self.append(
+            queue.revision(),
+            Entry {
+                actor: self.policy.coordinator,
+                event: Event::Withdraw {
+                    pull_request: pr,
+                    isolation: candidate.build.isolation,
+                    head: candidate.build.head.clone(),
+                    attempt: queue
+                        .active()
+                        .filter(|a| a.pull_requests.contains(&pr))
+                        .map(|a| a.id),
+                    reason: Withdrawal::EvidenceLost { ticket, cause },
+                },
+            },
+        )
+    }
+
     pub fn assess(
         &self,
         revision: usize,
@@ -895,6 +1052,16 @@ impl Writer {
         };
         let result = (|| {
             let receipt = record.receipts.get(&ticket.0).ok_or(Block::Untrusted)?;
+            let assignment = record.assignments.get(&ticket.0).ok_or(Block::Untrusted)?;
+            if !assignment.matches_review(candidate, queue.policy.coordinator)
+                || !receipt.records(assignment, ReviewResult::Accept)
+                || record
+                    .admissions
+                    .get(&candidate.build.isolation)
+                    .is_some_and(|admission| !assignment.matches_checkout(&admission.checkout))
+            {
+                return Err(Block::Untrusted);
+            }
             let accepted = Entry {
                 actor: reviewer,
                 event: Event::Review {
@@ -951,7 +1118,7 @@ impl Writer {
             Ok(jobs) => jobs,
             Err(problem) => {
                 let cause = match &problem {
-                    Block::Queue(_) | Block::Storage => return Err(problem),
+                    Block::Queue(_) | Block::Storage | Block::Plan => return Err(problem),
                     Block::Review(_) | Block::Untrusted => EvidenceLoss::Review,
                     Block::Checks(verified::Blocker::Changed) | Block::Changed => {
                         EvidenceLoss::ObservationChanged
@@ -959,22 +1126,7 @@ impl Writer {
                     Block::Checks(_) => EvidenceLoss::HostedChecks,
                     Block::Approval => EvidenceLoss::Approval,
                 };
-                self.append(
-                    revision,
-                    Entry {
-                        actor: self.policy.coordinator,
-                        event: Event::Withdraw {
-                            pull_request: pr,
-                            isolation: candidate.build.isolation,
-                            head: candidate.build.head.clone(),
-                            attempt: queue
-                                .active()
-                                .filter(|a| a.pull_requests.contains(&pr))
-                                .map(|a| a.id),
-                            reason: Withdrawal::EvidenceLost { ticket, cause },
-                        },
-                    },
-                )?;
+                self.withdraw_evidence(&queue, pr, candidate, ticket, cause)?;
                 return Err(problem);
             }
         };

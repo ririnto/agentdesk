@@ -244,6 +244,69 @@ fn catalog_fixture() -> io::Result<u16> {
     Ok(port)
 }
 
+fn hosted_fixture_state() -> Option<String> {
+    std::env::var("AGENTDESK_FIXTURE_HOSTED")
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|state| state == "ready" || state == "invalid")
+}
+
+fn hosted_attestation(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let args = args.collect::<Vec<_>>();
+    let [
+        verify,
+        path,
+        hostname,
+        host,
+        repo_flag,
+        repo,
+        workflow_flag,
+        workflow,
+        signer_flag,
+        signer,
+        source_flag,
+        source,
+        deny,
+    ] = args.as_slice()
+    else {
+        return Err("unexpected fixture attestation arguments".into());
+    };
+    let head = std::env::var("AGENTDESK_FIXTURE_HEAD")?;
+    let tree = std::env::var("AGENTDESK_FIXTURE_TREE")?;
+    let base = std::env::var("AGENTDESK_FIXTURE_OTHER_HEAD")?;
+    let binding: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    let job = binding["job"].as_u64().ok_or("missing fixture job")?;
+    let context = match job {
+        200 => "Linux",
+        201 => "macOS",
+        202 => "Windows",
+        _ => return Err("unknown fixture job".into()),
+    };
+    if hosted_fixture_state().as_deref() != Some("ready")
+        || verify != "verify"
+        || hostname != "--hostname"
+        || host != "github.com"
+        || repo_flag != "--repo"
+        || repo != "fictional/atlas"
+        || workflow_flag != "--signer-workflow"
+        || workflow != "fictional/atlas/.github/workflows/ci.yml"
+        || signer_flag != "--signer-digest"
+        || signer != base.as_str()
+        || source_flag != "--source-digest"
+        || source != head.as_str()
+        || deny != "--deny-self-hosted-runners"
+        || binding
+            != json!({"repository_id":9,"repository":"fictional/atlas","pull_request":1,"branch":"release/v1",
+          "base":base,"head":head,"tree":tree,"checkout":head,"workflow":42,"path":".github/workflows/ci.yml",
+          "workflow_ref":"refs/heads/release/v1","signer_commit":base,"context":context,"app":51,"run":100,"attempt":1,"job":job})
+    {
+        return Err("fixture evidence rejected".into());
+    }
+    Ok(())
+}
+
 fn github_fixture(
     args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -263,6 +326,10 @@ fn github_fixture(
     let other = std::env::var("AGENTDESK_FIXTURE_OTHER_HEAD")?;
     let other_tree = std::env::var("AGENTDESK_FIXTURE_OTHER_TREE")?;
     let endpoint = endpoint.to_str().ok_or("invalid endpoint")?;
+    let hosted = hosted_fixture_state().is_some();
+    let jobs = [("Linux", 200), ("macOS", 201), ("Windows", 202)].map(|(name, id)|
+        json!({"id":id,"name":name,"head_sha":head,"status":"completed","conclusion":"success","app":{"id":51},
+          "run_id":100,"run_attempt":1,"check_run_url":format!("https://api.github.com/repos/fictional/atlas/check-runs/{id}")}));
     let data = match endpoint {
         query if graphql && query.starts_with("query=query Approvals") => {
             let state = std::env::var("AGENTDESK_FIXTURE_READINESS")
@@ -292,6 +359,10 @@ fn github_fixture(
                 }}}})
             }
         }
+        _ if graphql && hosted => {
+            json!({"data":{"repository":{"nameWithOwner":"fictional/atlas","viewerPermission":"ADMIN",
+                "ref":{"name":"release/v1","target":{"oid":other},"branchProtectionRule":null}}}})
+        }
         _ if graphql => {
             json!({"data":{"repository":{"nameWithOwner":"fictional/atlas","viewerPermission":"ADMIN",
             "ref":{"name":"release/v1","target":{"oid":other},"branchProtectionRule":{
@@ -315,6 +386,16 @@ fn github_fixture(
         }
         "repos/fictional/atlas/pulls/2" => {
             json!({"number":2,"user":{"id":4},"head":{"sha":other},"base":{"ref":"main","sha":head,"repo":{"id":9,"full_name":"fictional/atlas"}},"state":"closed"})
+        }
+        "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" if hosted => json!([
+            {"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Linux","integration_id":51}],"strict_required_status_checks_policy":true}}
+        ]),
+        "repos/fictional/atlas/actions/runs/100" if hosted => {
+            json!({"id":100,"repository":{"id":9},"run_attempt":1,"workflow_id":42,"path":".github/workflows/ci.yml",
+            "event":"pull_request","head_sha":head,"status":"completed","conclusion":"success","pull_requests":[{"number":1,"head":{"sha":head},"base":{"sha":other,"ref":"release/v1","repo":{"id":9}}}]})
+        }
+        "repos/fictional/atlas/actions/runs/100/attempts/1/jobs?per_page=100" if hosted => {
+            json!({"total_count":3,"jobs":jobs})
         }
         "repos/fictional/atlas/rules/branches/release%2Fv1?per_page=100" => json!([
             {"type":"deletion"},
@@ -340,12 +421,16 @@ fn github_fixture(
                     "repos/fictional/atlas/commits/{head}/check-runs?per_page=100&filter=latest"
                 ) =>
         {
-            json!({"total_count":4,"check_runs":[
-                {"id":1,"head_sha":head,"name":"Build","app":{"id":9007199254740993_u64,"owner":{"login":"fixture-private-marker"}},"status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
-                {"id":2,"head_sha":head,"name":"Browser","app":null,"status":"completed","conclusion":"skipped"},
-                {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null},
-                {"id":4,"head_sha":head,"name":"Build","app":{"id":52},"status":"completed","conclusion":"failure"}
-            ]})
+            if hosted {
+                json!({"total_count":3,"check_runs":jobs})
+            } else {
+                json!({"total_count":4,"check_runs":[
+                    {"id":1,"head_sha":head,"name":"Build","app":{"id":9007199254740993_u64,"owner":{"login":"fixture-private-marker"}},"status":"completed","conclusion":"success","output":{"text":"fixture-private-marker"}},
+                    {"id":2,"head_sha":head,"name":"Browser","app":null,"status":"completed","conclusion":"skipped"},
+                    {"id":3,"head_sha":head,"name":"Formal","status":"in_progress","conclusion":null},
+                    {"id":4,"head_sha":head,"name":"Build","app":{"id":52},"status":"completed","conclusion":"failure"}
+                ]})
+            }
         }
         _ => return Err("fixture response unavailable".into()),
     };
@@ -430,6 +515,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let first = args.next().ok_or("fixture state directory required")?;
     if first == "api" {
         return github_fixture(args);
+    }
+    if first == "attestation" {
+        return hosted_attestation(args);
     }
     let directory = PathBuf::from(first);
     let locale = args.next().unwrap_or_default();

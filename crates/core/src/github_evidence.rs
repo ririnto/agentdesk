@@ -16,7 +16,8 @@ use std::{
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
 const MAX_JOBS: usize = 100;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EvidenceTarget {
     pub owner: String,
     pub repository: String,
@@ -33,7 +34,8 @@ pub struct EvidenceTarget {
 
 /// Caller-supplied assertion scoped to an individual job; not authenticated
 /// job provenance. The raw GitHub run/job response cannot supply this claim.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckoutClaim {
     pub run: NonZeroU64,
     pub attempt: NonZeroU64,

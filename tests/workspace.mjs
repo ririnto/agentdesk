@@ -2329,6 +2329,7 @@ try {
   execFileSync("git", ["-C", atlas, "worktree", "add", "--detach", candidateCheckout, fixtureOtherHead]);
   await writeFile(readinessFixture, "ready");
   const reviewerPermission = join(fixture, "reviewer-permission");
+  const hostedState = join(fixture, "hosted-assessment");
   const reviewerKey = join(fixture, "independent-reviewer");
   execFileSync("ssh-keygen", ["-q","-t","ed25519","-N","","-f",reviewerKey]);
   const reviewerPublicKey = (await readFile(reviewerKey+".pub","utf8")).trim();
@@ -2345,11 +2346,13 @@ try {
     }],
   ]) {
     await writeFile(reviewerPermission,"write");
+    await writeFile(hostedState,"disabled");
     const candidateProfile = join(await realpath(fixture), "candidate-state-"+locale);
     const openCandidateHost = () => startHost(locale, candidateProfile, {
       AGENTDESK_FIXTURE_HEAD:fixtureOtherHead, AGENTDESK_FIXTURE_TREE:fixtureOtherTree,
       AGENTDESK_FIXTURE_OTHER_HEAD:fixtureHead, AGENTDESK_FIXTURE_OTHER_TREE:fixtureTree,
       AGENTDESK_FIXTURE_REVIEWER_PERMISSION:reviewerPermission,
+      AGENTDESK_FIXTURE_HOSTED:hostedState,
     });
     let candidateHost = openCandidateHost();
     try {
@@ -2433,6 +2436,57 @@ try {
       assert.equal(completed.queue_history.observed.state,"reviewed");
       assert.equal(completed.queue_history.observed_revision,3);
       assert.equal(completed.review_packet,null);
+      const assessment = restoredIdentity.locator(".queue-assessment");
+      await assessment.locator("summary").press("Enter");
+      await assessment.getByRole("button",{name:korean?"후보 평가":"Assess candidate"}).press("Enter");
+      await restoredPage.getByRole("alert").filter({hasText:korean?"완전한 로컬 호스팅 워크플로 계획":"complete native hosted workflow plan"}).first().waitFor();
+      assert.equal((await candidateHost.send({kind:"snapshot"})).queue_history.observed_revision,3);
+      await writeFile(join(candidateProfile,"hosted-plans-v1.json"),JSON.stringify({"9":{
+        platforms:{Linux:"Linux",MacOs:"macOS",Windows:"Windows"},runs:[{
+          target:{owner:"fictional",repository:"atlas",pull_request:1,head:fixtureOtherHead,base:fixtureHead,tree:fixtureOtherTree,
+            workflow:42,workflow_path:".github/workflows/ci.yml",run:100,required_jobs:["Linux","macOS","Windows"]},
+          app:51,signer_commit:fixtureHead,workflow_ref:"refs/heads/release/v1",
+          claims:[200,201,202].map(job=>({run:100,attempt:1,job,commit:fixtureOtherHead}))
+        }]
+      }}));
+      await writeFile(hostedState,"ready");
+      await restoredIdentity.getByRole("button",{name:labels.read}).press("Enter");
+      const recheck = assessment.getByRole("button",{name:korean?"근거 다시 확인":"Recheck evidence"});
+      await restoredPage.waitForFunction(() => !document.querySelector(".queue-assessment button")?.disabled &&
+        document.querySelector(".queue-assessment button"));
+      await assessment.getByRole("button",{name:korean?"후보 평가":"Assess candidate"}).press("Enter");
+      await recheck.waitFor();
+      await assessment.getByRole("status").filter({hasText:korean?"병합은 차단된 상태":"Merge remains blocked"}).waitFor();
+      await assessment.screenshot({path:join(evidence,`queue-assessment-${locale}-${theme}.png`)});
+      let assessed = await candidateHost.send({kind:"snapshot"});
+      assert.equal(assessed.queue_history.observed.state,"checked");
+      assert.equal(assessed.queue_history.observed_revision,7);
+      await recheck.press("Enter");
+      await recheck.waitFor({state:"visible"});
+      await restoredPage.waitForFunction(() => !document.querySelector(".queue-assessment button")?.disabled);
+      assessed = await candidateHost.send({kind:"snapshot"});
+      assert.equal(assessed.queue_history.observed_revision,7);
+      if (korean) {
+        await writeFile(hostedState,"invalid");
+      } else {
+        await writeFile(readinessFixture,"unknown");
+        await restoredIdentity.getByRole("button",{name:labels.read}).press("Enter");
+        await restoredPage.waitForFunction(() => {
+          const button = document.querySelector(".queue-assessment button");
+          return button && !button.disabled;
+        });
+        assessed = await candidateHost.send({kind:"snapshot"});
+        assert.equal(assessed.queue_history.observed.state,"stale_observation");
+        assert.equal(assessed.queue_history.assessment_available,true);
+        assert.equal(await assessment.getByRole("status").count(),0);
+      }
+      await recheck.press("Enter");
+      await restoredPage.getByRole("alert").filter({hasText:korean?"호스팅 검사 또는 증명 근거":"GitHub approval or merge readiness"}).first().waitFor();
+      assessed = await candidateHost.send({kind:"snapshot"});
+      assert.equal(assessed.queue_history.observed.state,"withdrawn");
+      assert.equal(assessed.queue_history.observed.cause,korean?"hosted_checks":"approval");
+      assert.equal(assessed.queue_history.assessment_available,false);
+      assert.equal(assessed.queue_history.observed_revision,8);
       await restoredPage.close();
     } finally {
       candidateHost.close();

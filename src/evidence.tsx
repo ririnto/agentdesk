@@ -3,7 +3,7 @@ import type { Copy } from "./copy";
 import type { AuditInterval, BasePolicy, DesktopReview, DesktopSubmission, DiffPreview, HeadCheckObservation, QueueHistory, Snapshot, WorktreeActivity } from "./host";
 
 export function WorktreeEvidence({
-  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, linkedCheckouts, submitCandidate, reviewAction, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
+  root, activeChanges, checkout, pullIdentity, queueHistory, readPullIdentity, clearPullIdentity, linkedCheckouts, submitCandidate, reviewAction, assessCandidate, activity, locale, recentCommits, stagedDiff, stagedPathDiff, commitDiff,
   canReadDiff, readStagedDiff, readStagedPathDiff, readCommitDiff, changed, text, auditHistory, cadence, sessions, openTimeline,
 }: {
   root: string;
@@ -18,6 +18,7 @@ export function WorktreeEvidence({
   linkedCheckouts: string[];
   submitCandidate: (submission: DesktopSubmission) => void;
   reviewAction: (action: DesktopReview) => Promise<Snapshot | undefined>;
+  assessCandidate: (revision: number) => void;
   auditHistory: () => void;
   cadence: AuditControls["cadence"];
   activity: WorktreeActivity[];
@@ -62,7 +63,7 @@ export function WorktreeEvidence({
         </>}
     </details>
     <PullIdentity key={root} observation={pullIdentity} history={queueHistory} checkout={checkout} enabled={canReadDiff}
-      read={readPullIdentity} clear={clearPullIdentity} linkedCheckouts={linkedCheckouts} submitCandidate={submitCandidate} reviewAction={reviewAction} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
+      read={readPullIdentity} clear={clearPullIdentity} linkedCheckouts={linkedCheckouts} submitCandidate={submitCandidate} reviewAction={reviewAction} assessCandidate={assessCandidate} text={text} audit={auditHistory} cadence={cadence} locale={locale} />
     <details className="changed-paths">
       <summary>{text.changedPaths}</summary>
       {activeChanges === null ? <p>{text.readChanges}</p>
@@ -371,7 +372,7 @@ function ReviewControls({assigned, revision, action, enabled, text}: {
   </details>;
 }
 
-function PullIdentity({ observation, history, checkout, enabled, read, clear, linkedCheckouts, submitCandidate, reviewAction, text, audit, cadence, locale }: AuditControls & {
+function PullIdentity({ observation, history, checkout, enabled, read, clear, linkedCheckouts, submitCandidate, reviewAction, assessCandidate, text, audit, cadence, locale }: AuditControls & {
   observation: Snapshot["pull_identity"];
   history: Snapshot["queue_history"];
   checkout: Snapshot["active_checkout"];
@@ -380,6 +381,7 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, li
   linkedCheckouts: string[];
   submitCandidate: (submission: DesktopSubmission) => void;
   reviewAction: (action: DesktopReview) => Promise<Snapshot | undefined>;
+  assessCandidate: (revision: number) => void;
 }) {
   const [open,setOpen] = useState(false);
   const policy = useRef<HTMLElement>(null);
@@ -434,6 +436,15 @@ function PullIdentity({ observation, history, checkout, enabled, read, clear, li
         <ReviewControls key={`review:${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}
           assigned={history.observed.state === "in_review"} revision={history.observed_revision}
           action={reviewAction} enabled={enabled} text={text.queueReview} />}
+      {history?.assessment_available && history.observed_revision != null &&
+        <details className="queue-assessment" key={`assessment:${observation.repository}:${observation.number}:${observation.head}:${observation.base}`}>
+          <summary>{text.queueAssessment.heading}</summary>
+          <p>{text.queueAssessment.scope}</p>
+          {history.observed.state === "checked" && <p role="status">{text.queueAssessment.blocked}</p>}
+          <button type="button" disabled={!enabled} onClick={() => { if (history.observed_revision !== null) assessCandidate(history.observed_revision); }}>
+            {history.observed.state === "reviewed" ? text.queueAssessment.assess : text.queueAssessment.recheck}
+          </button>
+        </details>}
       <dl className="checkout-ids">
         <dt>{text.pullAccount}</dt><dd><bdi>{observation.account}</bdi></dd>
         <dt>{text.pullHead}</dt><dd><code>{observation.head}</code></dd>

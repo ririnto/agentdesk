@@ -5,7 +5,7 @@ use super::{
     github_get, inspect_with, observe_pull_identity_with,
 };
 use crate::integration::{GitId, PullRequest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     num::NonZeroU64,
@@ -14,6 +14,8 @@ use std::{
 };
 
 /// Operator policy, never populated from pull request content or check names.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostedRun {
     pub target: EvidenceTarget,
     pub app: NonZeroU64,

@@ -38,6 +38,17 @@ entries together. Intermediate states are private until atomic replacement.
   or forged ballots. Removing the export permission check makes the revoked
   download succeed and fails that replay. The browser drives the same refusal
   before restoring permission and importing a signed decision.
+- `Writer::desktop_assessment_with`: accepts only the journal revision and
+  the selected authenticated scope. The private operator plan supplies actual
+  hosted runs, signer pins, checkout claims and required platform contexts.
+  The existing `Start`, `Check` and `Withdraw` transitions remain unchanged.
+  The desktop replay races two clients at revision three, restores the accepted
+  attempt after restart without new checks in the journal, and invalidates it
+  when the approval, attestation, native reviewer pin or hosted plan is lost.
+  Removing stored assignment correspondence accepts an inconsistent review;
+  omitting the pin-loss withdrawal leaves a checked attempt after revocation.
+  Both mutations fail the real desktop replay. There is no atomic remote
+  integration capability; the browser explicitly displays that limitation.
 - `Writer::assess`: a single `Start` plus `Report` entries or exact `Withdraw`.
   An evidence withdrawal names the current completed ticket. The reason is
   diagnostic only. `KeepWithdrawn` retains a withdrawn member's attempt and
