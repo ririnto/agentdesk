@@ -185,6 +185,10 @@ pub enum Request {
         root: String,
         submission: integration::writer::DesktopSubmission,
     },
+    QueueReview {
+        root: String,
+        action: integration::writer::DesktopReview,
+    },
     SaveDraft {
         root: String,
         text: String,
@@ -296,6 +300,7 @@ pub struct Snapshot {
     pub active_checkout: Option<CheckoutIdentity>,
     pub pull_identity: Option<PullIdentityObservation>,
     pub queue_history: Option<integration::writer::HistoryView>,
+    pub review_packet: Option<integration::review::Packet>,
     pub staged_diff: Option<DiffPreview>,
     pub staged_path_diff: Option<StagedPathDiff>,
     pub commit_diff: Option<CommitDiff>,
@@ -334,6 +339,8 @@ pub enum Error {
     QueueCandidateUnavailable,
     QueueCandidateStale,
     QueueCandidateConflict,
+    QueueReviewUnavailable,
+    QueueReviewStale,
     UnknownSkill,
     DraftTooLong,
     InvalidSessionDraftName,
@@ -651,11 +658,15 @@ impl Desk {
                         profile,
                         pull,
                         self.queue_history.as_ref(),
+                        Some(Path::new(root)),
                     ))
                 }
                 _ => None,
             };
             return Ok(self.snapshot());
+        }
+        if let Request::QueueReview { root, action } = &request {
+            return self.queue_review(root, action, github_evidence::github_get);
         }
         if let Request::SubmitQueueCandidate { root, submission } = &request {
             return self.submit_queue_candidate(root, submission, github_evidence::github_get);
@@ -701,6 +712,7 @@ impl Desk {
             | Request::ObservePullIdentity { .. }
             | Request::AuditPullHistory { .. }
             | Request::SubmitQueueCandidate { .. }
+            | Request::QueueReview { .. }
             | Request::ClearPullIdentity { .. } => {
                 unreachable!()
             }
@@ -907,6 +919,7 @@ impl Desk {
                 profile,
                 pull,
                 self.queue_history.as_ref(),
+                Some(Path::new(root)),
             ));
         }
         result.map_err(|problem| match problem {
@@ -916,6 +929,51 @@ impl Desk {
             _ => Error::QueueCandidateUnavailable,
         })?;
         Ok(self.snapshot())
+    }
+
+    fn queue_review(
+        &mut self,
+        root: &str,
+        action: &integration::writer::DesktopReview,
+        get: impl FnMut(&str) -> Result<Vec<u8>, github_evidence::EvidenceError>,
+    ) -> Result<Snapshot, Error> {
+        use integration::{
+            Rejection,
+            writer::{Block, HistoryView, Writer},
+        };
+        if self.state.active.as_deref() != Some(root) {
+            return Err(Error::UnknownWorkspace);
+        }
+        let Some(PullIdentityObservation::Ready(pull)) = &self.pull_identity else {
+            return Err(Error::QueueReviewUnavailable);
+        };
+        let profile = self.path.parent().ok_or(Error::StorageUnavailable)?;
+        let input = PullIdentityRequest {
+            root: root.to_owned(),
+            repository: pull.repository.clone(),
+            number: pull.number.clone(),
+            consent: true,
+        };
+        let result = Writer::desktop_review_with(profile, &input, pull, action, get);
+        if matches!(result, Err(Block::Changed)) {
+            self.pull_identity = None;
+            self.queue_history = None;
+        } else {
+            self.queue_history = Some(HistoryView::read(
+                profile,
+                pull,
+                self.queue_history.as_ref(),
+                Some(Path::new(root)),
+            ));
+        }
+        let packet = result.map_err(|problem| match problem {
+            Block::Storage => Error::StorageUnavailable,
+            Block::Changed | Block::Queue(Rejection::StaleRevision) => Error::QueueReviewStale,
+            _ => Error::QueueReviewUnavailable,
+        })?;
+        let mut snapshot = self.snapshot();
+        snapshot.review_packet = packet;
+        Ok(snapshot)
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -977,6 +1035,7 @@ impl Desk {
             active_checkout: evidence.and_then(|entry| entry.checkout.clone()),
             pull_identity: self.pull_identity.clone(),
             queue_history: self.queue_history.clone(),
+            review_packet: None,
             staged_diff: self.staged_diff.clone(),
             staged_path_diff: self.staged_path_diff.clone(),
             commit_diff: self.commit_diff.clone(),

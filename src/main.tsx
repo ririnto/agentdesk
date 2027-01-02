@@ -211,7 +211,7 @@ function App() {
         setView(await send({ kind: "save_draft", root: active.root, text: draft }));
       }
       const next = await send(request);
-      setView(next);
+      setView(operation.kind === "queue_review" ? {...next, review_packet: null} : next);
       if (next.active !== view?.active) setLinkedRun(undefined);
       if (next.active !== view?.active || changingDraft || deletingDraft || request.kind === "save_draft") {
         setDraft(savedDraft(next.workspaces.find(item => item.root === next.active)));
@@ -229,11 +229,11 @@ function App() {
       }
       return next;
     } catch (reason) {
-      if (operation.kind === "submit_queue_candidate") {
+      if (operation.kind === "submit_queue_candidate" || operation.kind === "queue_review") {
         try {
           setView(await send({ kind: "snapshot" }));
         } catch {
-          setView(current => current ? { ...current, pull_identity: null, queue_history: null } : current);
+          setView(current => current ? { ...current, pull_identity: null, queue_history: null, review_packet: null } : current);
         }
       }
       setError(typeof reason === "string" ? reason : "unknown");
@@ -261,17 +261,17 @@ function App() {
     const pull = view?.pull_identity;
     if (!pull || !active || inFlight.current || composing || view.audit === "pending") return;
     // Full observations replace the local status. Never apply a late result to a new observation.
-    function publish(result: "pending" | "failed" | NonNullable<Snapshot["queue_history"]>) {
+    function publish(result: "pending" | "failed" | Pick<Snapshot, "queue_history" | "review_packet">) {
       setView(current => {
         if (!current || current.pull_identity !== pull) return current;
         return typeof result === "string" ? { ...current, audit: result }
-          : { ...current, audit: undefined, queue_history: result };
+          : { ...current, audit: undefined, ...result };
       });
     }
     publish("pending");
     try {
       const next = await send({kind: "audit_pull_history", root: active.root});
-      publish(next.queue_history ?? "failed");
+      publish(next.queue_history ? {queue_history: next.queue_history, review_packet: next.review_packet} : "failed");
     } catch {
       publish("failed");
     }
@@ -582,6 +582,7 @@ function App() {
             <WorktreeEvidence root={active.root} activeChanges={view.active_changes} checkout={view.active_checkout} recentCommits={view.recent_commits}
               sessions={view.managed_mcp?.sessions ?? []} openTimeline={id => { setLinkedRun(id); setWorkspaceView("sessions"); }}
               pullIdentity={view.pull_identity} queueHistory={view.queue_history}
+              reviewAction={action => update({ kind: "queue_review", root: active.root, action })}
               linkedCheckouts={active.linked_worktrees.filter(item => item.branch === null).map(item => item.root)}
               submitCandidate={submission => void update({ kind: "submit_queue_candidate", root: active.root, submission })}
               readPullIdentity={(repository, number) => void update({ kind: "observe_pull_identity", input: { root: active.root, repository, number, consent: true } })}

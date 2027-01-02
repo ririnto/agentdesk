@@ -303,6 +303,13 @@ fn github_fixture(
             }}}}})
         }
         "user" => json!({"id":1,"login":"fixture-account","email":"fixture-private-marker"}),
+        "repos/fictional/atlas/collaborators/grader/permission" => {
+            let permission = std::env::var("AGENTDESK_FIXTURE_REVIEWER_PERMISSION")
+                .ok()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .unwrap_or_else(|| "write".into());
+            json!({"user":{"id":3,"login":"grader"},"permission":permission.trim()})
+        }
         "repos/fictional/atlas/pulls/1" => {
             json!({"number":1,"user":{"id":4},"head":{"sha":head},"base":{"ref":"release/v1","sha":other,"repo":{"id":9,"full_name":"fictional/atlas"}},"state":"open","body":"fixture-private-marker"})
         }

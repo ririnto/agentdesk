@@ -151,8 +151,12 @@ export type DesktopSubmission = {
   revision: number; checkout: string; checks_observer: string; builder: string;
   lane: "Feature" | "Performance"; risk: "Routine" | "CriticalCore";
 };
+export type ReviewPacket = { ticket: string; patch: number[] };
+export type DesktopReview =
+  | { kind: "assign" | "export"; revision: number }
+  | { kind: "import"; revision: number; ticket: string; result: "Accept" | "RequestChanges"; signature: string };
 export type QueueHistory = { roles?: {lane: "Feature" | "Performance"; builder: number; reviewer: number | null} } & (
-  | { state: "none" | "unreadable" | "stale_head" | "stale_base" | "stale_observation" | "awaiting_review" | "reviewed" | "denied" | "merged" }
+  | { state: "none" | "unreadable" | "stale_head" | "stale_base" | "stale_observation" | "awaiting_review" | "in_review" | "reviewed" | "denied" | "merged" }
   | { state: "checked"; tree: string; platforms: ("Linux" | "MacOs" | "Windows")[] }
   | { state: "withdrawn"; cause: "review" | "hosted_checks" | "approval" | "observation_changed" | null });
 export type PullReadiness =
@@ -248,6 +252,7 @@ export type Snapshot = {
   commit_diff: { id: string; patch: DiffPreview } | null;
   active_checkout: { commit: string; tree: string } | null;
   pull_identity: PullIdentityObservation | null;
+  review_packet: ReviewPacket | null;
   queue_history: { observed: QueueHistory; observed_revision: number | null; simulation: QueueHistory; checked_at: number | null; change: "neither" | "observed" | "simulation" | "both" | null } | null;
   active_upstream: { name: string; divergence: { ahead: number; behind: number } | null } | null;
   preferences: Preferences;
@@ -272,6 +277,7 @@ export type Request =
   | { kind: "observe_pull_identity"; input: { root: string; repository: string; number: string; consent: boolean } }
   | { kind: "clear_pull_identity"; root: string }
   | { kind: "submit_queue_candidate"; root: string; submission: DesktopSubmission }
+  | { kind: "queue_review"; root: string; action: DesktopReview }
   | { kind: "audit_pull_history"; root: string }
   | { kind: "save_draft"; root: string; text: string }
   | { kind: "duplicate_session_draft"; root: string; draft: Workspace["session_drafts"][number] }

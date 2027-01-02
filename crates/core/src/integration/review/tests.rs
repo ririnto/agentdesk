@@ -314,7 +314,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         Some(Block::Storage)
     );
     assert_eq!(
-        HistoryView::read(tampered.path(), &pull, None)
+        HistoryView::read(tampered.path(), &pull, None, None)
             .observed
             .history,
         crate::integration::writer::History::Unreadable
@@ -325,12 +325,12 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         &["worktree", "move", "../moved-review", "../review"],
     );
     assert_eq!(
-        HistoryView::read(&desktop_profile, &second_pull, None).observed_revision,
+        HistoryView::read(&desktop_profile, &second_pull, None, None).observed_revision,
         Some(1)
     );
     let mut reopened = crate::Desk::load(&desktop_profile, "ko").unwrap();
     reopened.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
-    let restored = HistoryView::read(&desktop_profile, &pull, None);
+    let restored = HistoryView::read(&desktop_profile, &pull, None, None);
     assert_eq!(restored.observed_revision, submitted.observed_revision);
     assert_eq!(restored.observed, submitted.observed);
     submission.revision = 1;
@@ -345,7 +345,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     assert!(reopened.snapshot().pull_identity.is_none());
     assert!(reopened.snapshot().queue_history.is_none());
     assert_eq!(
-        HistoryView::read(&desktop_profile, &pull, None).observed_revision,
+        HistoryView::read(&desktop_profile, &pull, None, None).observed_revision,
         Some(1)
     );
     let saved = fs::read(desktop_profile.join("queue-9-observed.json")).unwrap();
@@ -365,7 +365,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
         )
         .unwrap();
         assert_eq!(
-            HistoryView::read(damaged.path(), &pull, None)
+            HistoryView::read(damaged.path(), &pull, None, None)
                 .observed
                 .history,
             crate::integration::writer::History::Unreadable
@@ -377,15 +377,267 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             Some(Block::Storage)
         );
     }
+    use crate::integration::writer::{DesktopReview, History};
+    let assign = DesktopReview::Assign { revision: 1 };
+    reopened.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
     assert!(
-        desktop_writer(&desktop_profile)
-            .assign(1, &scope, &pull, pr, agent(3))
-            .is_ok()
+        reopened
+            .queue_review(&selected_root, &assign, provider)
+            .is_err()
+    );
+    let pin = json!({"9":{"id":3,"login":"grader","public_key":public.trim()}});
+    fs::write(
+        desktop_profile.join("reviewer-pins-v1.json"),
+        serde_json::to_vec(&pin).unwrap(),
+    )
+    .unwrap();
+    let denied_provider = |endpoint: &str| {
+        if endpoint.ends_with("/permission") {
+            Ok(
+                serde_json::to_vec(&json!({"user":{"id":3,"login":"grader"},"permission":"read"}))
+                    .unwrap(),
+            )
+        } else {
+            provider(endpoint)
+        }
+    };
+    assert!(
+        reopened
+            .queue_review(&selected_root, &assign, denied_provider)
+            .is_err()
     );
     assert_eq!(
-        HistoryView::read(&desktop_profile, &pull, None).observed_revision,
-        Some(2)
+        desktop_writer(&desktop_profile)
+            .snapshot()
+            .unwrap()
+            .revision(),
+        1
     );
+    assert!(serde_json::from_value::<crate::Request>(json!({
+        "kind":"queue_review","root":selected_root,"action":{"kind":"assign","revision":1,"reviewer":3,"public_key":public}
+    })).is_err());
+    let assigned_snapshot = reopened
+        .queue_review(&selected_root, &assign, provider)
+        .unwrap();
+    assert_eq!(
+        assigned_snapshot.queue_history.unwrap().observed.history,
+        History::InReview
+    );
+    let assigned_packet = assigned_snapshot.review_packet.unwrap();
+    assert!(reopened.snapshot().review_packet.is_none());
+    let packet_json = serde_json::to_value(&assigned_packet).unwrap();
+    assert_eq!(packet_json.as_object().unwrap().len(), 2);
+    assert!(packet_json.get("ticket").is_some() && packet_json.get("patch").is_some());
+    drop(reopened);
+    let mut reopened = crate::Desk::load(&desktop_profile, "ko").unwrap();
+    reopened.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
+    let export = DesktopReview::Export { revision: 2 };
+    let recovered = reopened
+        .queue_review(&selected_root, &export, provider)
+        .unwrap()
+        .review_packet
+        .unwrap();
+    assert_eq!(recovered.ticket, assigned_packet.ticket);
+    assert_eq!(recovered.patch, assigned_packet.patch);
+    assert!(reopened.snapshot().review_packet.is_none());
+    assert!(
+        reopened
+            .queue_review(&selected_root, &export, denied_provider)
+            .is_err()
+    );
+    assert!(reopened.snapshot().review_packet.is_none());
+    let ballot = root.join("desktop-ballot");
+    fs::write(&ballot, recovered.ballot(ReviewResult::Accept)).unwrap();
+    assert!(
+        Command::new("ssh-keygen")
+            .args(["-Y", "sign", "-q", "-n", NAMESPACE, "-f"])
+            .arg(&key)
+            .arg(&ballot)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let signature = fs::read_to_string(ballot.with_extension("sig")).unwrap();
+    let import = |ticket: String, signature: String, revision| DesktopReview::Import {
+        ticket,
+        signature,
+        revision,
+        result: ReviewResult::Accept,
+    };
+    for invalid in [
+        import("foreign".into(), signature.clone(), 2),
+        import(recovered.ticket.clone(), "forged".into(), 2),
+        import(recovered.ticket.clone(), signature.clone(), 1),
+    ] {
+        assert!(
+            reopened
+                .queue_review(&selected_root, &invalid, provider)
+                .is_err()
+        );
+    }
+    let good = import(recovered.ticket.clone(), signature, 2);
+    let another_key = root.join("alternate-reviewer");
+    assert!(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&another_key)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let alternate_ballot = root.join("alternate-ballot");
+    fs::write(&alternate_ballot, recovered.ballot(ReviewResult::Accept)).unwrap();
+    assert!(
+        Command::new("ssh-keygen")
+            .args(["-Y", "sign", "-q", "-n", NAMESPACE, "-f"])
+            .arg(&another_key)
+            .arg(&alternate_ballot)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let wrong_signature = fs::read_to_string(alternate_ballot.with_extension("sig")).unwrap();
+    assert!(
+        reopened
+            .queue_review(
+                &selected_root,
+                &import(recovered.ticket.clone(), wrong_signature, 2),
+                provider
+            )
+            .is_err()
+    );
+    let alternate_public = fs::read_to_string(another_key.with_extension("pub")).unwrap();
+    let alternate_pin = json!({"9":{"id":3,"login":"grader","public_key":alternate_public.trim()}});
+    fs::write(
+        desktop_profile.join("reviewer-pins-v1.json"),
+        serde_json::to_vec(&alternate_pin).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        reopened
+            .queue_review(&selected_root, &export, provider)
+            .is_err()
+    );
+    assert!(
+        reopened
+            .queue_review(&selected_root, &good, provider)
+            .is_err()
+    );
+    fs::write(
+        desktop_profile.join("reviewer-pins-v1.json"),
+        serde_json::to_vec(&pin).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        reopened
+            .queue_review(&selected_root, &good, denied_provider)
+            .is_err()
+    );
+    fs::write(checkout.join("report.md"), "dirty").unwrap();
+    assert!(
+        reopened
+            .queue_review(&selected_root, &good, provider)
+            .is_err()
+    );
+    assert_eq!(
+        reopened.snapshot().queue_history.unwrap().observed.history,
+        History::StaleObservation
+    );
+    git(&checkout, &["restore", "report.md"]);
+    let reviewed = reopened
+        .queue_review(&selected_root, &good, provider)
+        .unwrap();
+    assert_eq!(
+        reviewed.queue_history.unwrap().observed.history,
+        History::Reviewed
+    );
+    assert!(reviewed.review_packet.is_none());
+    assert!(
+        reopened
+            .queue_review(&selected_root, &good, provider)
+            .is_err()
+    );
+    assert_eq!(
+        desktop_writer(&desktop_profile)
+            .snapshot()
+            .unwrap()
+            .revision(),
+        3
+    );
+    for withdraw in [false, true] {
+        let profile = root.join(if withdraw {
+            "desktop-withdrawn"
+        } else {
+            "desktop-denied"
+        });
+        fs::create_dir(&profile).unwrap();
+        fs::write(profile.join("queue-9-observed.json"), &saved).unwrap();
+        fs::write(
+            profile.join("reviewer-pins-v1.json"),
+            serde_json::to_vec(&pin).unwrap(),
+        )
+        .unwrap();
+        let mut desk = crate::Desk::load(&profile, "en").unwrap();
+        desk.dispatch(crate::Request::Open {
+            path: selected_root.clone(),
+        })
+        .unwrap();
+        desk.pull_identity = Some(PullIdentityObservation::Ready(pull.clone()));
+        let packet = desk
+            .queue_review(&selected_root, &assign, provider)
+            .unwrap()
+            .review_packet
+            .unwrap();
+        let ballot = profile.join("ballot");
+        fs::write(&ballot, packet.ballot(ReviewResult::RequestChanges)).unwrap();
+        assert!(
+            Command::new("ssh-keygen")
+                .args(["-Y", "sign", "-q", "-n", NAMESPACE, "-f"])
+                .arg(&key)
+                .arg(&ballot)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let signature = fs::read_to_string(ballot.with_extension("sig")).unwrap();
+        if withdraw {
+            desktop_writer(&profile)
+                .append(
+                    2,
+                    Entry {
+                        actor: agent(1),
+                        event: Event::Withdraw {
+                            pull_request: pr,
+                            isolation: NonZeroU64::new(1).unwrap(),
+                            head: head.clone(),
+                            attempt: None,
+                            reason: Withdrawal::Closed,
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        let verdict = DesktopReview::Import {
+            revision: if withdraw { 3 } else { 2 },
+            ticket: packet.ticket,
+            result: ReviewResult::RequestChanges,
+            signature,
+        };
+        let result = desk.queue_review(&selected_root, &verdict, provider);
+        if withdraw {
+            assert!(result.is_err());
+            assert!(matches!(
+                desk.snapshot().queue_history.unwrap().observed.history,
+                History::Withdrawn { .. }
+            ));
+        } else {
+            assert_eq!(
+                result.unwrap().queue_history.unwrap().observed.history,
+                History::Denied
+            );
+        }
+    }
+
     let repo_id = NonZeroU64::new(9).unwrap();
     let open = |profile: &Path| {
         Writer::new(
@@ -407,7 +659,8 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
     let writer = || open(&root);
     writer().append(0, queue.audit()[0].clone()).unwrap();
     let history = |profile: &Path, pull: &PullIdentity| {
-        serde_json::to_value(HistoryView::read(profile, pull, None)).unwrap()["observed"].clone()
+        serde_json::to_value(HistoryView::read(profile, pull, None, None)).unwrap()["observed"]
+            .clone()
     };
     assert_eq!(
         history(&root, &pull)["roles"],
@@ -432,7 +685,7 @@ fn detached_review_survives_restart_but_not_replacement_forgery_revocation_or_di
             );
         }
     };
-    check_target("awaiting_review");
+    check_target("in_review");
     let artifact = String::from_utf8(packet.patch.clone()).unwrap();
     assert!(
         artifact.contains("+approved change")
